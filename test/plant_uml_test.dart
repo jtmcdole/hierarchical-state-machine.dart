@@ -446,5 +446,21 @@ void main() {
         expect(second, contains('  --'));
       },
     );
+
+    test('PlantUmlEncoder falls back to plain state for custom blueprints', () {
+      final blueprint = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'Root',
+          children: [_CustomPlantUmlBlueprint<String, String>(id: 'Custom')],
+        ),
+      );
+
+      final result = blueprint.toPlantUml();
+      expect(result, contains('  state Custom'));
+    });
   });
+}
+
+final class _CustomPlantUmlBlueprint<S, E> extends BasicBlueprint<S, E> {
+  _CustomPlantUmlBlueprint({required super.id});
 }

@@ -105,6 +105,12 @@ void main() {
       expect(copy.kind, TransitionKind.external);
       expect(copy.history, HistoryType.shallow);
 
+      final preserved = copy.copyWith();
+      expect(preserved.target, copy.target);
+      expect(preserved.action, same(copy.action));
+      expect(preserved.kind, copy.kind);
+      expect(preserved.history, copy.history);
+
       final copyNullAction = copy.copyWith(action: (to: null));
       expect(copyNullAction.action, isNull);
     });
@@ -123,6 +129,11 @@ void main() {
       expect(copy.target, States.region2);
       expect(copy.action, isNotNull);
       expect(copy.history, HistoryType.deep);
+
+      final preserved = copy.copyWith();
+      expect(preserved.target, copy.target);
+      expect(preserved.action, same(copy.action));
+      expect(preserved.history, copy.history);
 
       final copyNullAction = copy.copyWith(action: (to: null));
       expect(copyNullAction.action, isNull);
@@ -148,6 +159,13 @@ void main() {
       expect(copy.kind, TransitionKind.external);
       expect(copy.history, HistoryType.shallow);
 
+      final preserved = copy.copyWith();
+      expect(preserved.target, copy.target);
+      expect(preserved.guard, same(copy.guard));
+      expect(preserved.action, same(copy.action));
+      expect(preserved.kind, copy.kind);
+      expect(preserved.history, copy.history);
+
       final copyNull = copy.copyWith(
         target: (to: null),
         guard: (to: null),
@@ -163,6 +181,13 @@ void main() {
         id: States.choice,
         defaultTransition: DefaultTransitionBlueprint.to(target: States.sub),
       );
+
+      final preserved = original.copyWith(
+        options: [TransitionBlueprint.to(target: States.parallel)],
+      );
+      expect(preserved.id, States.choice);
+      expect(preserved.defaultTransition, same(original.defaultTransition));
+      expect(preserved.options, hasLength(1));
 
       final updatedDefault = DefaultTransitionBlueprint<States, Events>.to(
         target: States.ending,
@@ -183,6 +208,15 @@ void main() {
         id: States.fork,
         transitions: [ForkTransitionBlueprint.to(target: States.region1)],
       );
+
+      final preserved = original.copyWith(
+        transitions: [
+          ForkTransitionBlueprint.to(target: States.region1),
+          ForkTransitionBlueprint.to(target: States.region2),
+        ],
+      );
+      expect(preserved.id, States.fork);
+      expect(preserved.transitions, hasLength(2));
 
       final copy = original.copyWith(
         id: States.root,
