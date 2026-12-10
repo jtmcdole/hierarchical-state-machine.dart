@@ -2,107 +2,145 @@
 
 [![Pub Version](https://img.shields.io/pub/v/hierarchical_state_machine)](https://pub.dev/packages/hierarchical_state_machine)
 
-Industrial-grade Statecharts for Dart. A type-safe, hierarchical state machine implementation following Precise Semantics (PSSM) principles.
+A type-safe hierarchical state machine library for Dart, built on UML 2.5.1 and Precise Semantics of UML State Machines (PSSM).
 
-## Why HSM?
+## Why use a hierarchical state machine?
 
-Flat state machines lead to "state explosion." HSMs solve this through _hierarchy_:
+HSMs cut down on duplicate code and transition explosion through shared behaviors. Nested parents handle common events for all of their children, and parallel states run independent regions without multiplying state counts.
 
-- **Inheritance**: A `LoggedOut` state can handle a `Login` event, while its children (`Prompting`, `Authenticating`) focus only on their specific logic.
-- **Composition**: Group related states into logical units.
-- **Concurrency**: Multiple states can act serially or in parallel depending on the regions.
-
-## Core Concepts
-
-### 1. The Blueprint (Static Definition)
-
-Define your logic once using a declarative, tree-like structure. Blueprints are immutable and validated during compilation.
-
-### 2. The Machine (Runtime Instance)
-
-Compile a Blueprint into a Machine instance. This separates your "business rules" from the "current state," allowing you to run multiple instances of the same logic simultaneously. You can share blueprints between machines (e.g. `Authentication`) if you share events.
-
-## Quick Start
-
-```dart
-enum States { root, locked, unlocked, blinking }
-enum Events { coin, push, timer }
-
-final blueprint = MachineBlueprint<States, Events>(
-  name: 'Turnstile',
-  root: .composite(
-    id: .root,
-    initial: .locked,
-    children: [
-      .composite(
-        id: .locked,
-        on: { .coin: .to(guard: (e, d) => d == 0.25, target: .unlocked) },
-      ),
-      .composite(
-        id: .unlocked,
-        on: { .push: .to(target: .locked) },
-      ),
-    ],
-  ),
-);
-
-final (hsm, errors) = blueprint.compile();
-hsm!.start();
-
-await hsm.handle(Events.coin, 0.25);
-print(hsm.stateString); // Turnstile/States.unlocked
+```mermaid
+stateDiagram-v2
+    state Session {
+        [*] --> Viewing
+        Viewing --> Editing : edit
+        Editing --> Viewing : save
+    }
+    Session --> LoggedOut : logout
 ```
 
-## Advanced Features
+Here, `logout` lives once on `Session` instead of on every child state.
 
-### Orthogonal Regions (Parallel)
+## How it works: Blueprint vs. Machine
 
-Run multiple states at once. The parallel state is only "complete" when all regions reach their final states, or when one state explicity exits.
+You work with two distinct objects: a `MachineBlueprint` (immutable structure) and a `Machine` (live runtime instance).
 
-### History Semantics
+```mermaid
+flowchart LR
+    BP["MachineBlueprint (static rules)"] --> Compile["compile()"]
+    Compile --> Machine["Machine (runtime state)"]
+    Machine --> Start["start()"]
+    Start --> Handle["handle(event, data)"]
+```
 
-Automatically remember where you were.
+You define your states and transitions once in a `MachineBlueprint`. Calling `compile()` validates the hierarchy, precomputes state paths and lowest common ancestors, and returns a `(Machine?, List<ValidationError>)` record. You can compile one blueprint into many independent `Machine` instances.
 
-- **Shallow History**: Restores the immediate child.
-- **Deep History**: Restores the entire active leaf configuration from any depth.
+## Quick start
 
-### Pseudo-states
+Add the package to your `pubspec.yaml`:
 
-- **Choice**: Dynamic branching based on runtime guards: a many-to-many target.
-- **Fork**: Enter a parallel state at specific, non-default coordinates in different regions.
-- **Terminate**: Halt processing of the machine from anywhere.
-- **Final**: Work for the parent is complete; executes completers.
+```yaml
+dependencies:
+  hierarchical_state_machine: ^2.4.0
+```
 
-### Event Deferral
+Define your state and event enums, build a `MachineBlueprint`, compile it, and send events:
 
-Capture events that cannot be handled in the current state and automatically replay them once the machine transitions to a state that can.
+```dart
+import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 
-### Serialization
+enum TurnstileState { root, locked, unlocked }
+enum TurnstileEvent { coin, push }
 
-Are running machine can be serialized to JSON when it is settled (not transitioning, not handling events).
-Developers need to provide a way to serialize data (by adding `.toJson()` to objects) and deserialize by passing in decoder factories.
+Future<void> main() async {
+  final blueprint = MachineBlueprint<TurnstileState, TurnstileEvent>(
+    name: 'Turnstile',
+    root: .composite(
+      id: .root,
+      initial: .locked,
+      children: [
+        .composite(
+          id: .locked,
+          on: {
+            .coin: .to(
+              target: .unlocked,
+              guard: (event, data) => data == 0.25,
+            ),
+          },
+        ),
+        .composite(
+          id: .unlocked,
+          on: {.push: .to(target: .locked)},
+        ),
+      ],
+    ),
+  );
+
+  final (machine, errors) = blueprint.compile();
+  if (errors.isNotEmpty) {
+    print('Invalid blueprint: $errors');
+    return;
+  }
+
+  machine!.start();
+  print(machine.stateString); // State(TurnstileState.root)/State(TurnstileState.locked)
+
+  await machine.handle(.coin, 0.25);
+  print(machine.stateString); // State(TurnstileState.root)/State(TurnstileState.unlocked)
+
+  await machine.handle(.push);
+  print(machine.stateString); // State(TurnstileState.root)/State(TurnstileState.locked)
+}
+```
+
+## Transition execution order
+
+PSSM defines a strict order for guards, exits, transition actions, and entries:
+
+```text
+Assume event T1 fires while s11 is the active state:
+  1) T1 bubbles from s11 to s1
+  2) Guard g() runs. If it returns false, stop.
+  3) Callbacks run in order: a(), b(), t(), c(), d(), e()
+
+┌──────────────────────────|s|──────────────────────────┐
+│┌────|s1|────┐                    ┌────|s2|───────────┐│
+││exit:b()    │                    │entry:c()          ││
+││┌──|s11|──┐ │                    │-*:d()->┌──|s21|──┐││
+│││exit:a() │ │--T1{guard:g(),     │        │entry:e()│││
+│││         │ │      action:t()}-->│        │         │││
+││└─────────┘ │                    │        └─────────┘││
+│└────────────┘                    └───────────────────┘│
+└───────────────────────────────────────────────────────┘
+```
+
+Exit callbacks run bottom-up, the transition action runs in between, and entry callbacks run top-down. See [Core concepts](docs/concepts.md#exact-order-of-execution) for the full sequence diagram and rules.
+
+## Feature tour
+
+| Feature | What it does | Learn more |
+| --- | --- | --- |
+| Composite states & bubbling | Nest states so parents handle shared events and transitions stay small. | [Core concepts](docs/concepts.md) |
+| Local, external, and internal transitions | Control whether a transition restarts the enclosing state or runs in place. | [Core concepts](docs/concepts.md) |
+| Blueprint reuse (`copyWith`, `replaceState`) | Derive new workflows from an immutable base blueprint. | [Core concepts](docs/concepts.md) |
+| Parallel regions | Run multiple sub-states at the same time and react when all regions finish. | [Advanced states](docs/advanced-states.md) |
+| Shallow and deep history | Return to a composite state and resume where the machine left off. | [Advanced states](docs/advanced-states.md) |
+| Choice, Fork, Final, and Terminate | Branch on runtime data, enter parallel regions directly, or halt execution. | [Advanced states](docs/advanced-states.md) |
+| Event deferral | Pause events in states that cannot handle them yet and replay them on exit. | [Advanced states](docs/advanced-states.md) |
+| JSON serialization | Snapshot a settled machine with a blueprint fingerprint and restore it later. | [Serialization](docs/serialization.md) |
+| PlantUML export | Generate PlantUML statechart diagrams directly from any `MachineBlueprint`. | [PlantUML export](docs/plantuml.md) |
+
+## Examples
+
+Runnable programs live in the `example/` directory:
+
+- [example/main.dart](example/main.dart) combines composite states, choice branching, parallel regions, history, forks, termination, and PlantUML export.
+- [example/keyboard.dart](example/keyboard.dart) models independent Caps Lock and Num Lock keys with a parallel state.
+- [example/copy_with.dart](example/copy_with.dart) extends a staging CI/CD blueprint into a production blueprint with `copyWith` and `replaceState`.
 
 ## Documentation
 
-For a deep dive into transition segments, guard evaluations, and action execution order, see the [API Documentation](https://pub.dev/documentation/hierarchical_state_machine/latest/).
-
-## Order of Execution
-
-When an event is "handled" by a state; the order of operations is defined by PSSM. The following is a brief overview.
-
-```dart
-/// Order of operations for the following state, assuming event T1 is fired and
-/// s11 is the current state.
-///     1) T1 delivered to s1
-///     2) Guard g() is called. If it returns false, stop.
-///     3) a(), b(), t(), c(), d(), e()
-/// ┌──────────────────────────|s|──────────────────────────┐
-/// │┌────|s1|────┐                    ┌────|s2|───────────┐│
-/// ││exit:b()    │                    │entry:c()          ││
-/// ││┌──|s11|──┐ │                    │-*:d()->┌──|s21|──┐││
-/// │││exit:a() │ │--T1{guard:g(),     │        │entry:e()│││
-/// │││         │ │      action:t()}-->│        │         │││
-/// ││└─────────┘ │                    │        └─────────┘││
-/// │└────────────┘                    └───────────────────┘│
-/// └───────────────────────────────────────────────────────┘
-```
+- [Core concepts](docs/concepts.md): blueprints, compilation, event bubbling, transition kinds, execution order, queues, observers, and blueprint reuse.
+- [Advanced states](docs/advanced-states.md): parallel regions, final and completion transitions, shallow and deep history, choice, fork, terminate, and event deferral.
+- [Serialization](docs/serialization.md): saving snapshots to JSON, restoring with factories, and validating blueprint fingerprints.
+- [PlantUML export](docs/plantuml.md): turning blueprints into PlantUML diagrams with `plant_uml.dart`.
+- [API Reference on pub.dev](https://pub.dev/documentation/hierarchical_state_machine/latest/): complete DartDoc for every public class and method.
