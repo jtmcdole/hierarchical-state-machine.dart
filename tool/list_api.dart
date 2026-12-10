@@ -6,10 +6,11 @@ import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:path/path.dart' as p;
 
-Future<int> main(List<String> args) async {
+Future<void> main(List<String> args) async {
   if (args.any((arg) => arg == '--help' || arg == '-h') || args.length > 1) {
     stderr.writeln('Usage: dart list_api.dart [<path_to_output>]');
-    return -1;
+    exitCode = 64;
+    return;
   }
 
   final paths = [
@@ -34,15 +35,13 @@ Future<int> main(List<String> args) async {
   }
 
   if (args.length == 1) {
-    // Write directly to file to bypass shell redirection behavior
+    // Write directly to file to bypass shell redirection behavior.
     final file = File(args[0]);
     await file.writeAsString('$buffer', encoding: utf8, flush: true);
     print('API surface written to ${args[0]} with LF line endings.');
   } else {
     stdout.write('$buffer');
   }
-
-  return 0;
 }
 
 void handleLibrary(ResolvedLibraryResult libraryResult, StringBuffer buffer) {
@@ -50,224 +49,193 @@ void handleLibrary(ResolvedLibraryResult libraryResult, StringBuffer buffer) {
   buffer.writeln('# PUBLIC API FOR `$library`');
 
   final publicNames = library.exportNamespace.definedNames2;
-  final sortedNames = publicNames.keys.toList()..sort();
+  final sortedNames = [...publicNames.keys]..sort();
 
-  for (var name in sortedNames) {
+  for (final name in sortedNames) {
     final element = publicNames[name]!;
 
-    // Check kind instead of using 'isGetter' or 'is' types for reliability
-    if (element.kind == ElementKind.CLASS ||
-        element.kind == ElementKind.MIXIN) {
-      final interfaceElement = element as InterfaceElement;
-      final kind = element.kind == ElementKind.CLASS ? 'Class' : 'Mixin';
-      buffer.writeln('## $kind: `$name`');
-
-      // 1. Constructors & Factories (Sorted) - Classes only
-      if (element is ClassElement) {
-        final constructors =
-            element.constructors.where((c) => c.isPublic).toList()
-              ..sort((a, b) => a.name!.compareTo(b.name!));
-
-        final collector = <String>[];
-        for (var ctor in constructors) {
-          final type = ctor.isFactory ? 'factory ' : '';
-          // Clean up ".new" for unnamed constructors
-          final ctorName = (ctor.name == 'new' || ctor.name!.isEmpty)
-              ? name
-              : '$name.${ctor.name}';
-
-          collector.add(
-            '  $type$ctorName(${_formatParams(ctor.formalParameters)});',
-          );
-        }
-        if (collector.isNotEmpty) {
-          buffer.writeln('### Constructors');
-          buffer.writeln('```dart');
-          buffer.writeln(collector.join('\n'));
-          buffer.writeln('```');
-          collector.clear();
-        }
-      }
-
-      // 2. Members / Fields (Sorted)
-      final fields = interfaceElement.fields.where((f) => f.isPublic).toList()
-        ..sort((a, b) => a.name!.compareTo(b.name!));
-
-      final collector = <String>[];
-      for (var field in fields) {
-        collector.add('  ${field.type.getDisplayString()} ${field.name};');
-      }
-      if (collector.isNotEmpty) {
-        buffer.writeln('### Fields');
-        buffer.writeln('```dart');
-        buffer.writeln(collector.join('\n'));
-        buffer.writeln('```');
-        collector.clear();
-      }
-
-      // 3. Methods (Sorted)
-      final methods =
-          interfaceElement.methods
-              .where((m) => m.isPublic && m.isOriginDeclaration)
-              .toList()
-            ..sort((a, b) => a.name!.compareTo(b.name!));
-
-      for (var method in methods) {
-        collector.add(
-          '  ${method.returnType.getDisplayString()} ${method.name}(${_formatParams(method.formalParameters)});',
+    // Check kind instead of using 'is' types because EnumElement implements
+    // InterfaceElement.
+    switch (element.kind) {
+      case .CLASS || .MIXIN:
+        _writeInterface(name, element as InterfaceElement, buffer);
+      case .ENUM:
+        _writeEnum(name, element as EnumElement, buffer);
+      case .EXTENSION:
+        _writeExtension(name, element as ExtensionElement, buffer);
+      case .FUNCTION:
+        _writeTopLevelFunction(
+          name,
+          element as TopLevelFunctionElement,
+          buffer,
         );
-      }
-      if (collector.isNotEmpty) {
-        buffer.writeln('### Methods');
-        buffer.writeln('```dart');
-        buffer.writeln(collector.join('\n'));
-        buffer.writeln('```');
-        collector.clear();
-      }
-    } else if (element.kind == ElementKind.ENUM) {
-      final enumElement = element as EnumElement;
-      buffer.writeln('## Enum: `$name`');
-
-      // 1. Values
-      final values = enumElement.constants.map((c) => c.name).join(', ');
-      buffer.writeln('### Values');
-      buffer.writeln('`$values`');
-
-      // 2. Fields (Sorted)
-      final fields =
-          enumElement.fields
-              .where((f) => f.isPublic && !f.isEnumConstant)
-              .toList()
-            ..sort((a, b) => a.name!.compareTo(b.name!));
-
-      final collector = <String>[];
-      for (var field in fields) {
-        collector.add('  ${field.type.getDisplayString()} ${field.name};');
-      }
-      if (collector.isNotEmpty) {
-        buffer.writeln('### Fields');
-        buffer.writeln('```dart');
-        buffer.writeln(collector.join('\n'));
-        buffer.writeln('```');
-        collector.clear();
-      }
-
-      // 3. Methods (Sorted)
-      final methods =
-          enumElement.methods
-              .where((m) => m.isPublic && m.isOriginDeclaration)
-              .toList()
-            ..sort((a, b) => a.name!.compareTo(b.name!));
-
-      for (var method in methods) {
-        collector.add(
-          '  ${method.returnType.getDisplayString()} ${method.name}(${_formatParams(method.formalParameters)});',
+      case .GETTER:
+        final getter = element as PropertyAccessorElement;
+        buffer.writeln(
+          '## Global Variable: `${getter.returnType.getDisplayString()} $name`',
         );
-      }
-      if (collector.isNotEmpty) {
-        buffer.writeln('### Methods');
-        buffer.writeln('```dart');
-        buffer.writeln(collector.join('\n'));
-        buffer.writeln('```');
-        collector.clear();
-      }
-    } else if (element.kind == ElementKind.EXTENSION) {
-      final extElement = element as ExtensionElement;
-      buffer.writeln(
-        '## Extension: `$name` on `${extElement.extendedType.getDisplayString()}`',
-      );
-
-      final collector = <String>[];
-
-      final getters = extElement.getters.where((a) => a.isPublic).toList()
-        ..sort((a, b) => a.name!.compareTo(b.name!));
-      for (var getter in getters) {
-        collector.add('  ${getter.returnType} get ${getter.name};');
-      }
-
-      final setters = extElement.setters.where((a) => a.isPublic).toList()
-        ..sort((a, b) => a.name!.compareTo(b.name!));
-      for (var setter in setters) {
-        collector.add('  set ${setter.name}(${setter.formalParameters});');
-      }
-
-      if (collector.isNotEmpty) {
-        buffer.writeln('### Fields / Accessors');
-        buffer.writeln('```dart');
-        buffer.writeln(collector.join('\n'));
-        buffer.writeln('```');
-        collector.clear();
-      }
-
-      // 2. Methods (Sorted)
-      final methods =
-          extElement.methods
-              .where((m) => m.isPublic && m.isOriginDeclaration)
-              .toList()
-            ..sort((a, b) => a.name!.compareTo(b.name!));
-
-      for (var method in methods) {
-        collector.add(
-          '  ${method.returnType.getDisplayString()} ${method.name}(${_formatParams(method.formalParameters)});',
-        );
-      }
-      if (collector.isNotEmpty) {
-        buffer.writeln('### Methods');
-        buffer.writeln('```dart');
-        buffer.writeln(collector.join('\n'));
-        buffer.writeln('```');
-        collector.clear();
-      }
-    } else if (element.kind == ElementKind.FUNCTION) {
-      final func = element as TopLevelFunctionElement;
-      buffer.writeln(
-        '## Global Function: `${func.returnType.getDisplayString()} $name(${_formatParams(func.formalParameters)})`',
-      );
-    } else if (element.kind == ElementKind.GETTER) {
-      final getter = element as PropertyAccessorElement;
-      buffer.writeln(
-        '## Global Variable: `${getter.returnType.getDisplayString()} $name`',
-      );
+      case _:
+        break;
     }
   }
+}
+
+int _byName(Element a, Element b) => a.name!.compareTo(b.name!);
+
+void _writeCodeSection(
+  StringBuffer buffer,
+  String heading,
+  List<String> lines,
+) {
+  if (lines.isEmpty) return;
+  buffer.writeln('### $heading');
+  buffer.writeln('```dart');
+  buffer.writeln(lines.join('\n'));
+  buffer.writeln('```');
+}
+
+void _writeConstructors(
+  StringBuffer buffer,
+  String name,
+  ClassElement element,
+) {
+  final constructors = [
+    for (final ctor in element.constructors)
+      if (ctor.isPublic) ctor,
+  ]..sort(_byName);
+
+  _writeCodeSection(buffer, 'Constructors', [
+    for (final ctor in constructors) _formatConstructor(name, ctor),
+  ]);
+}
+
+String _formatConstructor(String className, ConstructorElement ctor) {
+  final type = ctor.isFactory ? 'factory ' : '';
+  // Clean up ".new" for unnamed constructors.
+  final ctorName = (ctor.name == 'new' || ctor.name!.isEmpty)
+      ? className
+      : '$className.${ctor.name}';
+  return '  $type$ctorName(${_formatParams(ctor.formalParameters)});';
+}
+
+void _writeFields(StringBuffer buffer, List<FieldElement> fields) {
+  fields.sort(_byName);
+  _writeCodeSection(buffer, 'Fields', [
+    for (final field in fields)
+      '  ${field.type.getDisplayString()} ${field.name};',
+  ]);
+}
+
+void _writeMethods(StringBuffer buffer, List<MethodElement> methods) {
+  final publicMethods = [
+    for (final method in methods)
+      if (method.isPublic && method.isOriginDeclaration) method,
+  ]..sort(_byName);
+
+  _writeCodeSection(buffer, 'Methods', [
+    for (final method in publicMethods)
+      '  ${method.returnType.getDisplayString()} ${method.name}'
+          '(${_formatParams(method.formalParameters)});',
+  ]);
+}
+
+void _writeInterface(
+  String name,
+  InterfaceElement element,
+  StringBuffer buffer,
+) {
+  final kind = element.kind == .CLASS ? 'Class' : 'Mixin';
+  buffer.writeln('## $kind: `$name`');
+
+  if (element is ClassElement) {
+    _writeConstructors(buffer, name, element);
+  }
+
+  _writeFields(buffer, [
+    for (final field in element.fields)
+      if (field.isPublic) field,
+  ]);
+  _writeMethods(buffer, element.methods);
+}
+
+void _writeEnum(String name, EnumElement element, StringBuffer buffer) {
+  buffer.writeln('## Enum: `$name`');
+
+  final values = [for (final c in element.constants) c.name].join(', ');
+  buffer.writeln('### Values');
+  buffer.writeln('`$values`');
+
+  _writeFields(buffer, [
+    for (final field in element.fields)
+      if (field.isPublic && !field.isEnumConstant) field,
+  ]);
+  _writeMethods(buffer, element.methods);
+}
+
+void _writeExtension(
+  String name,
+  ExtensionElement element,
+  StringBuffer buffer,
+) {
+  buffer.writeln(
+    '## Extension: `$name` on `${element.extendedType.getDisplayString()}`',
+  );
+
+  final getters = [
+    for (final getter in element.getters)
+      if (getter.isPublic) getter,
+  ]..sort(_byName);
+
+  final setters = [
+    for (final setter in element.setters)
+      if (setter.isPublic) setter,
+  ]..sort(_byName);
+
+  _writeCodeSection(buffer, 'Fields / Accessors', [
+    for (final getter in getters)
+      '  ${getter.returnType.getDisplayString()} get ${getter.name};',
+    for (final setter in setters)
+      '  set ${setter.name}(${_formatParams(setter.formalParameters)});',
+  ]);
+
+  _writeMethods(buffer, element.methods);
+}
+
+void _writeTopLevelFunction(
+  String name,
+  TopLevelFunctionElement func,
+  StringBuffer buffer,
+) {
+  buffer.writeln(
+    '## Global Function: '
+    '`${func.returnType.getDisplayString()} $name(${_formatParams(func.formalParameters)})`',
+  );
 }
 
 String _formatParams(List<FormalParameterElement> parameters) {
   if (parameters.isEmpty) return '';
 
-  final requiredPositional = parameters.where((p) => p.isRequiredPositional);
-  final optionalPositional = parameters.where((p) => p.isOptionalPositional);
-  final named = parameters.where((p) => p.isNamed);
+  final requiredPositional = <String>[];
+  final optionalPositional = <String>[];
+  final named = <String>[];
 
-  List<String> parts = [];
-
-  // 1. Required Positional
-  if (requiredPositional.isNotEmpty) {
-    parts.add(
-      requiredPositional
-          .map((p) => '${p.type.getDisplayString()} ${p.name}')
-          .join(', '),
-    );
+  for (final param in parameters) {
+    final formatted = '${param.type.getDisplayString()} ${param.name}';
+    if (param.isRequiredPositional) {
+      requiredPositional.add(formatted);
+    } else if (param.isOptionalPositional) {
+      optionalPositional.add(formatted);
+    } else if (param.isNamed) {
+      final prefix = param.isRequiredNamed ? 'required ' : '';
+      named.add('$prefix$formatted');
+    }
   }
 
-  // 2. Optional Positional: Grouped in one set of []
-  if (optionalPositional.isNotEmpty) {
-    final inner = optionalPositional
-        .map((p) => '${p.type.getDisplayString()} ${p.name}')
-        .join(', ');
-    parts.add('[$inner]');
-  }
-
-  // 3. Named: Grouped in one set of {}
-  if (named.isNotEmpty) {
-    final inner = named
-        .map((p) {
-          final requiredPrefix = p.isRequiredNamed ? 'required ' : '';
-          return '$requiredPrefix${p.type.getDisplayString()} ${p.name}';
-        })
-        .join(', ');
-    parts.add('{$inner}');
-  }
+  final parts = [
+    if (requiredPositional.isNotEmpty) requiredPositional.join(', '),
+    if (optionalPositional.isNotEmpty) '[${optionalPositional.join(', ')}]',
+    if (named.isNotEmpty) '{${named.join(', ')}}',
+  ];
 
   return parts.join(', ');
 }
