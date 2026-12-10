@@ -169,7 +169,7 @@ class MachineBlueprint<S, E> {
         kind: defaultTransDef.kind,
         history: defaultTransDef.history,
       );
-      if (defaultTarget is ParallelState &&
+      if (defaultTarget is ParallelState<S, E> &&
           defaultTransDef.history == .shallow) {
         errors.add(
           TransitionError(
@@ -186,12 +186,13 @@ class MachineBlueprint<S, E> {
     }
 
     for (final optionDef in def.options) {
-      BaseState<S, E>? target;
-
-      target = statesMap[optionDef.target];
+      final targetId = optionDef.target;
+      final target = targetId != null ? statesMap[targetId] : null;
       if (target == null) {
         errors.add(
-          MissingStateError(optionDef.target, def.id, 'choice option'),
+          targetId != null
+              ? MissingStateError(targetId, def.id, 'choice option')
+              : MissingStateError<S?>(null, def.id, 'choice option'),
         );
       }
 
@@ -203,11 +204,11 @@ class MachineBlueprint<S, E> {
         kind: optionDef.kind,
         history: optionDef.history,
       );
-      if (target is ParallelState && optionDef.history == .shallow) {
+      if (target is ParallelState<S, E> && optionDef.history == .shallow) {
         errors.add(
           TransitionError(
             choice.id,
-            target!.id,
+            target.id,
             'choice optional transition cannot target parallel state with shallow history',
           ),
         );
@@ -243,7 +244,7 @@ class MachineBlueprint<S, E> {
         history: transDef.history,
       );
 
-      if (target is ParallelState && forkTrans.history == .shallow) {
+      if (target is ParallelState<S, E> && forkTrans.history == .shallow) {
         errors.add(
           TransitionError(
             fork.id,
@@ -338,12 +339,12 @@ class MachineBlueprint<S, E> {
     Map<S, BaseState<S, E>> statesMap,
     List<ValidationError> errors,
   ) {
-    if (def.initial != null) {
-      final initial = statesMap[def.initial];
+    if (def.initial case final initialId?) {
+      final initial = statesMap[initialId];
       if (initial == null) {
-        errors.add(MissingStateError(def.initial, def.id, 'initial state'));
+        errors.add(MissingStateError(initialId, def.id, 'initial state'));
       } else if (!initial.isDescendantOf(state)) {
-        errors.add(InvalidInitialStateError(def.initial, def.id));
+        errors.add(InvalidInitialStateError(initialId, def.id));
       } else {
         state.initialState = initial;
         state.onInitialState = def.initialAction;
@@ -382,7 +383,7 @@ class MachineBlueprint<S, E> {
       if (target != null) {
         final lca = _resolveLca(state, target, compDef.kind);
         state.completionHandlers.last.lca = lca;
-        if (target is ParallelState && compDef.history == .shallow) {
+        if (target is ParallelState<S, E> && compDef.history == .shallow) {
           errors.add(
             TransitionError(
               state.id,
@@ -406,14 +407,13 @@ class MachineBlueprint<S, E> {
     Map<S, BaseState<S, E>> statesMap,
     List<ValidationError> errors,
     CompositeBlueprint<S, E> def,
-    event,
+    E event,
     State<S, E> state,
   ) {
-    final target = transDef.target != null ? statesMap[transDef.target] : null;
-    if (transDef.target != null && target == null) {
-      errors.add(
-        MissingStateError(transDef.target, def.id, 'event handler "$event"'),
-      );
+    final targetId = transDef.target;
+    final target = targetId != null ? statesMap[targetId] : null;
+    if (targetId != null && target == null) {
+      errors.add(MissingStateError(targetId, def.id, 'event handler "$event"'));
     }
 
     final lca = target != null
@@ -431,7 +431,7 @@ class MachineBlueprint<S, E> {
     handlers.last.lca = lca;
 
     if (target != null) {
-      if (target is ParallelState && transDef.history == .shallow) {
+      if (target is ParallelState<S, E> && transDef.history == .shallow) {
         errors.add(
           TransitionError(
             state.id,

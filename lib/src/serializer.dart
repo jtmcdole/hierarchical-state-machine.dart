@@ -114,7 +114,7 @@ class Serializer<S, E> {
   }) async {
     if (hsm.isRunning) throw StateError('The machine is currently running');
 
-    final Map<String, Object?> snapshot = json.decode(source);
+    final snapshot = json.decode(source) as Map<String, Object?>;
 
     if (!ignoreFingerPrint) {
       _verifyFingerprint(hsm, snapshot);
@@ -147,7 +147,7 @@ class Serializer<S, E> {
     Object? Function(Object) dataFactory,
   ) {
     final eventPool = <int, EventData<E>>{};
-    if (deferred is! List) return eventPool;
+    if (deferred is! List<Object?>) return eventPool;
 
     for (final entry in deferred) {
       if (entry case {
@@ -174,7 +174,7 @@ class Serializer<S, E> {
     Map<int, EventData<E>> eventPool,
     S Function(Object) stateFactory,
   ) {
-    if (states is! List) return;
+    if (states is! List<Object?>) return;
 
     for (final entry in states) {
       if (entry case Map<String, Object?> stateData) {
@@ -200,11 +200,13 @@ class Serializer<S, E> {
 
     state.isActive = stateData['active'] == true;
 
-    if (stateData['deferrals'] case List ids) {
+    if (stateData['deferrals'] case final List<Object?> ids) {
       state.deferredQueue.clear();
-      for (final int eventId in ids) {
-        if (eventPool[eventId] case final event?) {
-          state.deferredQueue.add(event);
+      for (final rawId in ids) {
+        if (rawId is int) {
+          if (eventPool[rawId] case final event?) {
+            state.deferredQueue.add(event);
+          }
         }
       }
     }

@@ -1,7 +1,7 @@
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 
 void main() async {
-  final output = [];
+  final output = <Object?>[];
 
   final machineDef = MachineBlueprint<String, String>(
     name: 'keyboard',

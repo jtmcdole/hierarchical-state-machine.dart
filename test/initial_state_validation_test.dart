@@ -17,7 +17,7 @@ void main() {
 
       expect(machine, isNull);
       expect(errors, hasLength(1));
-      expect(errors.first, isA<MissingStateError>());
+      expect(errors.first, isA<MissingStateError<String>>());
       expect(
         errors.first.message,
         contains('Missing state "missing" in initial state of state "root"'),
@@ -45,7 +45,7 @@ void main() {
 
       expect(machine, isNull);
       expect(errors, hasLength(1));
-      expect(errors.first, isA<InvalidInitialStateError>());
+      expect(errors.first, isA<InvalidInitialStateError<String>>());
       expect(
         errors.first.message,
         contains(
@@ -68,7 +68,7 @@ void main() {
 
       expect(machine, isNull);
       expect(errors, hasLength(1));
-      expect(errors.first, isA<InvalidInitialStateError>());
+      expect(errors.first, isA<InvalidInitialStateError<String>>());
       expect(
         errors.first.message,
         contains('Initial state "root" is not a proper descendant of "root"'),
