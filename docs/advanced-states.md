@@ -28,7 +28,8 @@ stateDiagram-v2
 Key rules for parallel states:
 
 - All regions enter in declaration order when the parallel state enters.
-- Every event goes to every region. If two regions both handle the same event, both transitions run.
+- Regions process events in declaration order. If two regions handle the same event without leaving the parallel state, both transitions run.
+- When two regions have conflicting transitions, such as an explicit exit leaving the parallel state, the earlier region wins. Later regions do not run after the parallel state exits or the machine terminates.
 - Regions exit in declaration order when an external transition leaves the parallel state.
 - `machine.stateString` formats active parallel regions in parentheses, such as `ParallelState(keyboard)/(State(main_keypad)/State(main_default),State(numeric_keypad)/State(numbers))`.
 
