@@ -115,15 +115,7 @@ base class ParallelState<S, E> extends State<S, E> {
       // The child is being entered either as part of the target path
       // or as a default entry (index 0 of its own path).
       if (child == activeChild) {
-        child._enter(
-          path,
-          index + 1,
-          eventData: eventData,
-          history: switch (history) {
-            .deep => .deep,
-            _ => .none,
-          },
-        );
+        child._enter(path, index + 1, eventData: eventData, history: history);
       } else {
         child._enter(
           [child],
