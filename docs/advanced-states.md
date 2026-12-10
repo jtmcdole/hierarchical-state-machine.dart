@@ -215,13 +215,16 @@ flowchart LR
 
 ## Terminate pseudostates
 
-A `TerminateBlueprint` (`.terminate(id: ...)`) halts the machine immediately. When a transition enters a terminate state:
+A `TerminateBlueprint` (`.terminate(id: ...)`) halts the machine immediately.
+
+A transition to a terminate state exits active states below its lowest common ancestor (LCA). Ancestor states at or above the LCA do not run `exit` callbacks. By contrast, `machine.stop()` exits the full active hierarchy up through the root.
+
+When the transition enters the terminate state:
 
 1. `machine.isRunning` becomes `false`.
-2. The machine clears all recorded history and deferred event queues.
-3. The machine invokes `observer.onMachineTerminated(machine)` and the `onTerminated` callback passed to `compile()`.
-
-Unlike `machine.stop()`, termination does not run `exit` callbacks on active states.
+2. The machine drains pending events from the queue as unhandled (`false`).
+3. The machine clears all active flags, recorded history, and deferred queues.
+4. The machine invokes `observer.onMachineTerminated(machine)` and the `onTerminated` callback passed to `compile()`.
 
 ## Event deferral
 
