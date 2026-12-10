@@ -1,4 +1,4 @@
-import 'package:hierarchical_state_machine/src/machine.dart';
+import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 
 enum State { root, source, build, test, deploy, approval, promote, terminate }
 
