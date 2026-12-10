@@ -181,7 +181,9 @@ class MachineBlueprint<S, E> {
         );
       }
 
-      choice.defaultChoice.lca = lowestCommonAncestor(choice, defaultTarget);
+      final lca = lowestCommonAncestor(choice, defaultTarget);
+      choice.defaultChoice.lca = lca;
+      _validateOrthogonalTransition(choice, defaultTarget, lca, errors);
     }
 
     for (final optionDef in def.options) {
@@ -213,7 +215,9 @@ class MachineBlueprint<S, E> {
       }
 
       if (target != null) {
-        handler.lca = lowestCommonAncestor(choice, target);
+        final lca = lowestCommonAncestor(choice, target);
+        handler.lca = lca;
+        _validateOrthogonalTransition(choice, target, lca, errors);
       }
       choice.choiceOptions.add(handler);
     }
@@ -390,7 +394,8 @@ class MachineBlueprint<S, E> {
         history: compDef.history,
       );
       if (target != null) {
-        state.completionHandlers.last.lca = lowestCommonAncestor(state, target);
+        final lca = lowestCommonAncestor(state, target);
+        state.completionHandlers.last.lca = lca;
         if (target is ParallelState && compDef.history == .shallow) {
           errors.add(
             TransitionError(
@@ -400,6 +405,7 @@ class MachineBlueprint<S, E> {
             ),
           );
         }
+        _validateOrthogonalTransition(state, target, lca, errors);
       }
     }
 
@@ -473,6 +479,24 @@ class MachineBlueprint<S, E> {
           ),
         );
       }
+      _validateOrthogonalTransition(state, target, lca, errors);
+    }
+  }
+
+  void _validateOrthogonalTransition(
+    BaseState<S, E> source,
+    BaseState<S, E> target,
+    BaseState<S, E>? lca,
+    List<ValidationError> errors,
+  ) {
+    if (lca is ParallelState<S, E> && !source.hasLineage(target)) {
+      errors.add(
+        TransitionError(
+          source.id,
+          target.id,
+          'cannot transition directly between orthogonal regions of ${lca.id}',
+        ),
+      );
     }
   }
 }
