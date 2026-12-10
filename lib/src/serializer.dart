@@ -12,115 +12,87 @@ class Serializer<S, E> {
     // Ensure we're settled
     await hsm.settled;
 
-    final output = AccumulatorSink<Digest>();
-    final fingerprint = sha1.startChunkedConversion(output);
-
     final eventPool = <int, EventData<E>>{};
-
-    fingerprint.add(utf8.encode(hsm.name));
-    fingerprint.add([0x0]);
+    final states = [
+      for (final child in _sortedStates(hsm))
+        _encoderVisitState(child, eventPool),
+    ];
 
     final snapshot = <String, Object?>{
       'name': hsm.name,
       'nextEventId': hsm._nextEventDataId,
+      'states': states,
+      'deferred': [
+        for (final e in eventPool.values)
+          {'id': e.id, 'event': e.event, 'data': e.data, 'handled': e.handled},
+      ],
+      'fingerprint': _calculateFingerprint(hsm),
     };
-
-    final children = [...hsm._states.values]
-      ..sort((a, b) => a.id.toString().compareTo(b.id.toString()));
-
-    snapshot['states'] = [
-      for (var child in children)
-        _encoderVisitState(child, eventPool, fingerprint),
-    ];
-
-    snapshot['deferred'] = [
-      for (final e in eventPool.values)
-        {'id': e.id, 'event': e.event, 'data': e.data, 'handled': e.handled},
-    ];
-
-    fingerprint.close();
-    snapshot['fingerprint'] = output.events.first.toString();
 
     return json.encode(snapshot);
   }
 
+  List<BaseState<S, E>> _sortedStates(Machine<S, E> hsm) =>
+      [...hsm._states.values]..sort((a, b) => '${a.id}'.compareTo('${b.id}'));
+
   Map<String, Object?> _encoderVisitState(
     BaseState<S, E> state,
     Map<int, EventData<E>> eventPool,
-    ByteConversionSink fingerprint,
   ) {
-    fingerprint.add(utf8.encode('${state.id}'));
-    fingerprint.add([0x0]);
-    fingerprint.add(utf8.encode('${state.type}'));
-    fingerprint.add([0x0]);
     final map = <String, Object?>{
       'id': state.id,
       if (state.isActive) 'active': true,
     };
 
-    if (state case State<S, E> composite) {
-      final deferredSet = [for (final event in composite.deferEvents) '$event']
-        ..sort();
-      // I'm adding the deferred events set because changing the deferred queue
-      // could cause serious issues with stuck events if an event removed.
-      for (final event in deferredSet) {
-        fingerprint.add(utf8.encode(event));
-        fingerprint.add([0x0]);
-      }
+    if (state is! State<S, E>) return map;
 
-      if (composite.deferredQueue.isNotEmpty) {
-        final deferrals = <int>[];
-        for (var deferral in composite.deferredQueue) {
-          deferrals.add(deferral.id);
-          eventPool[deferral.id] ??= deferral;
-        }
-        map['deferrals'] = deferrals;
+    if (state.deferredQueue.isNotEmpty) {
+      final deferrals = <int>[];
+      for (final deferral in state.deferredQueue) {
+        deferrals.add(deferral.id);
+        eventPool[deferral.id] ??= deferral;
       }
+      map['deferrals'] = deferrals;
+    }
 
-      if (composite._active case BaseState<S, E> active) {
-        map['activeId'] = active.id;
-      }
+    if (state._active case BaseState<S, E> active) {
+      map['activeId'] = active.id;
+    }
 
-      if (composite._history case BaseState<S, E> history) {
-        map['historyId'] = history.id;
-      }
+    if (state._history case BaseState<S, E> history) {
+      map['historyId'] = history.id;
     }
 
     return map;
   }
 
-  Future<String> _calculateFingerprint(Machine<S, E> hsm) async {
+  String _calculateFingerprint(Machine<S, E> hsm) {
     final output = AccumulatorSink<Digest>();
     final fingerprint = sha1.startChunkedConversion(output);
 
-    // Replicate the exact preamble from encode
     fingerprint.add(utf8.encode(hsm.name));
-    fingerprint.add([0x0]);
+    fingerprint.add(const [0x0]);
 
-    // Sort and visit states exactly as encode does
-    final children = [...hsm._states.values]
-      ..sort((a, b) => a.id.toString().compareTo(b.id.toString()));
-
-    for (var child in children) {
+    for (final child in _sortedStates(hsm)) {
       fingerprint.add(utf8.encode('${child.id}'));
-      fingerprint.add([0x0]);
+      fingerprint.add(const [0x0]);
       fingerprint.add(utf8.encode('${child.type}'));
-      fingerprint.add([0x0]);
+      fingerprint.add(const [0x0]);
       if (child case State<S, E> composite) {
         final deferredSet = [
           for (final event in composite.deferEvents) '$event',
         ]..sort();
-        // I'm adding the deferred events set because changing the deferred queue
-        // could cause serious issues with stuck events if an event removed.
+        // Include deferred events because changing deferrals can leave
+        // serialized events stuck in queues.
         for (final event in deferredSet) {
           fingerprint.add(utf8.encode(event));
-          fingerprint.add([0x0]);
+          fingerprint.add(const [0x0]);
         }
       }
     }
 
     fingerprint.close();
-    return output.events.first.toString();
+    return '${output.events.first}';
   }
 
   /// Hydrates [source] into the non-running [hsm] and sets it running.
@@ -144,82 +116,108 @@ class Serializer<S, E> {
 
     final Map<String, Object?> snapshot = json.decode(source);
 
-    // 1. Integrity Check
-    final currentFingerprint = await _calculateFingerprint(hsm);
     if (!ignoreFingerPrint) {
-      if (snapshot['fingerprint'] case String storedFingerprint) {
-        if (storedFingerprint != currentFingerprint) {
-          throw FingerprintException(storedFingerprint, currentFingerprint);
-        }
-      } else {
-        throw FingerprintException(
-          '${snapshot['fingerprint']}',
-          currentFingerprint,
-        );
-      }
+      _verifyFingerprint(hsm, snapshot);
     }
 
-    // 2. Hydrate Event Pool
-    final eventPool = <int, EventData<E>>{};
-    if (snapshot['deferred'] case List differed) {
-      for (var event in differed) {
-        if (event case {
-          'id': int id,
-          'event': Object event,
-          'data': Object? data,
-          'handled': bool handled,
-        }) {
-          final hydrated = EventData<E>(
-            eventFactory(event),
-            data != null ? dataFactory(data) : data,
-            id,
-          ).._handled = handled;
-          eventPool[id] = hydrated;
-        }
-      }
-    }
+    final eventPool = _hydrateEventPool(
+      snapshot['deferred'],
+      eventFactory,
+      dataFactory,
+    );
 
     hsm._nextEventDataId = snapshot['nextEventId'] as int;
 
-    // 3. Restore State Data
-    if (snapshot['states'] case List states) {
-      for (final entry in states) {
-        if (entry is! Map<String, Object?>) continue;
-        final stateData = entry.cast<String, Object?>();
+    _restoreStates(hsm, snapshot['states'], eventPool, stateFactory);
 
-        final id = stateFactory(stateData['id'] as Object);
-        final state = hsm._states[id];
-        if (state == null) {
-          // This should never happy if the fingerprints matched...
-          throw MissingStateError(id, id, 'unable to hydrate missing state');
-        }
+    _awaken(hsm);
+  }
 
-        if (state case State<S, E> composite) {
-          composite.isActive = stateData['active'] == true;
-          // Restore Deferred Queue
-          if (stateData['deferrals'] case List ids) {
-            state.deferredQueue.clear();
-            for (final int eventId in ids) {
-              if (eventPool[eventId] case var event?) {
-                state.deferredQueue.add(event);
-              }
-            }
-          }
+  void _verifyFingerprint(Machine<S, E> hsm, Map<String, Object?> snapshot) {
+    final current = _calculateFingerprint(hsm);
+    final stored = snapshot['fingerprint'];
+    if (stored is! String || stored != current) {
+      throw FingerprintException('$stored', current);
+    }
+  }
 
-          // Restore Pointers
-          if (stateData['activeId'] != null) {
-            final activeId = stateFactory(stateData['activeId'] as Object);
-            state._active = hsm._states[activeId] as State<S, E>?;
-          }
-          if (stateData['historyId'] != null) {
-            final historyId = stateFactory(stateData['historyId'] as Object);
-            state._history = hsm._states[historyId] as State<S, E>?;
-          }
+  Map<int, EventData<E>> _hydrateEventPool(
+    Object? deferred,
+    E Function(Object) eventFactory,
+    Object? Function(Object) dataFactory,
+  ) {
+    final eventPool = <int, EventData<E>>{};
+    if (deferred is! List) return eventPool;
+
+    for (final entry in deferred) {
+      if (entry case {
+        'id': int id,
+        'event': Object event,
+        'data': Object? data,
+        'handled': bool handled,
+      }) {
+        final hydrated = EventData<E>(
+          eventFactory(event),
+          data != null ? dataFactory(data) : null,
+          id,
+        ).._handled = handled;
+        eventPool[id] = hydrated;
+      }
+    }
+
+    return eventPool;
+  }
+
+  void _restoreStates(
+    Machine<S, E> hsm,
+    Object? states,
+    Map<int, EventData<E>> eventPool,
+    S Function(Object) stateFactory,
+  ) {
+    if (states is! List) return;
+
+    for (final entry in states) {
+      if (entry case Map<String, Object?> stateData) {
+        _restoreState(hsm, stateData, eventPool, stateFactory);
+      }
+    }
+  }
+
+  void _restoreState(
+    Machine<S, E> hsm,
+    Map<String, Object?> stateData,
+    Map<int, EventData<E>> eventPool,
+    S Function(Object) stateFactory,
+  ) {
+    final id = stateFactory(stateData['id'] as Object);
+    final state = hsm._states[id];
+    if (state == null) {
+      // This should never happen if the fingerprints matched.
+      throw MissingStateError(id, id, 'unable to hydrate missing state');
+    }
+
+    if (state is! State<S, E>) return;
+
+    state.isActive = stateData['active'] == true;
+
+    if (stateData['deferrals'] case List ids) {
+      state.deferredQueue.clear();
+      for (final int eventId in ids) {
+        if (eventPool[eventId] case final event?) {
+          state.deferredQueue.add(event);
         }
       }
     }
 
-    _awaken(hsm);
+    if (stateData['activeId'] case final Object activeRaw) {
+      final activeId = stateFactory(activeRaw);
+      state._active = hsm._states[activeId] as State<S, E>?;
+    }
+
+    if (stateData['historyId'] case final Object historyRaw) {
+      final historyId = stateFactory(historyRaw);
+      state._history = hsm._states[historyId] as State<S, E>?;
+    }
   }
 
   void _awaken(Machine<S, E> hsm) {
