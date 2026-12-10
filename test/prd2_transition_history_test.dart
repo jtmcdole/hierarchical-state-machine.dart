@@ -15,6 +15,28 @@ enum MyEvent {
   toS1HistoryDeep,
 }
 
+enum _FallbackState {
+  root,
+  idle,
+  work,
+  dashboard,
+  editor,
+  draft,
+  review,
+  editorDone,
+  workDone,
+}
+
+enum _FallbackEvent {
+  enterWork,
+  resumeDeep,
+  openEditor,
+  toReview,
+  finishEditor,
+  finishWork,
+  leaveWork,
+}
+
 void main() {
   group('PRD 2.0: Transition History Logic', () {
     late Machine<MyState, MyEvent> machine;
@@ -129,5 +151,152 @@ void main() {
         // Wait, history records are updated on EXIT.
       });
     });
+  });
+
+  group('Deep history fallback to initial state', () {
+    (Machine<_FallbackState, _FallbackEvent>, List<String>) buildMachine() {
+      final log = <String>[];
+      final blueprint = MachineBlueprint<_FallbackState, _FallbackEvent>(
+        name: 'deep-history-fallback',
+        root: .composite(
+          id: .root,
+          initial: .idle,
+          children: [
+            .composite(
+              id: .idle,
+              on: {
+                .enterWork: .to(target: .work),
+                .resumeDeep: .to(target: .work, history: .deep),
+              },
+            ),
+            .composite(
+              id: .work,
+              initial: .dashboard,
+              initialAction: () => log.add('work.initial'),
+              on: {
+                .leaveWork: .to(target: .idle),
+                .finishWork: .to(target: .workDone),
+              },
+              children: [
+                .composite(
+                  id: .dashboard,
+                  on: {.openEditor: .to(target: .editor)},
+                ),
+                .composite(
+                  id: .editor,
+                  initial: .draft,
+                  initialAction: () => log.add('editor.initial'),
+                  on: {.finishEditor: .to(target: .editorDone)},
+                  children: [
+                    .composite(
+                      id: .draft,
+                      on: {.toReview: .to(target: .review)},
+                    ),
+                    .composite(id: .review),
+                    .finish(id: .editorDone),
+                  ],
+                ),
+                .finish(id: .workDone),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final (compiled, errors) = blueprint.compile(
+        observer: const TestPrintObserver(),
+      );
+      expect(errors, isEmpty);
+      final m = compiled!;
+      m.start();
+      return (m, log);
+    }
+
+    test(
+      'enters initial child and runs initialAction on unvisited composite',
+      () async {
+        final (m, log) = buildMachine();
+        expect(m.getState(.idle)?.isActive, isTrue);
+
+        await m.handle(.resumeDeep);
+
+        expect(
+          m.stateString,
+          equals(
+            'State(_FallbackState.root)/State(_FallbackState.work)/'
+            'State(_FallbackState.dashboard)',
+          ),
+        );
+        expect(log, equals(['work.initial']));
+      },
+    );
+
+    test(
+      'falls back to initial child after FinalState clears history',
+      () async {
+        final (m, log) = buildMachine();
+
+        // Visit work -> dashboard -> editor -> review, then complete work.
+        await m.handle(.enterWork);
+        await m.handle(.openEditor);
+        await m.handle(.toReview);
+        expect(m.getState(.review)?.isActive, isTrue);
+
+        await m.handle(.finishWork);
+        expect(m.getState(.workDone)?.isActive, isTrue);
+
+        await m.handle(.leaveWork);
+        expect(m.getState(.idle)?.isActive, isTrue);
+
+        log.clear();
+
+        // Re-entering work with deep history must fall back to dashboard.
+        await m.handle(.resumeDeep);
+
+        expect(
+          m.stateString,
+          equals(
+            'State(_FallbackState.root)/State(_FallbackState.work)/'
+            'State(_FallbackState.dashboard)',
+          ),
+        );
+        expect(log, equals(['work.initial']));
+      },
+    );
+
+    test(
+      'falls back to sub-composite initial child when nested history is null',
+      () async {
+        final (m, log) = buildMachine();
+
+        // Enter work -> dashboard -> editor -> review, then clear only
+        // editor's history via editorDone while work remembers editor.
+        await m.handle(.enterWork);
+        await m.handle(.openEditor);
+        await m.handle(.toReview);
+        expect(m.getState(.review)?.isActive, isTrue);
+
+        await m.handle(.finishEditor);
+        expect(m.getState(.editorDone)?.isActive, isTrue);
+
+        await m.handle(.leaveWork);
+        expect(m.getState(.idle)?.isActive, isTrue);
+
+        log.clear();
+
+        // Re-entering work with deep history restores editor (not dashboard),
+        // and editor falls back to its initial child draft.
+        await m.handle(.resumeDeep);
+
+        expect(
+          m.stateString,
+          equals(
+            'State(_FallbackState.root)/State(_FallbackState.work)/'
+            'State(_FallbackState.editor)/State(_FallbackState.draft)',
+          ),
+        );
+        expect(log, equals(['editor.initial']));
+      },
+    );
   });
 }

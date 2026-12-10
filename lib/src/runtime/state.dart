@@ -311,7 +311,7 @@ base class State<S, E> extends BaseState<S, E> {
         return;
       }
 
-      if (initialState != null && history != HistoryType.deep) {
+      if (initialState != null) {
         hsm.observer.onInternalTransition(
           this,
           eventData?.event,
