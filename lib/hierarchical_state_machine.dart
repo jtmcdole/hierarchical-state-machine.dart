@@ -60,6 +60,7 @@ export 'src/machine.dart'
         DuplicateStateIdError,
         MissingStateError,
         InvalidInitialStateError,
+        InvalidRegionError,
         ForkValidationError,
         TransitionError,
         InvalidRootError,

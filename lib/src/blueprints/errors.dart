@@ -81,6 +81,24 @@ final class InvalidInitialStateError<S> extends ValidationError {
       );
 }
 
+/// Thrown when a direct child of a [ParallelBlueprint] is not a composite or
+/// parallel region.
+final class InvalidRegionError<S> extends ValidationError {
+  /// The identifier of the invalid direct child.
+  final S childId;
+
+  /// The identifier of the enclosing parallel state.
+  final S parallelId;
+
+  /// Thrown when a direct child of a [ParallelBlueprint] is not a composite or
+  /// parallel region.
+  InvalidRegionError(this.childId, this.parallelId)
+    : super(
+        'Direct child "$childId" of parallel state "$parallelId" '
+        'must be a composite or parallel region',
+      );
+}
+
 /// Thrown when the root state is not a composite or parallel state.
 final class InvalidRootError extends ValidationError {
   /// Thrown when the root state is not a composite or parallel state.
