@@ -150,5 +150,102 @@ void main() {
         expect(terminatedCalled, isTrue);
       },
     );
+
+    test(
+      'Deferred event on s1 does not replay or transition after entering TerminateState',
+      () async {
+        var deferMeReplayed = false;
+        final machineDef = MachineBlueprint<States, Events>(
+          root: .composite(
+            id: States.root,
+            initial: States.s1,
+            on: {
+              Events.deferMe: .to(
+                target: States.s1,
+                action: (_, _) => deferMeReplayed = true,
+              ),
+            },
+            children: [
+              .composite(
+                id: States.s1,
+                defer: {Events.deferMe},
+                on: {Events.terminate: .to(target: States.t1)},
+              ),
+              .terminate(id: States.t1),
+            ],
+          ),
+        );
+
+        final (machine, errors) = machineDef.compile(
+          observer: const TestPrintObserver(),
+        );
+        expect(errors, isEmpty);
+        machine!.start();
+
+        expect(await machine.handle(Events.deferMe), isTrue);
+        expect(await machine.handle(Events.terminate), isTrue);
+        await machine.settled.timeout(const Duration(seconds: 1));
+        await Future<void>.value();
+
+        expect(machine.isRunning, isFalse);
+        expect(deferMeReplayed, isFalse);
+        expect(machine.root.isActive, isFalse);
+        expect(machine.getState(States.s1)!.isActive, isFalse);
+      },
+    );
+
+    test(
+      'Queued follow-up event does not execute after TerminateState and restart re-runs root onEnter',
+      () async {
+        var rootEnterCount = 0;
+        var nextExecuted = false;
+        late Machine<States, Events> machine;
+        late Future<bool> queuedNextFuture;
+
+        final machineDef = MachineBlueprint<States, Events>(
+          root: .composite(
+            id: States.root,
+            entry: () => rootEnterCount++,
+            initial: States.s1,
+            on: {Events.next: .to(action: (_, _) => nextExecuted = true)},
+            children: [
+              .composite(
+                id: States.s1,
+                on: {
+                  Events.terminate: .to(
+                    target: States.t1,
+                    action: (_, _) {
+                      queuedNextFuture = machine.handle(Events.next);
+                    },
+                  ),
+                },
+              ),
+              .terminate(id: States.t1),
+            ],
+          ),
+        );
+
+        final (compiled, errors) = machineDef.compile(
+          observer: const TestPrintObserver(),
+        );
+        expect(errors, isEmpty);
+        machine = compiled!;
+        machine.start();
+        expect(rootEnterCount, 1);
+
+        expect(await machine.handle(Events.terminate), isTrue);
+        expect(await queuedNextFuture, isFalse);
+        await machine.settled.timeout(const Duration(seconds: 1));
+
+        expect(machine.isRunning, isFalse);
+        expect(nextExecuted, isFalse);
+        expect(machine.root.isActive, isFalse);
+
+        expect(machine.start(), isTrue);
+        expect(rootEnterCount, 2);
+        expect(machine.root.isActive, isTrue);
+        expect(machine.getState(States.s1)!.isActive, isTrue);
+      },
+    );
   });
 }
