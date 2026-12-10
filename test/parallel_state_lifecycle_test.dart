@@ -1,0 +1,383 @@
+import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
+import 'package:test/test.dart';
+
+final class _RecordingObserver extends MachineObserver<String, String> {
+  final List<String> log;
+
+  const _RecordingObserver(this.log);
+
+  @override
+  void onStateEnter(HsmState<String, String> state) {
+    log.add('observer:enter:${state.id}');
+  }
+
+  @override
+  void onStateExit(HsmState<String, String> state) {
+    log.add('observer:exit:${state.id}');
+  }
+}
+
+void main() {
+  group('ParallelState lifecycle invariants', () {
+    test(
+      'normal entry sets isActive, records parent history, and fires observer before onEnter',
+      () async {
+        final log = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ParallelNormalEntry',
+          root: .composite(
+            id: 'root',
+            initial: 'container',
+            children: [
+              .composite(
+                id: 'container',
+                initial: 'other',
+                on: {'leave': .to(target: 'outside')},
+                children: [
+                  .composite(
+                    id: 'other',
+                    on: {'enter_p': .to(target: 'p')},
+                  ),
+                  .parallel(
+                    id: 'p',
+                    entry: () => log.add('callback:enter:p'),
+                    exit: () => log.add('callback:exit:p'),
+                    children: [
+                      .composite(id: 'r1'),
+                      .composite(id: 'r2'),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(
+                id: 'outside',
+                on: {
+                  'return_shallow': .to(target: 'container', history: .shallow),
+                },
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile(
+          observer: _RecordingObserver(log),
+        );
+        expect(errors, isEmpty);
+        machine!.start();
+
+        log.clear();
+        await machine.handle('enter_p');
+
+        expect(machine.getState('p')!.isActive, isTrue);
+        final observerIndex = log.indexOf('observer:enter:p');
+        final callbackIndex = log.indexOf('callback:enter:p');
+        expect(observerIndex, isNonNegative);
+        expect(callbackIndex, isNonNegative);
+        expect(observerIndex, lessThan(callbackIndex));
+
+        await machine.handle('leave');
+        expect(machine.getState('p')!.isActive, isFalse);
+        expect(machine.stateString, 'State(root)/State(outside)');
+
+        await machine.handle('return_shallow');
+        expect(
+          machine.stateString,
+          'State(root)/State(container)/ParallelState(p)/(State(r1),State(r2))',
+        );
+        expect(machine.getState('p')!.isActive, isTrue);
+      },
+    );
+
+    test(
+      'serializer encode and decode awaken ParallelState and call onEnter',
+      () async {
+        final log = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ParallelSerializerWakeup',
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                entry: () => log.add('callback:enter:p'),
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'r1_a',
+                    children: [.composite(id: 'r1_a')],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'r2_a',
+                    children: [.composite(id: 'r2_a')],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (m1, errors1) = blueprint.compile();
+        expect(errors1, isEmpty);
+        m1!.start();
+        expect(m1.getState('p')!.isActive, isTrue);
+
+        final encoded = await m1.serializer.encode(m1);
+
+        log.clear();
+        final (m2, errors2) = blueprint.compile(
+          observer: _RecordingObserver(log),
+        );
+        expect(errors2, isEmpty);
+
+        await m2!.serializer.decode(
+          m2,
+          encoded,
+          stateFactory: (id) => id as String,
+          eventFactory: (e) => e as String,
+          dataFactory: (d) => d,
+        );
+
+        expect(m2.getState('p')!.isActive, isTrue);
+        final observerIndex = log.indexOf('observer:enter:p');
+        final callbackIndex = log.indexOf('callback:enter:p');
+        expect(observerIndex, isNonNegative);
+        expect(callbackIndex, isNonNegative);
+        expect(observerIndex, lessThan(callbackIndex));
+      },
+    );
+
+    test('exiting a forked ParallelState clears isActive', () async {
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'ForkedParallelExit',
+        root: .composite(
+          id: 'root',
+          initial: 'idle',
+          children: [
+            .composite(
+              id: 'idle',
+              on: {'go': .to(target: 'fork')},
+            ),
+            .fork(
+              id: 'fork',
+              transitions: [
+                .to(target: 'r1_b'),
+                .to(target: 'r2_b'),
+              ],
+            ),
+            .parallel(
+              id: 'p',
+              on: {'leave': .to(target: 'done')},
+              children: [
+                .composite(
+                  id: 'r1',
+                  initial: 'r1_a',
+                  children: [
+                    .composite(id: 'r1_a'),
+                    .composite(id: 'r1_b'),
+                  ],
+                ),
+                .composite(
+                  id: 'r2',
+                  initial: 'r2_a',
+                  children: [
+                    .composite(id: 'r2_a'),
+                    .composite(id: 'r2_b'),
+                  ],
+                ),
+              ],
+            ),
+            .composite(id: 'done'),
+          ],
+        ),
+      );
+
+      final (machine, errors) = blueprint.compile();
+      expect(errors, isEmpty);
+      machine!.start();
+
+      await machine.handle('go');
+      expect(machine.getState('p')!.isActive, isTrue);
+      expect(
+        machine.stateString,
+        'State(root)/ParallelState(p)/(State(r1)/State(r1_b),State(r2)/State(r2_b))',
+      );
+
+      await machine.handle('leave');
+      expect(machine.stateString, 'State(root)/State(done)');
+      expect(machine.getState('p')!.isActive, isFalse);
+    });
+
+    test(
+      'immediate completion on normal entry exits ParallelState and transitions to done',
+      () {
+        final log = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ParallelImmediateCompletion',
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                entry: () => log.add('p:enter'),
+                exit: () => log.add('p:exit'),
+                completion: [.to(target: 'done')],
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'f1',
+                    children: [.finish(id: 'f1')],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'f2',
+                    children: [.finish(id: 'f2')],
+                  ),
+                ],
+              ),
+              .composite(id: 'done', entry: () => log.add('done:enter')),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        expect(machine.stateString, 'State(root)/State(done)');
+        expect(machine.getState('p')!.isActive, isFalse);
+        expect(machine.getState('done')!.isActive, isTrue);
+        expect(log, ['p:enter', 'p:exit', 'done:enter']);
+      },
+    );
+
+    test(
+      'immediate completion on fork entry exits ParallelState and transitions to done',
+      () async {
+        final log = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ForkImmediateCompletion',
+          root: .composite(
+            id: 'root',
+            initial: 'idle',
+            children: [
+              .composite(
+                id: 'idle',
+                on: {'go': .to(target: 'fork')},
+              ),
+              .fork(
+                id: 'fork',
+                transitions: [
+                  .to(target: 'f1'),
+                  .to(target: 'f2'),
+                ],
+              ),
+              .parallel(
+                id: 'p',
+                entry: () => log.add('p:enter'),
+                exit: () => log.add('p:exit'),
+                completion: [.to(target: 'done')],
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'r1_a',
+                    children: [
+                      .composite(id: 'r1_a'),
+                      .finish(id: 'f1'),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'r2_a',
+                    children: [
+                      .composite(id: 'r2_a'),
+                      .finish(id: 'f2'),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(id: 'done', entry: () => log.add('done:enter')),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        await machine.handle('go');
+
+        expect(machine.stateString, 'State(root)/State(done)');
+        expect(machine.getState('p')!.isActive, isFalse);
+        expect(machine.getState('done')!.isActive, isTrue);
+        expect(log, ['p:enter', 'p:exit', 'done:enter']);
+      },
+    );
+
+    test(
+      'fork enterWith fires observer.onStateEnter before ParallelState.onEnter',
+      () async {
+        final log = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ForkObserverOrder',
+          root: .composite(
+            id: 'root',
+            initial: 'idle',
+            children: [
+              .composite(
+                id: 'idle',
+                on: {'go': .to(target: 'fork')},
+              ),
+              .fork(
+                id: 'fork',
+                transitions: [
+                  .to(target: 'r1_b'),
+                  .to(target: 'r2_b'),
+                ],
+              ),
+              .parallel(
+                id: 'p',
+                entry: () => log.add('callback:enter:p'),
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'r1_a',
+                    children: [
+                      .composite(id: 'r1_a'),
+                      .composite(id: 'r1_b'),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'r2_a',
+                    children: [
+                      .composite(id: 'r2_a'),
+                      .composite(id: 'r2_b'),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile(
+          observer: _RecordingObserver(log),
+        );
+        expect(errors, isEmpty);
+        machine!.start();
+
+        log.clear();
+        await machine.handle('go');
+
+        final observerIndex = log.indexOf('observer:enter:p');
+        final callbackIndex = log.indexOf('callback:enter:p');
+        expect(observerIndex, isNonNegative);
+        expect(callbackIndex, isNonNegative);
+        expect(observerIndex, lessThan(callbackIndex));
+      },
+    );
+  });
+}

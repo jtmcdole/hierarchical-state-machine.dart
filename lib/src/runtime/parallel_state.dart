@@ -77,6 +77,7 @@ base class ParallelState<S, E> extends State<S, E> {
     if (parent?.active == this) {
       parent?._active = null;
     }
+    isActive = false;
     hsm.observer.onStateExit(this);
     onExit?.call();
   }
@@ -88,10 +89,17 @@ base class ParallelState<S, E> extends State<S, E> {
     EventData<E>? eventData,
     HistoryType history = HistoryType.none,
   }) {
-    onEnter?.call();
+    if (!isActive) {
+      isActive = true;
+      if (!isRoot) {
+        parent?._active = this;
+        parent?._history = this;
+      }
+      hsm.observer.onStateEnter(this);
+      onEnter?.call();
+    }
 
     var activeChild = this == path.last ? null : path[index + 1];
-    hsm.observer.onStateEnter(this);
 
     for (var child in _children) {
       // The child is being entered either as part of the target path
@@ -120,7 +128,6 @@ base class ParallelState<S, E> extends State<S, E> {
         );
       }
     }
-    if (!isRoot) parent?._active = this;
     if (activeChild == null && initialState != null) {
       hsm.observer.onInternalTransition(
         this,
@@ -146,8 +153,11 @@ base class ParallelState<S, E> extends State<S, E> {
   }) {
     if (!isActive) {
       isActive = true;
-      parent?._active = this;
-      parent?._history = this;
+      if (!isRoot) {
+        parent?._active = this;
+        parent?._history = this;
+      }
+      hsm.observer.onStateEnter(this);
       onEnter?.call();
     }
 
@@ -187,8 +197,6 @@ base class ParallelState<S, E> extends State<S, E> {
         );
       }
     }
-
-    if (!isRoot) parent?._active = this;
   }
 
   @override
