@@ -25,8 +25,6 @@ class PlantUmlEncoder<S, E> {
   /// The separator to use for parallel regions.
   final ParallelSeparator parallelSeparator;
 
-  bool _hasForks = false;
-
   /// Creates a new [PlantUmlEncoder] with the specified options.
   PlantUmlEncoder({
     this.direction,
@@ -36,24 +34,7 @@ class PlantUmlEncoder<S, E> {
 
   /// Encodes the given [blueprint] into a PlantUML string.
   String encode(MachineBlueprint<S, E> blueprint) {
-    _hasForks = false;
-
-    scanForForks(BasicBlueprint<S, E> bp) {
-      if (bp is ForkBlueprint) {
-        return _hasForks = true;
-      }
-      if (bp is CompositeBlueprint) {
-        for (final child in (bp as CompositeBlueprint<S, E>).children) {
-          scanForForks(child);
-        }
-      } else if (bp is ParallelBlueprint) {
-        for (final child in (bp as ParallelBlueprint<S, E>).children) {
-          scanForForks(child);
-        }
-      }
-    }
-
-    scanForForks(blueprint.root);
+    final hasForks = _containsFork(blueprint.root);
 
     final buffer = StringBuffer();
     buffer.writeln('@startuml');
@@ -70,93 +51,195 @@ class PlantUmlEncoder<S, E> {
       buffer.writeln('skinparam $param');
     }
 
-    _encodeState(blueprint.root, buffer, 0);
+    _encodeState(blueprint.root, buffer, 0, hasForks: hasForks);
     _encodeTransitions(blueprint.root, buffer);
 
     buffer.writeln('@enduml');
-    return buffer.toString();
+    return '$buffer';
   }
+
+  bool _containsFork(BasicBlueprint<S, E> blueprint) => switch (blueprint) {
+    ForkBlueprint<S, E>() => true,
+    CompositeBlueprint<S, E>(:final children) => children.any(
+      (child) => _containsFork(child),
+    ),
+    _ => false,
+  };
 
   void _encodeState(
     BasicBlueprint<S, E> definition,
     StringBuffer buffer,
-    int indent,
-  ) {
+    int indent, {
+    required bool hasForks,
+  }) {
     final spaces = '  ' * indent;
 
-    if (definition is ChoiceBlueprint<S, E>) {
-      buffer.writeln('${spaces}state ${definition.id} <<choice>>');
-    } else if (definition is ForkBlueprint<S, E>) {
-      buffer.writeln('${spaces}state ${definition.id} <<fork>>');
-    } else if (definition is FinalBlueprint<S, E>) {
-      buffer.writeln('${spaces}state ${definition.id} <<end>>');
-    } else if (definition is TerminateBlueprint<S, E>) {
-      buffer.writeln('${spaces}state ${definition.id} <<end>>');
-    } else if (definition is ParallelBlueprint<S, E>) {
-      buffer.writeln('${spaces}state ${definition.id} {');
-      _encodeStateDetails(definition, buffer, indent + 1);
-      for (var i = 0; i < definition.children.length; i++) {
-        if (i > 0 && !_hasForks) {
-          buffer.writeln('$spaces  ${parallelSeparator.value}');
-        }
-        _encodeState(definition.children[i], buffer, indent + 1);
-      }
-      buffer.writeln('$spaces}');
-    } else if (definition is CompositeBlueprint<S, E>) {
-      buffer.writeln('${spaces}state ${definition.id} {');
-      _encodeStateDetails(definition, buffer, indent + 1);
-      if (definition.initial != null) {
-        buffer.write('$spaces  [*] --> ${definition.initial}');
-        if (definition.initialAction != null) {
-          buffer.write(' : / Action()');
-        }
-        buffer.writeln();
-      }
-      for (final child in definition.children) {
-        _encodeState(child, buffer, indent + 1);
-      }
-      buffer.writeln('$spaces}');
-    } else {
-      buffer.writeln('${spaces}state ${definition.id}');
+    switch (definition) {
+      case ChoiceBlueprint<S, E>():
+        buffer.writeln('${spaces}state ${definition.id} <<choice>>');
+      case ForkBlueprint<S, E>():
+        buffer.writeln('${spaces}state ${definition.id} <<fork>>');
+      case FinalBlueprint<S, E>() || TerminateBlueprint<S, E>():
+        buffer.writeln('${spaces}state ${definition.id} <<end>>');
+      case ParallelBlueprint<S, E>():
+        _encodeParallelState(
+          definition,
+          buffer,
+          indent,
+          spaces,
+          hasForks: hasForks,
+        );
+      case CompositeBlueprint<S, E>():
+        _encodeCompositeState(
+          definition,
+          buffer,
+          indent,
+          spaces,
+          hasForks: hasForks,
+        );
+      default:
+        buffer.writeln('${spaces}state ${definition.id}');
     }
   }
 
+  void _encodeParallelState(
+    ParallelBlueprint<S, E> definition,
+    StringBuffer buffer,
+    int indent,
+    String spaces, {
+    required bool hasForks,
+  }) {
+    buffer.writeln('${spaces}state ${definition.id} {');
+    _encodeStateDetails(definition, buffer, indent + 1);
+    for (var i = 0; i < definition.children.length; i++) {
+      if (i > 0 && !hasForks) {
+        buffer.writeln('$spaces  ${parallelSeparator.value}');
+      }
+      _encodeState(
+        definition.children[i],
+        buffer,
+        indent + 1,
+        hasForks: hasForks,
+      );
+    }
+    buffer.writeln('$spaces}');
+  }
+
+  void _encodeCompositeState(
+    CompositeBlueprint<S, E> definition,
+    StringBuffer buffer,
+    int indent,
+    String spaces, {
+    required bool hasForks,
+  }) {
+    buffer.writeln('${spaces}state ${definition.id} {');
+    _encodeStateDetails(definition, buffer, indent + 1);
+    if (definition.initial != null) {
+      buffer.write('$spaces  [*] --> ${definition.initial}');
+      if (definition.initialAction != null) {
+        buffer.write(' : / Action()');
+      }
+      buffer.writeln();
+    }
+    for (final child in definition.children) {
+      _encodeState(child, buffer, indent + 1, hasForks: hasForks);
+    }
+    buffer.writeln('$spaces}');
+  }
+
   void _encodeStateDetails(
-    BasicBlueprint<S, E> definition,
+    CompositeBlueprint<S, E> definition,
     StringBuffer buffer,
     int indent,
   ) {
     final spaces = '  ' * indent;
     final id = definition.id;
 
-    if (definition is CompositeBlueprint<S, E>) {
-      if (definition.entry != null) {
-        buffer.writeln('$spaces$id : onEnter: Action()');
-      }
-      if (definition.exit != null) {
-        buffer.writeln('$spaces$id : onExit: Action()');
-      }
+    if (definition.entry != null) {
+      buffer.writeln('$spaces$id : onEnter: Action()');
+    }
+    if (definition.exit != null) {
+      buffer.writeln('$spaces$id : onExit: Action()');
+    }
 
-      final on = definition.on ?? {};
-      for (final entry in on.entries) {
-        final event = entry.key;
-        final trans = entry.value;
-        if (trans.target == null) {
-          // Internal transition
-          buffer.write('$spaces$id : $event: ');
-          if (trans.guard != null) buffer.write(' [Guard()]');
-          if (trans.action != null) buffer.write(' / Action()');
-          buffer.writeln();
+    _encodeInternalTransitions(definition, buffer, spaces);
+    _encodeInternalCompletions(definition, buffer, spaces);
+
+    if (definition.defer.isNotEmpty) {
+      buffer.write('$spaces$id : defer:');
+      for (final event in definition.defer) {
+        buffer.write('\\l  $event,');
+      }
+      buffer.writeln();
+    }
+  }
+
+  void _encodeInternalTransitions(
+    CompositeBlueprint<S, E> definition,
+    StringBuffer buffer,
+    String spaces,
+  ) {
+    final on = definition.on;
+    if (on == null) return;
+
+    for (final MapEntry(key: event, value: trans) in on.entries) {
+      for (final branch in trans.transitions) {
+        if (branch.target == null) {
+          _writeInternalTransition(
+            buffer,
+            spaces,
+            definition.id,
+            eventLabel: '$event',
+            hasGuard: branch.guard != null,
+            hasAction: branch.action != null,
+          );
         }
       }
+    }
+  }
 
-      if (definition.defer.isNotEmpty) {
-        buffer.write('$spaces$id : defer:');
-        for (final event in definition.defer) {
-          buffer.write('\\l  $event,');
-        }
-        buffer.writeln();
+  void _encodeInternalCompletions(
+    CompositeBlueprint<S, E> definition,
+    StringBuffer buffer,
+    String spaces,
+  ) {
+    final completions = definition.completion;
+    if (completions == null) return;
+
+    for (final comp in completions) {
+      if (comp.target == null) {
+        _writeInternalTransition(
+          buffer,
+          spaces,
+          definition.id,
+          hasGuard: comp.guard != null,
+          hasAction: comp.action != null,
+        );
       }
+    }
+  }
+
+  void _writeInternalTransition(
+    StringBuffer buffer,
+    String spaces,
+    S id, {
+    String? eventLabel,
+    bool hasGuard = false,
+    bool hasAction = false,
+  }) {
+    final labelParts = <String>[
+      if (hasGuard) '[Guard()]',
+      if (hasAction) '/ Action()',
+    ];
+    final details = labelParts.join(' ');
+
+    if (eventLabel != null) {
+      final suffix = details.isEmpty ? '' : ' $details';
+      buffer.writeln('$spaces$id : $eventLabel:$suffix');
+    } else if (details.isNotEmpty) {
+      buffer.writeln('$spaces$id : $details');
+    } else {
+      buffer.writeln('$spaces$id : completion');
     }
   }
 
@@ -164,89 +247,113 @@ class PlantUmlEncoder<S, E> {
     BasicBlueprint<S, E> definition,
     StringBuffer buffer,
   ) {
-    if (definition is ChoiceBlueprint<S, E>) {
-      // Default transition
-      final def = definition.defaultTransition;
-      _writeTransition(buffer, definition.id, def, isDefault: true);
-
-      // Options
-      for (final option in definition.options) {
-        _writeTransition(buffer, definition.id, option);
-      }
-    } else if (definition is ForkBlueprint<S, E>) {
-      for (final trans in definition.transitions) {
-        _writeTransition(buffer, definition.id, trans);
-      }
-    } else if (definition is CompositeBlueprint<S, E>) {
-      final on = definition.on ?? {};
-      for (final entry in on.entries) {
-        final event = entry.key;
-        final trans = entry.value;
-        if (trans.target != null) {
+    switch (definition) {
+      case ChoiceBlueprint<S, E>():
+        _encodeChoiceTransitions(definition, buffer);
+      case ForkBlueprint<S, E>():
+        for (final trans in definition.transitions) {
           _writeTransition(
             buffer,
             definition.id,
-            trans,
-            eventLabel: event.toString(),
+            target: trans.target,
+            history: trans.history,
+            hasAction: trans.action != null,
           );
         }
-      }
+      case CompositeBlueprint<S, E>():
+        _encodeCompositeTransitions(definition, buffer);
+    }
+  }
 
-      for (final child in definition.children) {
-        _encodeTransitions(child, buffer);
+  void _encodeChoiceTransitions(
+    ChoiceBlueprint<S, E> definition,
+    StringBuffer buffer,
+  ) {
+    final def = definition.defaultTransition;
+    _writeTransition(
+      buffer,
+      definition.id,
+      target: def.target,
+      history: def.history,
+      hasAction: def.action != null,
+      isDefault: true,
+    );
+
+    for (final option in definition.options) {
+      for (final branch in option.transitions) {
+        _writeTransition(
+          buffer,
+          definition.id,
+          target: branch.target,
+          history: branch.history,
+          hasGuard: branch.guard != null,
+          hasAction: branch.action != null,
+        );
       }
+    }
+  }
+
+  void _encodeCompositeTransitions(
+    CompositeBlueprint<S, E> definition,
+    StringBuffer buffer,
+  ) {
+    final onEntries = definition.on?.entries ?? const [];
+    for (final MapEntry(key: event, value: trans) in onEntries) {
+      for (final branch in trans.transitions) {
+        _writeTransition(
+          buffer,
+          definition.id,
+          target: branch.target,
+          history: branch.history,
+          hasGuard: branch.guard != null,
+          hasAction: branch.action != null,
+          eventLabel: '$event',
+        );
+      }
+    }
+
+    for (final comp in definition.completion ?? const []) {
+      _writeTransition(
+        buffer,
+        definition.id,
+        target: comp.target,
+        history: comp.history,
+        hasGuard: comp.guard != null,
+        hasAction: comp.action != null,
+      );
+    }
+
+    for (final child in definition.children) {
+      _encodeTransitions(child, buffer);
     }
   }
 
   void _writeTransition(
     StringBuffer buffer,
-    S sourceId,
-    dynamic trans, {
+    S sourceId, {
+    required S? target,
+    HistoryType history = .none,
+    bool hasGuard = false,
+    bool hasAction = false,
     String? eventLabel,
     bool isDefault = false,
   }) {
-    if (trans.target == null) return;
+    if (target == null) return;
 
-    String target = '${trans.target}';
-
-    // Check history type safely
-    HistoryType history = switch (trans) {
-      TransitionBlueprint<S, E> _ ||
-      DefaultTransitionBlueprint<S, E> _ ||
-      ForkTransitionBlueprint<S, E> _ ||
-      CompletionBlueprint<S, E> _ => trans.history,
-      _ => HistoryType.none,
+    final historySuffix = switch (history) {
+      .deep => '[H*]',
+      .shallow => '[H]',
+      .none => '',
     };
 
-    if (history == HistoryType.deep) {
-      target += '[H*]';
-    } else if (history == HistoryType.shallow) {
-      target += '[H]';
-    }
+    buffer.write('$sourceId --> $target$historySuffix');
 
-    buffer.write('$sourceId --> $target');
-
-    final labelParts = <String>[];
-    if (isDefault) labelParts.add('[else]');
-    if (eventLabel != null) labelParts.add(eventLabel);
-
-    // Check guards
-    if (trans is TransitionBlueprint<S, E> && trans.guard != null) {
-      labelParts.add('[Guard()]');
-    } else if (trans is CompletionBlueprint<S, E> && trans.guard != null) {
-      labelParts.add('[Guard()]');
-    }
-
-    // Check actions
-    if (switch (trans) {
-      TransitionBlueprint<S, E> _ ||
-      DefaultTransitionBlueprint<S, E> _ ||
-      ForkTransitionBlueprint<S, E> _ ||
-      CompletionBlueprint<S, E> _ => trans.action != null,
-      _ => false,
-    }) {
-      labelParts.add('/ Action()');
-    }
+    final labelParts = <String>[
+      if (isDefault) '[else]',
+      ?eventLabel,
+      if (hasGuard) '[Guard()]',
+      if (hasAction) '/ Action()',
+    ];
 
     if (labelParts.isNotEmpty) {
       buffer.write(' : ${labelParts.join(' ')}');
