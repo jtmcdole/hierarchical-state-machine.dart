@@ -7,13 +7,13 @@ part of '../machine.dart';
 /// earlier region wins. Later regions do not run after the parallel state exits
 /// or the machine stops.
 ///
-/// States can handle events by registering [EventHandler] via the [addHandler]
-/// and [addHandlers] methods. See [EventHandler] for more information.
+/// States can handle events by registering an [EventHandler] via [addHandler].
+/// See [EventHandler] for more information.
 base class ParallelState<S, E> extends State<S, E> {
   /// A state in which all direct descendants are active at the same time.
   ///
-  /// States can handle events by registering [EventHandler] via the [addHandler]
-  /// and [addHandlers] methods. See EventHandler for more information.
+  /// States can handle events by registering an [EventHandler] via [addHandler].
+  /// See [EventHandler] for more information.
   ParallelState(
     super.id,
     super.hsm, {
@@ -79,9 +79,9 @@ base class ParallelState<S, E> extends State<S, E> {
   }
 
   @override
-  void _exit(List<BaseState<S, E>> to) {
-    for (var child in _children) {
-      child._exit(to);
+  void _exit() {
+    for (final child in _children) {
+      child._exit();
     }
 
     if (parent?.active == this) {
@@ -109,39 +109,19 @@ base class ParallelState<S, E> extends State<S, E> {
       onEnter?.call();
     }
 
-    var activeChild = this == path.last ? null : path[index + 1];
+    final activeChild = this == path.last ? null : path[index + 1];
+    final HistoryType deepOrNone = activeChild == null && history == .deep
+        ? .deep
+        : .none;
 
-    for (var child in _children) {
+    for (final child in _children) {
       // The child is being entered either as part of the target path
       // or as a default entry (index 0 of its own path).
       if (child == activeChild) {
         child._enter(path, index + 1, eventData: eventData, history: history);
       } else {
-        child._enter(
-          [child],
-          0,
-          eventData: eventData,
-          history: activeChild == null
-              ? switch (history) {
-                  .deep => .deep,
-                  _ => .none,
-                }
-              : .none,
-        );
+        child._enter([child], 0, eventData: eventData, history: deepOrNone);
       }
-    }
-    if (activeChild == null && initialState != null) {
-      hsm.observer.onInternalTransition(
-        this,
-        eventData?.event,
-        eventData?.data,
-      );
-      _transition(
-        initialState!,
-        eventData: eventData,
-        action: _handleInitialAction,
-        lca: this,
-      );
     }
   }
 

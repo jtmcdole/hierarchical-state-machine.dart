@@ -66,9 +66,9 @@ final class Machine<S, E> {
 
   Machine._uninitialized({
     this.name = '',
-    MachineObserver<S, E>? observer,
+    required this.observer,
     this.onTerminated,
-  }) : observer = observer ?? NoOpObserver<S, E>();
+  });
 
   void _setRoot(State<S, E> rootState, Map<S, BaseState<S, E>> states) {
     _root = rootState;
@@ -95,7 +95,7 @@ final class Machine<S, E> {
   bool stop() {
     if (!isRunning) return false;
     _running = false;
-    _root._exit([]);
+    _root._exit();
     _drainQueueAsUnhandled();
     if (!_handlingEvent) {
       _settling?.add(this);
@@ -286,9 +286,6 @@ class _QueuedWork<E> {
     : eventData = EventData<E>(event, data, id);
 
   _QueuedWork.retry(this.eventData);
-
-  @override
-  String toString() => '$eventData';
 }
 
 /// Unique object representing event data passed during event handling.
@@ -315,8 +312,4 @@ class EventData<E> {
 
   /// Creates a new [EventData] with the specified event and data.
   EventData(this.event, this.data, this.id);
-
-  @override
-  String toString() =>
-      '[$id]{event: $event, data: $data${handled ? ', handled' : ''}}';
 }

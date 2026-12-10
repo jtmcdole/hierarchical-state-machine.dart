@@ -1,7 +1,7 @@
 part of '../machine.dart';
 
 /// The base unit of the state machine, capturing identity and tree structure.
-abstract base class BaseState<S, E> implements HsmState<S, E> {
+abstract base class BaseState<S, E> extends HsmState<S, E> {
   /// A unique identifier for this state.
   @override
   final S id;
@@ -20,7 +20,7 @@ abstract base class BaseState<S, E> implements HsmState<S, E> {
   final List<BaseState<S, E>> path = <BaseState<S, E>>[];
 
   /// Creates a new [BaseState] with the specified identity and hierarchy.
-  BaseState(this.id, this.hsm, {this.parent}) {
+  BaseState(this.id, this.hsm, {this.parent}) : super._() {
     path.addAll(parent?.path ?? []);
     path.add(this);
   }
@@ -101,7 +101,7 @@ abstract base class BaseState<S, E> implements HsmState<S, E> {
 
     if (lca == null) {
       // Recursively exits the entire active subtree bottom-up, including root.
-      hsm._root._exit(nextPath);
+      hsm._root._exit();
     } else if (lca is ParallelState<S, E>) {
       final targetRegion = lcaIndex < nextPath.length
           ? nextPath[lcaIndex]
@@ -109,12 +109,12 @@ abstract base class BaseState<S, E> implements HsmState<S, E> {
       for (final region in lca.regions) {
         if (targetRegion == null || region == targetRegion) {
           // Recursively exits all active descendants in this region bottom-up.
-          region._exit(nextPath);
+          region._exit();
         }
       }
     } else if (lca is State<S, E>) {
       // Recursively exits active descendants below lca bottom-up.
-      lca.active?._exit(nextPath);
+      lca.active?._exit();
     }
 
     // Handle any action
@@ -145,17 +145,4 @@ abstract base class BaseState<S, E> implements HsmState<S, E> {
     final type = '$runtimeType'.split('<').first;
     return '$type($id)';
   }
-}
-
-/// Provides a helper method to create [ForkTransition]s.
-extension ForkTargetExtension<S, E> on BaseState<S, E> {
-  /// Returns a [ForkTransition] targeting this state.
-  ///
-  /// This is a convenience helper for building [ForkState] children.
-  /// You can optionally specify an [action] to run when this branch is entered,
-  /// and a [history] restoration strategy.
-  ForkTransition<S, E> forkTarget({
-    ActionFunction<E?, Object?>? action,
-    HistoryType history = HistoryType.none,
-  }) => ForkTransition(target: this, action: action, history: history);
 }

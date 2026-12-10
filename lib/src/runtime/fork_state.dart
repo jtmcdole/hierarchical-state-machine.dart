@@ -9,10 +9,6 @@ class ForkTransition<S, E> {
   /// The destination state for this branch of the fork.
   final BaseState<S, E> target;
 
-  /// The lowest common ancestor between the source state and the target state.
-  /// Pre-calculated during compilation for performance.
-  BaseState<S, E>? lca;
-
   /// An optional effect behavior executed when this branch is taken.
   final ActionFunction<E?, Object?>? action;
 
@@ -128,13 +124,13 @@ base class ForkState<S, E> extends BaseState<S, E> {
     int lcaIndex,
   ) {
     if (exitLca == null) {
-      hsm._root._exit(nextPath);
+      hsm._root._exit();
     } else if (exitLca is ParallelState<S, E>) {
       if (nextPath[lcaIndex + 1] case final State<S, E> targetRegion) {
-        targetRegion._exit(nextPath);
+        targetRegion._exit();
       }
     } else if (exitLca is State<S, E>) {
-      exitLca.active?._exit(nextPath);
+      exitLca.active?._exit();
     }
   }
 

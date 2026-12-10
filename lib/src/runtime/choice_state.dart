@@ -30,30 +30,7 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
   bool get isActive => false;
 
   /// Creates a new [ChoiceState] with the specified configuration.
-  ChoiceState(
-    super.id,
-    super.hsm, {
-    BaseState<S, E>? defaultTarget,
-    ActionFunction<E?, Object?>? action,
-    TransitionKind kind = TransitionKind.local,
-    HistoryType history = HistoryType.none,
-    super.parent,
-  }) {
-    if (defaultTarget != null) {
-      _defaultChoice = EventHandler<S, E>(
-        guard: null,
-        action: action,
-        target: defaultTarget,
-        kind: kind,
-        history: history,
-      );
-    }
-  }
-
-  /// Adds a non-default completion handler to this choice state.
-  void addCompletionHandler(EventHandler<S, E> handler) {
-    choiceOptions.add(handler);
-  }
+  ChoiceState(super.id, super.hsm, {super.parent});
 
   @override
   void _enter(

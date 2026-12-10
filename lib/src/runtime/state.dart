@@ -2,8 +2,8 @@ part of '../machine.dart';
 
 /// A simple state, which can have at most one active child.
 ///
-/// States can handle events by registering [EventHandler] via the [addHandler]
-/// and [addHandlers] methods. See EventHandler for more information.
+/// States can handle events by registering an [EventHandler] via [addHandler].
+/// See [EventHandler] for more information.
 base class State<S, E> extends BaseState<S, E> {
   /// Direct descendants of this state.
   final _children = <State<S, E>>[];
@@ -76,10 +76,6 @@ base class State<S, E> extends BaseState<S, E> {
   State(super.id, super.hsm, {super.parent, this.onEnter, this.onExit}) {
     parent?._children.add(this);
   }
-
-  /// Create a new child state for this state.
-  State<S, E> newChild(S id, {bool historyEnabled = false}) =>
-      State(id, hsm, parent: this);
 
   /// Adds a handler for [event] to this state's [handlers].
   ///
@@ -172,12 +168,6 @@ base class State<S, E> extends BaseState<S, E> {
     }
   }
 
-  /// Adds multiple handlers for [event] to this state's [handlers].
-  List<EventHandler<S, E>> addHandlers(
-    E event,
-    List<EventHandler<S, E>> handlers,
-  ) => this.handlers.putIfAbsent(event, () => [])..addAll(handlers);
-
   /// Registers [event] as deferred by this state.
   ///
   /// When this state is active and an event of type [event] is received, it will
@@ -240,8 +230,8 @@ base class State<S, E> extends BaseState<S, E> {
   }
 
   /// Performs the exit logic for this state and any active child.
-  void _exit(List<BaseState<S, E>> to) {
-    active?._exit(to);
+  void _exit() {
+    active?._exit();
 
     if (parent?.active == this) {
       parent?._active = null;
