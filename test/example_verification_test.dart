@@ -7,12 +7,14 @@ void main() {
     test('main.dart compiles and runs', () async {
       final result = await Process.run('dart', ['run', 'example/main.dart']);
 
-      if (result.exitCode != 0) {
-        print('STDOUT: ${result.stdout}');
-        print('STDERR: ${result.stderr}');
-      }
-
-      expect(result.exitCode, 0, reason: 'Example should run successfully');
+      expect(
+        result.exitCode,
+        0,
+        reason:
+            'Example should run successfully\n'
+            'STDOUT: ${result.stdout}\n'
+            'STDERR: ${result.stderr}',
+      );
       expect(
         LineSplitter.split(result.stdout as String),
         containsAllInOrder([
@@ -40,12 +42,14 @@ void main() {
         'example/keyboard.dart',
       ], stdoutEncoding: utf8);
 
-      if (result.exitCode != 0) {
-        print('STDOUT: ${result.stdout}');
-        print('STDERR: ${result.stderr}');
-      }
-
-      expect(result.exitCode, 0, reason: 'Example should run successfully');
+      expect(
+        result.exitCode,
+        0,
+        reason:
+            'Example should run successfully\n'
+            'STDOUT: ${result.stdout}\n'
+            'STDERR: ${result.stderr}',
+      );
 
       expect(
         LineSplitter.split(result.stdout as String),
@@ -64,12 +68,14 @@ void main() {
         'example/copy_with.dart',
       ], stdoutEncoding: utf8);
 
-      if (result.exitCode != 0) {
-        print('STDOUT: ${result.stdout}');
-        print('STDERR: ${result.stderr}');
-      }
-
-      expect(result.exitCode, 0, reason: 'Example should run successfully');
+      expect(
+        result.exitCode,
+        0,
+        reason:
+            'Example should run successfully\n'
+            'STDOUT: ${result.stdout}\n'
+            'STDERR: ${result.stderr}',
+      );
 
       expect(
         LineSplitter.split(result.stdout as String),

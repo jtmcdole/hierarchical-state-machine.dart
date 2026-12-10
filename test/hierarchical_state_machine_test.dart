@@ -16,10 +16,6 @@ import 'dart:async';
 
 import 'package:hierarchical_state_machine/src/machine.dart';
 import 'package:test/test.dart';
-import 'test_observer.dart';
-
-/// A matcher that checks that an [AssertionError] was thrown.
-final throwsAssertionError = throwsA(isA<AssertionError>());
 
 void main() {
   group('Machine', () {
@@ -28,9 +24,7 @@ void main() {
         final machineDef = MachineBlueprint<String, String>(
           root: .composite(id: 'root'),
         );
-        final (machine, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (machine, errors) = machineDef.compile();
         expect(errors, isEmpty);
         expect(machine, isNotNull);
         expect(machine!.getState('root'), isNotNull);
@@ -51,9 +45,7 @@ void main() {
             ],
           ),
         );
-        final (machine, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (machine, errors) = machineDef.compile();
         expect(errors, isEmpty);
         machine!.start();
         expect(machine.stateString, 'State(root)/State(a)/State(aa)');
@@ -81,9 +73,7 @@ void main() {
             ],
           ),
         );
-        final (machine, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (machine, errors) = machineDef.compile();
         expect(errors, isEmpty);
         machine!.start();
         expect(
@@ -117,9 +107,7 @@ void main() {
             },
           ),
         );
-        final (compiled, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (compiled, errors) = machineDef.compile();
         expect(errors, isEmpty);
         machine = compiled!;
         machine.start();
@@ -147,9 +135,7 @@ void main() {
             children: [.composite(id: 'a')],
           ),
         );
-        final (compiled, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (compiled, errors) = machineDef.compile();
         expect(errors, isEmpty);
         machine = compiled!;
         machine.start();
@@ -158,9 +144,7 @@ void main() {
 
       test('stop and handle guard', () async {
         machineDef = MachineBlueprint(root: .composite(id: 'root'));
-        final (compiled, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (compiled, errors) = machineDef.compile();
         machine = compiled!;
         expect(await machine.handle('e1'), isFalse, reason: 'Not started');
         machine.start();
@@ -199,9 +183,7 @@ void main() {
               ],
             ),
           );
-          final (compiled, errors) = machineDef.compile(
-            observer: const TestPrintObserver(),
-          );
+          final (compiled, errors) = machineDef.compile();
           expect(errors, isEmpty);
           machine = compiled!;
           machine.start();
@@ -234,9 +216,7 @@ void main() {
             },
           ),
         );
-        final (compiled, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (compiled, errors) = machineDef.compile();
         expect(errors, isEmpty);
         machine = compiled!;
         machine.start();
@@ -286,9 +266,7 @@ void main() {
               ],
             ),
           );
-          final (compiled, errors) = machineDef.compile(
-            observer: const TestPrintObserver(),
-          );
+          final (compiled, errors) = machineDef.compile();
           expect(errors, isEmpty);
           machine = compiled!;
           machine.start();
@@ -336,9 +314,7 @@ void main() {
               ],
             ),
           );
-          final (compiled, errors) = machineDef.compile(
-            observer: const TestPrintObserver(),
-          );
+          final (compiled, errors) = machineDef.compile();
           expect(errors, isEmpty);
           machine = compiled!;
           machine.start();
@@ -379,9 +355,7 @@ void main() {
               ],
             ),
           );
-          final (compiled, errors) = machineDef.compile(
-            observer: const TestPrintObserver(),
-          );
+          final (compiled, errors) = machineDef.compile();
           expect(errors, isEmpty);
           machine = compiled!;
 
@@ -412,9 +386,7 @@ void main() {
               },
             ),
           );
-          final (compiled, errors) = machineDef.compile(
-            observer: const TestPrintObserver(),
-          );
+          final (compiled, errors) = machineDef.compile();
           expect(errors, isEmpty);
           machine = compiled!;
           machine.start();
@@ -446,9 +418,7 @@ void main() {
               ],
             ),
           );
-          final (compiled, errors) = machineDef.compile(
-            observer: const TestPrintObserver(),
-          );
+          final (compiled, errors) = machineDef.compile();
           expect(errors, isEmpty);
           machine = compiled!;
           machine.start();
@@ -500,9 +470,7 @@ void main() {
               ],
             ),
           );
-          final (compiled, errors) = machineDef.compile(
-            observer: const TestPrintObserver(),
-          );
+          final (compiled, errors) = machineDef.compile();
           expect(errors, isEmpty);
           machine = compiled!;
           machine.start();
@@ -519,9 +487,7 @@ void main() {
             on: {'error': .to(action: (e, d) => throw Exception('test error'))},
           ),
         );
-        final (compiled, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (compiled, errors) = machineDef.compile();
         machine = compiled!;
         machine.start();
         expect(machine.handle('error'), throwsA(isA<Exception>()));
@@ -542,9 +508,7 @@ void main() {
         ],
       ),
     );
-    final (machine, errors) = machineDef.compile(
-      observer: const TestPrintObserver(),
-    );
+    final (machine, errors) = machineDef.compile();
     expect(errors, isEmpty);
     machine!.start();
     expect(machine.getState(TestStates.ab)!.isActive, isTrue);
@@ -560,9 +524,7 @@ void main() {
           children: [.composite(id: 'a')],
         ),
       );
-      final (compiled, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (compiled, _) = machineDef.compile();
       machine = compiled!;
       expect(machine.root.isActive, isFalse); // Not started
       machine.start();
@@ -576,9 +538,7 @@ void main() {
           children: [.composite(id: 'a')],
         ),
       );
-      final (compiled, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (compiled, _) = machineDef.compile();
       machine = compiled!;
       expect(machine.getState('a'), isNotNull);
       expect(machine.getState('a')!.parent?.id, equals('root'));
@@ -591,9 +551,7 @@ void main() {
           children: [.composite(id: 'a')],
         ),
       );
-      final (compiled, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (compiled, _) = machineDef.compile();
       machine = compiled!;
       final a = machine.getState('a')!;
       expect(a.path.map((s) => s.id), ['root', 'a']);
@@ -611,9 +569,7 @@ void main() {
           ],
         ),
       );
-      final (compiled, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (compiled, _) = machineDef.compile();
       machine = compiled!;
       final a = machine.getState('a') as BaseState;
       final b = machine.getState('a.b') as BaseState;
@@ -648,9 +604,7 @@ void main() {
           ],
         ),
       );
-      final (compiled, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (compiled, _) = machineDef.compile();
       machine = compiled!;
       final b = machine.getState('a.b') as BaseState;
       final cc = machine.getState('a.b.cc') as BaseState;
@@ -699,9 +653,7 @@ void main() {
           ],
         ),
       );
-      final (compiled, errors) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (compiled, errors) = machineDef.compile();
       expect(errors, isEmpty);
       machine = compiled!;
       machine.start();
@@ -742,34 +694,9 @@ void main() {
           ],
         ),
       );
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
       expect(records, ['root:enter', 'a:enter', 'aa:enter']);
-    });
-
-    test('onInitialState called (migrated to entry actions)', () {
-      var called = <String, bool>{};
-      final machineDef = MachineBlueprint<String, String>(
-        root: .composite(
-          id: 'root',
-          entry: () => called['root'] = true,
-          initial: 'aa',
-          children: [
-            .composite(
-              id: 'a',
-              entry: () => called['a'] = true,
-              children: [.composite(id: 'aa')],
-            ),
-          ],
-        ),
-      );
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
-      machine!.start();
-      expect(called, {'root': true, 'a': true});
     });
 
     test('simple sibling transition', () async {
@@ -802,9 +729,7 @@ void main() {
           ],
         ),
       );
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
       records.clear(); // Clear initial entry records
       await machine.handle('t1');
@@ -844,9 +769,7 @@ void main() {
           ],
         ),
       );
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
       // The order depends on children order and initial state transitions.
       expect(records, [
@@ -893,9 +816,7 @@ void main() {
           ],
         ),
       );
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
       records.clear();
       await machine.handle('t1');
@@ -950,9 +871,7 @@ void main() {
           ],
         ),
       );
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
       records.clear();
       await machine.handle('t1');
@@ -998,9 +917,7 @@ void main() {
           ],
         ),
       );
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
       records.clear();
       expect(await machine.handle('t1', null), isTrue);
@@ -1036,9 +953,7 @@ void main() {
           ],
         ),
       );
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
       records.clear();
       expect(await machine.handle('t1', null), isTrue);
@@ -1073,9 +988,7 @@ void main() {
           ],
         ),
       );
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
       records.clear();
       expect(await machine.handle('t1', null), isTrue);
@@ -1113,9 +1026,7 @@ void main() {
           ],
         ),
       );
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
       records.clear();
       expect(await machine.handle('t1', null), isTrue);

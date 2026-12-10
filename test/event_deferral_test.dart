@@ -1,6 +1,5 @@
 import 'package:hierarchical_state_machine/src/machine.dart'; // For internal verification
 import 'package:test/test.dart';
-import 'test_observer.dart';
 
 void main() {
   group('Event Deferral', () {
@@ -17,9 +16,7 @@ void main() {
         ),
       );
 
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
 
       expect(machine.stateString, contains('State(a)'));
@@ -56,9 +53,7 @@ void main() {
         ),
       );
 
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
 
       expect(await machine.handle('event1'), isTrue);
@@ -85,9 +80,7 @@ void main() {
         ),
       );
 
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
 
       await machine.handle('event1');
@@ -118,9 +111,7 @@ void main() {
         ),
       );
 
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
 
       // 1. Defer 'event1'
@@ -159,9 +150,7 @@ void main() {
         ),
       );
 
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
 
       // 1. Defer 'event1'
@@ -210,9 +199,7 @@ void main() {
         ),
       );
 
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
 
       // 1. Defer 'event1'
@@ -264,9 +251,7 @@ void main() {
           ),
         );
 
-        final (machine, _) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (machine, _) = machineDef.compile();
         machine!.start();
 
         await machine.handle('e1');
@@ -320,9 +305,7 @@ void main() {
         ),
       );
 
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
 
       // 1. Send (event1, 1). Guard > 10 fails, so it should be deferred.

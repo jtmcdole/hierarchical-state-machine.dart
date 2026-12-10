@@ -30,8 +30,8 @@ String _describeValidationError(ValidationError error) => switch (error) {
 };
 
 void main() {
-  group('Definitions API Structure', () {
-    test('MachineDefinition should accept a name and root', () {
+  group('Blueprints API Structure', () {
+    test('MachineBlueprint should accept a name and root', () {
       final machine = MachineBlueprint<String, String>(
         name: 'TestMachine',
         root: .composite(id: 'root'),
@@ -40,7 +40,7 @@ void main() {
       expect(machine.root, isNotNull);
     });
 
-    test('StateDefinition should accept basic properties', () {
+    test('CompositeBlueprint should accept basic properties', () {
       final state = CompositeBlueprint<String, String>(
         id: 's1',
         on: {'event': .to(target: 'next')},
@@ -49,7 +49,7 @@ void main() {
       expect(state.on?['event']?.target, 'next');
     });
 
-    test('ChoiceStateDefinition should require defaultTransition', () {
+    test('ChoiceBlueprint should require defaultTransition', () {
       final defaultTrans = DefaultTransitionBlueprint<String, String>(
         target: 's2',
       );
@@ -63,7 +63,7 @@ void main() {
       expect(choice.options.length, equals(1));
     });
 
-    test('ForkStateDefinition should require transitions', () {
+    test('ForkBlueprint should require transitions', () {
       final fork = ForkBlueprint<String, String>(
         id: 'f1',
         transitions: [
@@ -75,7 +75,7 @@ void main() {
       expect(fork.transitions.length, equals(2));
     });
 
-    test('StateDefinition should allow pseudostates as children', () {
+    test('CompositeBlueprint should allow pseudostates as children', () {
       final state = CompositeBlueprint<String, String>(
         id: 's1',
         children: [
@@ -89,19 +89,16 @@ void main() {
       expect(state.children.first, isA<ChoiceBlueprint<String, String>>());
     });
 
-    test(
-      'ParallelStateDefinition should only allow StateDefinition children',
-      () {
-        final child = CompositeBlueprint<String, String>(id: 'child');
-        final state = ParallelBlueprint<String, String>(
-          id: 'p1',
-          children: [child],
-        );
-        expect(state.children.first, equals(child));
-      },
-    );
+    test('ParallelBlueprint should allow CompositeBlueprint children', () {
+      final child = CompositeBlueprint<String, String>(id: 'child');
+      final state = ParallelBlueprint<String, String>(
+        id: 'p1',
+        children: [child],
+      );
+      expect(state.children.first, equals(child));
+    });
 
-    test('TransitionDefinition should have default kind and history', () {
+    test('TransitionBlueprint should have default kind and history', () {
       final transition = TransitionBlueprint<String, String>(target: 'next');
       expect(transition.kind, equals(TransitionKind.local));
       expect(transition.history, equals(HistoryType.none));
@@ -109,7 +106,7 @@ void main() {
   });
 
   group('Compilation Logic', () {
-    test('MachineDefinition.compile() should build a valid Machine', () {
+    test('MachineBlueprint.compile() should build a valid Machine', () {
       final s1 = CompositeBlueprint<String, String>(id: 's1');
       final root = CompositeBlueprint<String, String>(
         id: 'root',
@@ -130,7 +127,7 @@ void main() {
     });
 
     test(
-      'MachineDefinition.compile() should return errors for duplicate state IDs',
+      'MachineBlueprint.compile() should return errors for duplicate state IDs',
       () {
         final s1 = CompositeBlueprint<String, String>(id: 'dup');
         final s2 = CompositeBlueprint<String, String>(id: 'dup');
@@ -157,7 +154,7 @@ void main() {
     );
 
     test(
-      'MachineDefinition.compile() should calculate paths for all states',
+      'MachineBlueprint.compile() should calculate paths for all states',
       () {
         final s11 = CompositeBlueprint<String, String>(id: 's11');
         final s1 = CompositeBlueprint<String, String>(
@@ -182,7 +179,7 @@ void main() {
     );
 
     test(
-      'MachineDefinition.compile() should pre-calculate LCAs for transitions',
+      'MachineBlueprint.compile() should pre-calculate LCAs for transitions',
       () {
         final machineDef = MachineBlueprint<String, String>(
           root: CompositeBlueprint<String, String>(
@@ -209,7 +206,7 @@ void main() {
     );
 
     test(
-      'MachineDefinition.compile() should pre-calculate LCAs for ChoiceState transitions',
+      'MachineBlueprint.compile() should pre-calculate LCAs for ChoiceState transitions',
       () {
         final machineDef = MachineBlueprint<String, String>(
           root: .composite(
@@ -240,7 +237,7 @@ void main() {
     );
 
     test(
-      'MachineDefinition.compile() should pre-calculate LCAs for ForkState transitions',
+      'MachineBlueprint.compile() should pre-calculate LCAs for ForkState transitions',
       () {
         final machineDef = MachineBlueprint<String, String>(
           root: CompositeBlueprint<String, String>(
@@ -274,7 +271,7 @@ void main() {
       },
     );
 
-    test('MachineDefinition.compile() should resolve ForkState targets', () {
+    test('MachineBlueprint.compile() should resolve ForkState targets', () {
       final machineDef = MachineBlueprint<String, String>(
         root: .composite(
           id: 'root',
@@ -307,7 +304,7 @@ void main() {
       expect(fork.children, hasLength(2));
     });
 
-    test('MachineDefinition.compile() should resolve ChoiceState targets', () {
+    test('MachineBlueprint.compile() should resolve ChoiceState targets', () {
       final machineDef = MachineBlueprint<String, String>(
         root: .composite(
           id: 'root',
@@ -337,7 +334,7 @@ void main() {
     });
 
     test(
-      'MachineDefinition.compile() should return errors for missing fork target',
+      'MachineBlueprint.compile() should return errors for missing fork target',
       () {
         final machineDef = MachineBlueprint<String, String>(
           root: .composite(
@@ -366,7 +363,7 @@ void main() {
     );
 
     test(
-      'MachineDefinition.compile() should return errors for missing event handler target',
+      'MachineBlueprint.compile() should return errors for missing event handler target',
       () {
         final root = CompositeBlueprint<String, String>(
           id: 'root',
@@ -393,7 +390,7 @@ void main() {
     );
 
     test(
-      'MachineDefinition.compile() should return errors for missing choice targets',
+      'MachineBlueprint.compile() should return errors for missing choice targets',
       () {
         final machineDef = MachineBlueprint<String, String>(
           root: .composite(

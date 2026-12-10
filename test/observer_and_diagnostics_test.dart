@@ -326,5 +326,81 @@ void main() {
         'Machine(ObsTest): stopped',
       ]);
     });
+
+    test(
+      'PrintObserver formats all 15 callbacks with default and custom formatters',
+      () {
+        final machine = createTestMachine();
+        final root = machine.getState(States.root)!;
+        final sub = machine.getState(States.sub)!;
+        final stack = StackTrace.fromString('trace-line');
+        final error = StateError('boom');
+
+        List<String> captureAll(PrintObserver<States, Events> observer) {
+          final lines = <String>[];
+          runZoned(
+            () {
+              observer.onMachineStarting(machine);
+              observer.onMachineStarted(machine);
+              observer.onMachineStopped(machine);
+              observer.onMachineTerminated(machine);
+              observer.onEventQueued(machine, Events.next, 'payload');
+              observer.onEventHandling(machine, Events.next, 'payload');
+              observer.onEventHandled(root, Events.next, 'payload');
+              observer.onEventUnhandled(root, Events.alt, null);
+              observer.onEventDeferred(root, Events.alt, null);
+              observer.onEventDropped(root, Events.alt, null);
+              observer.onEventError(
+                machine,
+                Events.next,
+                'payload',
+                error,
+                stack,
+              );
+              observer.onStateEnter(root);
+              observer.onStateExit(root);
+              observer.onTransition(
+                root,
+                sub,
+                Events.next,
+                'payload',
+                TransitionKind.external,
+              );
+              observer.onInternalTransition(root, Events.next, 'payload');
+            },
+            zoneSpecification: ZoneSpecification(
+              print: (_, _, _, line) => lines.add(line),
+            ),
+          );
+          return lines;
+        }
+
+        const expected = [
+          'Machine(): starting',
+          'Machine(): started',
+          'Machine(): stopped',
+          'Machine(): terminated',
+          'Machine(): queueing event Events.next data: payload',
+          'Machine(): handling event Events.next data: payload',
+          'State(States.root): handled event Events.next',
+          'State(States.root): unhandled event Events.alt',
+          'State(States.root): deferring event Events.alt',
+          'State(States.root): dropping deferral Events.alt',
+          'Machine(): error handling Events.next: Bad state: boom\ntrace-line',
+          'State(States.root): enter',
+          'State(States.root): exit',
+          'State(States.root): transition to State(States.sub) (external)',
+          'State(States.root): internal transition',
+        ];
+
+        final defaultLines = captureAll(const PrintObserver<States, Events>());
+        expect(defaultLines, expected);
+
+        final customLines = captureAll(
+          PrintObserver<States, Events>(formatter: (msg) => '[HSM] $msg'),
+        );
+        expect(customLines, [for (final line in expected) '[HSM] $line']);
+      },
+    );
   });
 }
