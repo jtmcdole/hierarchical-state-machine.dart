@@ -391,6 +391,127 @@ void main() {
         },
       );
 
+      test(
+        'settled waits for active event and follow-up events queued by its action',
+        () async {
+          final order = <String>[];
+          late Future<void> settledFuture;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              on: {
+                'e1': .to(
+                  action: (_, _) {
+                    settledFuture = machine.settled.then(
+                      (_) => order.add('settled'),
+                    );
+                    unawaited(machine.handle('e2'));
+                  },
+                ),
+                'e2': .to(action: (_, _) => order.add('e2')),
+              },
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          expect(await machine.handle('e1'), isTrue);
+          await settledFuture.timeout(const Duration(seconds: 1));
+          expect(order, ['e2', 'settled']);
+        },
+      );
+
+      test(
+        'settled grabbed during start completes promptly without queued events',
+        () async {
+          late Future<void> settledFuture;
+          var entered = false;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 's1',
+              children: [
+                .composite(
+                  id: 's1',
+                  entry: () {
+                    expect(machine.isHandlingEvent, isTrue);
+                    settledFuture = machine.settled;
+                    entered = true;
+                  },
+                ),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          expect(entered, isTrue);
+          expect(machine.isHandlingEvent, isFalse);
+          await settledFuture.timeout(const Duration(seconds: 1));
+        },
+      );
+
+      test(
+        'settled grabbed during start waits for follow-up events queued by later entry',
+        () async {
+          final order = <String>[];
+          late Future<void> settledFuture;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 's1',
+              children: [
+                .composite(
+                  id: 's1',
+                  initial: 's1_a',
+                  entry: () {
+                    order.add('s1:enter');
+                    settledFuture = machine.settled.then(
+                      (_) => order.add('settled'),
+                    );
+                  },
+                  on: {
+                    'go1': .to(
+                      action: (_, _) {
+                        order.add('go1');
+                        unawaited(machine.handle('go2'));
+                      },
+                    ),
+                    'go2': .to(action: (_, _) => order.add('go2')),
+                  },
+                  children: [
+                    .composite(
+                      id: 's1_a',
+                      entry: () {
+                        order.add('s1_a:enter');
+                        unawaited(machine.handle('go1'));
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          await settledFuture.timeout(const Duration(seconds: 1));
+          expect(order, ['s1:enter', 's1_a:enter', 'go1', 'go2', 'settled']);
+        },
+      );
+
       test('error handling in event loop', () async {
         machineDef = MachineBlueprint(
           root: .composite(
