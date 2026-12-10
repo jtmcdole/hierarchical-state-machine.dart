@@ -3,7 +3,7 @@ import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 import 'test_observer.dart';
 
 // Test types
-enum MyState { root, s1, s11, s111, s112, s12, s121, s2 }
+enum MyState { root, s1, s11, s111, s112, s12, s121, s1Final, s2 }
 
 enum MyEvent {
   e1,
@@ -13,6 +13,7 @@ enum MyEvent {
   toS112,
   toS1HistoryShallow,
   toS1HistoryDeep,
+  finishS1,
 }
 
 enum _FallbackState {
@@ -66,6 +67,7 @@ void main() {
               on: {
                 MyEvent.e1: .to(target: MyState.s2),
                 MyEvent.e2: .to(target: MyState.s11),
+                MyEvent.finishS1: .to(target: MyState.s1Final),
               },
               children: [
                 .composite(
@@ -77,6 +79,7 @@ void main() {
                   ],
                 ),
                 .composite(id: MyState.s12),
+                .finish(id: MyState.s1Final),
               ],
             ),
             .composite(id: MyState.s2),
@@ -140,16 +143,54 @@ void main() {
       );
     });
     group('History Recording', () {
-      test('History is only recorded when historyEnabled is true', () async {
-        // s12 is NOT history enabled
-        await machine.handle(MyEvent.toS1); // Goes to s1 -> s12 (initial)
-        expect(machine.stateString, contains('s1)/State(MyState.s12)'));
+      test(
+        'Exiting s1 from s12 records history and entering FinalState clears it',
+        () async {
+          // Record s11 as s1's prior history first so restoring s12 proves
+          // exiting from s12 actually updated history instead of falling back.
+          await machine.handle(MyEvent.toS112);
+          expect(
+            machine.stateString,
+            contains('s1)/State(MyState.s11)/State(MyState.s112)'),
+          );
+          await machine.handle(MyEvent.e1);
+          expect(machine.stateString, contains('s2)'));
 
-        await machine.handle(MyEvent.e1); // Exit s1
+          // Enter s1 -> s12 (initial), then exit s1 to record s12 in history.
+          await machine.handle(MyEvent.toS1);
+          expect(machine.stateString, contains('s1)/State(MyState.s12)'));
+          await machine.handle(MyEvent.e1);
+          expect(machine.stateString, contains('s2)'));
 
-        // Since s1 is history enabled, it should have recorded s12.
-        // Wait, history records are updated on EXIT.
-      });
+          // Re-entering s1 with shallow history restores s12.
+          await machine.handle(MyEvent.toS1HistoryShallow);
+          expect(
+            machine.stateString,
+            equals('State(MyState.root)/State(MyState.s1)/State(MyState.s12)'),
+          );
+
+          // Move to s11 so history becomes s11, then enter FinalState to clear
+          // s1's recorded history before exiting s1.
+          await machine.handle(MyEvent.e2);
+          expect(
+            machine.stateString,
+            contains('s1)/State(MyState.s11)/State(MyState.s111)'),
+          );
+          await machine.handle(MyEvent.finishS1);
+          expect(machine.getState(MyState.s1Final)?.isActive, isTrue);
+
+          await machine.handle(MyEvent.e1);
+          expect(machine.stateString, contains('s2)'));
+
+          // Re-entering s1 with shallow history falls back to initial child s12
+          // rather than restoring s11 or s1Final.
+          await machine.handle(MyEvent.toS1HistoryShallow);
+          expect(
+            machine.stateString,
+            equals('State(MyState.root)/State(MyState.s1)/State(MyState.s12)'),
+          );
+        },
+      );
     });
   });
 

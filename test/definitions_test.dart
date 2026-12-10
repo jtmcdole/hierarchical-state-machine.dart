@@ -135,7 +135,16 @@ void main() {
 
         expect(machine, isNull);
         expect(errors, isNotEmpty);
-        expect(errors.any((e) => e is DuplicateStateIdError), isTrue);
+        expect(
+          errors,
+          contains(
+            isA<DuplicateStateIdError<String>>().having(
+              (e) => e.id,
+              'id',
+              'dup',
+            ),
+          ),
+        );
       },
     );
 
@@ -338,13 +347,12 @@ void main() {
         expect(machine, isNull);
         expect(errors, isNotEmpty);
         expect(
-          errors.any(
-            (e) =>
-                e is MissingStateError &&
-                e.id == 'missing' &&
-                e.context.contains('fork branch'),
+          errors,
+          contains(
+            isA<MissingStateError<String>>()
+                .having((e) => e.id, 'id', 'missing')
+                .having((e) => e.context, 'context', contains('fork branch')),
           ),
-          isTrue,
         );
       },
     );
@@ -362,13 +370,16 @@ void main() {
         expect(machine, isNull);
         expect(errors, isNotEmpty);
         expect(
-          errors.any(
-            (e) =>
-                e is MissingStateError &&
-                e.id == 'missing' &&
-                e.context.contains('event handler "event"'),
+          errors,
+          contains(
+            isA<MissingStateError<String>>()
+                .having((e) => e.id, 'id', 'missing')
+                .having(
+                  (e) => e.context,
+                  'context',
+                  contains('event handler "event"'),
+                ),
           ),
-          isTrue,
         );
       },
     );
@@ -393,10 +404,29 @@ void main() {
         expect(machine, isNull);
         expect(errors.length, equals(2));
         expect(
-          errors.any((e) => e.message.contains('missing_default')),
-          isTrue,
+          errors,
+          contains(
+            isA<MissingStateError<String>>()
+                .having((e) => e.id, 'id', 'missing_default')
+                .having(
+                  (e) => e.message,
+                  'message',
+                  contains('missing_default'),
+                ),
+          ),
         );
-        expect(errors.any((e) => e.message.contains('missing_option')), isTrue);
+        expect(
+          errors,
+          contains(
+            isA<MissingStateError<String>>()
+                .having((e) => e.id, 'id', 'missing_option')
+                .having(
+                  (e) => e.message,
+                  'message',
+                  contains('missing_option'),
+                ),
+          ),
+        );
       },
     );
   });

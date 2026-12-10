@@ -1088,6 +1088,8 @@ void main() {
       final event2 = 'event-2';
       final data1 = 'data-1';
       final data2 = 3;
+      var event1ActionExecuted = false;
+      var event2ActionExecuted = false;
 
       final machineDef = MachineBlueprint<String, Object?>(
         root: .composite(
@@ -1097,7 +1099,10 @@ void main() {
             event1: TransitionBlueprint<String, Object?>(
               target: 'a',
               guard: (event, data) => data == data1,
-              action: (event, data) => expect(data, isA<String>()),
+              action: (event, data) {
+                event1ActionExecuted = true;
+                expect(data, isA<String>());
+              },
             ),
           },
           children: [
@@ -1106,22 +1111,35 @@ void main() {
               on: {
                 event2: TransitionBlueprint<String, Object?>(
                   target: 'root',
-                  guard: (event, data) => data != data2,
-                  action: (event, data) => expect(data, isA<int>()),
+                  guard: (event, data) => data == data2,
+                  action: (event, data) {
+                    event2ActionExecuted = true;
+                    expect(data, isA<int>());
+                  },
                 ),
               },
             ),
           ],
         ),
       );
-      final (compiled, _) = machineDef.compile(
+      final (compiled, errors) = machineDef.compile(
         observer: const TestPrintObserver(),
       );
+      expect(errors, isEmpty);
       machine = compiled!;
       machine.start();
 
-      await machine.handle(event1, data1);
-      await machine.handle(event2, data2);
+      // Guards reject mismatched payloads.
+      expect(await machine.handle(event1, 'wrong'), isFalse);
+      expect(event1ActionExecuted, isFalse);
+      expect(await machine.handle(event2, 999), isFalse);
+      expect(event2ActionExecuted, isFalse);
+
+      // Guards accept valid payloads and run their actions.
+      expect(await machine.handle(event1, data1), isTrue);
+      expect(event1ActionExecuted, isTrue);
+      expect(await machine.handle(event2, data2), isTrue);
+      expect(event2ActionExecuted, isTrue);
       expect(machine.getState('a')!.isActive, isTrue);
     });
   });
