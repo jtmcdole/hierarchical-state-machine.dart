@@ -982,6 +982,137 @@ void main() {
       expect(await machine.handle('t1', null), isTrue);
       expect(records, ['a:exit', 'a:t1', 'a:enter', 'aa:enter', 'aaa:enter']);
     });
+
+    test(
+      'external transition from root to child exits active subtree and root',
+      () async {
+        final log = <String>[];
+        final machineDef = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'a',
+            entry: () => log.add('enter:root'),
+            exit: () => log.add('exit:root'),
+            on: {
+              'go': .to(
+                target: 'b',
+                kind: .external,
+                action: (_, _) => log.add('action'),
+              ),
+            },
+            children: [
+              .composite(
+                id: 'a',
+                entry: () => log.add('enter:a'),
+                exit: () => log.add('exit:a'),
+              ),
+              .composite(
+                id: 'b',
+                entry: () => log.add('enter:b'),
+                exit: () => log.add('exit:b'),
+              ),
+            ],
+          ),
+        );
+        final (machine, errors) = machineDef.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+        log.clear();
+
+        expect(await machine.handle('go'), isTrue);
+        expect(machine.getState('a')!.isActive, isFalse);
+        expect(machine.getState('b')!.isActive, isTrue);
+        expect(machine.getState('root')!.isActive, isTrue);
+        expect(machine.stateString, 'State(root)/State(b)');
+        expect(log, ['exit:a', 'exit:root', 'action', 'enter:root', 'enter:b']);
+      },
+    );
+
+    test(
+      'external self-transition on root exits active subtree and root before re-entering',
+      () async {
+        final log = <String>[];
+        final machineDef = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'a',
+            entry: () => log.add('enter:root'),
+            exit: () => log.add('exit:root'),
+            on: {
+              'reset': .to(
+                target: 'root',
+                kind: .external,
+                action: (_, _) => log.add('action'),
+              ),
+            },
+            children: [
+              .composite(
+                id: 'a',
+                entry: () => log.add('enter:a'),
+                exit: () => log.add('exit:a'),
+              ),
+            ],
+          ),
+        );
+        final (machine, errors) = machineDef.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+        log.clear();
+
+        expect(await machine.handle('reset'), isTrue);
+        expect(machine.getState('root')!.isActive, isTrue);
+        expect(machine.getState('a')!.isActive, isTrue);
+        expect(machine.stateString, 'State(root)/State(a)');
+        expect(log, ['exit:a', 'exit:root', 'action', 'enter:root', 'enter:a']);
+      },
+    );
+
+    test(
+      'external transition from child to root exits active subtree and root',
+      () async {
+        final log = <String>[];
+        final machineDef = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'a',
+            entry: () => log.add('enter:root'),
+            exit: () => log.add('exit:root'),
+            children: [
+              .composite(
+                id: 'a',
+                entry: () => log.add('enter:a'),
+                exit: () => log.add('exit:a'),
+                on: {'toB': .to(target: 'b')},
+              ),
+              .composite(
+                id: 'b',
+                entry: () => log.add('enter:b'),
+                exit: () => log.add('exit:b'),
+                on: {
+                  'reset': .to(
+                    target: 'root',
+                    kind: .external,
+                    action: (_, _) => log.add('action'),
+                  ),
+                },
+              ),
+            ],
+          ),
+        );
+        final (machine, errors) = machineDef.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+        await machine.handle('toB');
+        log.clear();
+
+        expect(await machine.handle('reset'), isTrue);
+        expect(machine.getState('b')!.isActive, isFalse);
+        expect(machine.getState('a')!.isActive, isTrue);
+        expect(machine.getState('root')!.isActive, isTrue);
+        expect(machine.stateString, 'State(root)/State(a)');
+        expect(log, ['exit:b', 'exit:root', 'action', 'enter:root', 'enter:a']);
+      },
+    );
   });
 }
 
