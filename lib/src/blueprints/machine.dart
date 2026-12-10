@@ -354,27 +354,15 @@ class MachineBlueprint<S, E> {
     // Map handlers
     for (final MapEntry(key: event, value: transDef)
         in (def.on ?? {}).entries) {
-      switch (transDef) {
-        case _MultiTransitionBlueprint<S, E> multi:
-          for (final subDef in multi.transitions) {
-            _resolveTransitionDefinition(
-              subDef,
-              statesMap,
-              errors,
-              def,
-              event,
-              state,
-            );
-          }
-        default:
-          _resolveTransitionDefinition(
-            transDef,
-            statesMap,
-            errors,
-            def,
-            event,
-            state,
-          );
+      for (final subDef in transDef.transitions) {
+        _resolveTransitionDefinition(
+          subDef,
+          statesMap,
+          errors,
+          def,
+          event,
+          state,
+        );
       }
     }
 
