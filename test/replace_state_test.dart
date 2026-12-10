@@ -56,6 +56,13 @@ void main() {
       test('should return null if state not found', () {
         expect(complexBlueprint.root.findState('missing'), isNull);
       });
+
+      test('MachineBlueprint.findState delegates to root', () {
+        expect(complexBlueprint.findState('root')?.id, equals('root'));
+        expect(complexBlueprint.findState('choice1')?.id, equals('choice1'));
+        expect(complexBlueprint.findState('r2')?.id, equals('r2'));
+        expect(complexBlueprint.findState('missing'), isNull);
+      });
     });
 
     group('replaceState', () {

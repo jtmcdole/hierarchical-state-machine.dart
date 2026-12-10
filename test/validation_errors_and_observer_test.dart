@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:test/test.dart';
 import 'package:hierarchical_state_machine/src/machine.dart';
 
@@ -11,11 +13,16 @@ enum States {
   region2,
   ending,
   term,
+  missing,
 }
 
 enum Events { next, alt }
 
 class TestObserver<S, E> extends MachineObserver<S, E> {}
+
+final class _CustomBlueprint<S, E> extends BasicBlueprint<S, E> {
+  _CustomBlueprint({required super.id});
+}
 
 Machine<States, Events> createTestMachine() {
   final blueprint = MachineBlueprint<States, Events>(
@@ -58,6 +65,151 @@ void main() {
         'ValidationError: Unknown definition type "String" for state "States.sub"',
       );
     });
+
+    test('compile() rejects non-State root with InvalidRootError', () {
+      final blueprint = MachineBlueprint<States, Events>(
+        root: .terminate(id: States.term),
+      );
+
+      final (machine, errors) = blueprint.compile();
+      expect(machine, isNull);
+      expect(errors, [isA<InvalidRootError>()]);
+    });
+
+    test(
+      'compile() rejects custom BasicBlueprint with UnknownDefinitionTypeError',
+      () {
+        final blueprint = MachineBlueprint<States, Events>(
+          root: .composite(
+            id: States.root,
+            children: [_CustomBlueprint<States, Events>(id: States.sub)],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(machine, isNull);
+        expect(
+          errors,
+          contains(
+            isA<UnknownDefinitionTypeError<States>>()
+                .having((e) => e.id, 'id', States.sub)
+                .having(
+                  (e) => e.type,
+                  'type',
+                  _CustomBlueprint<States, Events>,
+                ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'compile() rejects missing completion target with MissingStateError',
+      () {
+        final blueprint = MachineBlueprint<States, Events>(
+          root: .composite(
+            id: States.root,
+            completion: [.to(target: States.missing)],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(machine, isNull);
+        expect(
+          errors,
+          contains(
+            isA<MissingStateError<States>>()
+                .having((e) => e.id, 'id', States.missing)
+                .having((e) => e.sourceId, 'sourceId', States.root)
+                .having((e) => e.context, 'context', 'completion handler'),
+          ),
+        );
+      },
+    );
+
+    test(
+      'compile() rejects choice option without target with MissingStateError',
+      () {
+        final blueprint = MachineBlueprint<States, Events>(
+          root: .composite(
+            id: States.root,
+            children: [
+              .composite(id: States.sub),
+              .choice(
+                id: States.choice,
+                defaultTransition: .to(target: States.sub),
+                options: [.to(action: (_, _) {})],
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(machine, isNull);
+        expect(
+          errors,
+          contains(
+            isA<MissingStateError<States?>>()
+                .having((e) => e.id, 'id', isNull)
+                .having((e) => e.sourceId, 'sourceId', States.choice)
+                .having((e) => e.context, 'context', 'choice option'),
+          ),
+        );
+      },
+    );
+  });
+
+  group('HsmState runtime metadata', () {
+    test(
+      'exposes StateType for every state kind and inactive pseudostates',
+      () {
+        final blueprint = MachineBlueprint<States, Events>(
+          root: .composite(
+            id: States.root,
+            initial: States.sub,
+            children: [
+              .composite(id: States.sub),
+              .parallel(
+                id: States.parallel,
+                children: [
+                  .composite(id: States.region1),
+                  .composite(id: States.region2),
+                ],
+              ),
+              .choice(
+                id: States.choice,
+                defaultTransition: .to(target: States.sub),
+              ),
+              .fork(
+                id: States.fork,
+                transitions: [
+                  .to(target: States.region1),
+                  .to(target: States.region2),
+                ],
+              ),
+              .finish(id: States.ending),
+              .terminate(id: States.term),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        expect(machine.getState(States.root)!.type, StateType.composite);
+        expect(machine.getState(States.parallel)!.type, StateType.parallel);
+        expect(machine.getState(States.choice)!.type, StateType.choice);
+        expect(machine.getState(States.fork)!.type, StateType.fork);
+        expect(machine.getState(States.ending)!.type, StateType.finish);
+        expect(machine.getState(States.term)!.type, StateType.terminate);
+
+        expect(machine.getState(States.sub)!.isActive, isTrue);
+        expect(machine.getState(States.choice)!.isActive, isFalse);
+        expect(machine.getState(States.fork)!.isActive, isFalse);
+        expect(machine.getState(States.term)!.isActive, isFalse);
+      },
+    );
   });
 
   group('toString() representations', () {
@@ -121,6 +273,58 @@ void main() {
         observer.onTransition(st, st, Events.next, null, TransitionKind.local);
         observer.onInternalTransition(st, Events.next, null);
       }, returnsNormally);
+    });
+
+    test('const PrintObserver uses default formatter', () async {
+      final blueprint = MachineBlueprint<States, Events>(
+        name: 'ObsTest',
+        root: .composite(
+          id: States.root,
+          initial: States.sub,
+          children: [
+            .composite(
+              id: States.sub,
+              on: {Events.next: .to(target: States.ending)},
+            ),
+            .finish(id: States.ending),
+          ],
+        ),
+      );
+
+      final (machine, errors) = blueprint.compile(
+        observer: const PrintObserver<States, Events>(),
+      );
+      expect(errors, isEmpty);
+
+      final output = <String>[];
+      await runZoned(
+        () async {
+          machine!.start();
+          await machine.handle(Events.next);
+          machine.stop();
+        },
+        zoneSpecification: ZoneSpecification(
+          print: (_, _, _, line) => output.add(line),
+        ),
+      );
+
+      expect(output, [
+        'Machine(ObsTest): starting',
+        'State(States.root): enter',
+        'State(States.root): internal transition',
+        'State(States.root): transition to State(States.sub) (local)',
+        'State(States.sub): enter',
+        'Machine(ObsTest): started',
+        'Machine(ObsTest): queueing event Events.next data: null',
+        'Machine(ObsTest): handling event Events.next data: null',
+        'State(States.sub): handled event Events.next',
+        'State(States.sub): transition to FinalState(States.ending) (local)',
+        'State(States.sub): exit',
+        'FinalState(States.ending): enter',
+        'FinalState(States.ending): exit',
+        'State(States.root): exit',
+        'Machine(ObsTest): stopped',
+      ]);
     });
   });
 }
