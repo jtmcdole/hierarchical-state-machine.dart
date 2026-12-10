@@ -2,8 +2,13 @@ part of '../machine.dart';
 
 /// A state in which all direct descendants are active at the same time.
 ///
+/// Regions process events in declaration order. When two regions have
+/// conflicting transitions, such as an explicit exit or a [TerminateState], the
+/// earlier region wins. Later regions do not run after the parallel state exits
+/// or the machine stops.
+///
 /// States can handle events by registering [EventHandler] via the [addHandler]
-/// and [addHandlers] methods. See EventHandler for more information.
+/// and [addHandlers] methods. See [EventHandler] for more information.
 base class ParallelState<S, E> extends State<S, E> {
   /// A state in which all direct descendants are active at the same time.
   ///
@@ -41,9 +46,10 @@ base class ParallelState<S, E> extends State<S, E> {
   @override
   (HandledStatus, Set<EventData<E>>?) _handle(EventData<E> eventData) {
     // As an optimization - track deferrals to remove if any child handles it.
-    List<Set<EventData<E>>>? allDeferrals; // = <Set<EventData<E>>>[];
+    List<Set<EventData<E>>>? allDeferrals;
 
-    for (var child in _children) {
+    for (final child in _children) {
+      if (!isActive || !hsm.isRunning) break;
       final (status, childDeferrals) = child._handle(eventData);
       if (status == HandledStatus.deferred && childDeferrals != null) {
         (allDeferrals ??= []).add(childDeferrals);
@@ -52,12 +58,16 @@ base class ParallelState<S, E> extends State<S, E> {
 
     if (eventData.handled) {
       // Drop all deferrals since the event was handled.
-      for (var deferrals in allDeferrals ?? const []) {
+      for (final deferrals in allDeferrals ?? const []) {
         deferrals.remove(eventData);
         hsm.observer.onEventDropped(this, eventData.event, eventData.data);
       }
 
       return (HandledStatus.handled, null);
+    }
+
+    if (!isActive || !hsm.isRunning) {
+      return (HandledStatus.unhandled, null);
     }
 
     if (allDeferrals?.isNotEmpty ?? false) {

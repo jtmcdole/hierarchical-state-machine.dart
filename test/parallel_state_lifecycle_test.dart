@@ -379,5 +379,190 @@ void main() {
         expect(observerIndex, lessThan(callbackIndex));
       },
     );
+
+    test(
+      'stops dispatching to later regions after an earlier region exits the parallel state',
+      () async {
+        final log = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ParallelRegionExitConflict',
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(
+                    id: 'r1',
+                    on: {
+                      'go': .to(
+                        target: 'outside',
+                        action: (_, _) => log.add('r1:go'),
+                      ),
+                    },
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'r2_a',
+                    on: {
+                      'go': .to(
+                        target: 'r2_b',
+                        action: (_, _) => log.add('r2:go'),
+                      ),
+                    },
+                    children: [
+                      .composite(id: 'r2_a'),
+                      .composite(id: 'r2_b'),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(id: 'outside'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        await machine.handle('go');
+
+        expect(log, ['r1:go']);
+        expect(machine.getState('p')!.isActive, isFalse);
+        expect(machine.getState('r2_b')!.isActive, isFalse);
+        expect(machine.getState('outside')!.isActive, isTrue);
+        expect(machine.stateString, 'State(root)/State(outside)');
+      },
+    );
+
+    test(
+      'stops dispatching to later regions after an earlier region enters a terminate state',
+      () async {
+        final log = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ParallelRegionTerminateConflict',
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'r1_a',
+                    children: [
+                      .composite(
+                        id: 'r1_a',
+                        on: {
+                          'kill': .to(
+                            target: 'term',
+                            action: (_, _) => log.add('r1:kill'),
+                          ),
+                        },
+                      ),
+                      .terminate(id: 'term'),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'r2_a',
+                    on: {
+                      'kill': .to(
+                        target: 'r2_b',
+                        action: (_, _) => log.add('r2:kill'),
+                      ),
+                    },
+                    children: [
+                      .composite(id: 'r2_a'),
+                      .composite(id: 'r2_b'),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        await machine.handle('kill');
+
+        expect(log, ['r1:kill']);
+        expect(machine.isRunning, isFalse);
+        expect(machine.getState('r2_b')!.isActive, isFalse);
+      },
+    );
+
+    test(
+      'dispatches to all regions when transitions do not exit the parallel state',
+      () async {
+        final log = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ParallelSimultaneousTransitions',
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'r1_a',
+                    children: [
+                      .composite(
+                        id: 'r1_a',
+                        on: {
+                          'step': .to(
+                            target: 'r1_b',
+                            action: (_, _) => log.add('r1:step'),
+                          ),
+                        },
+                      ),
+                      .composite(id: 'r1_b'),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'r2_a',
+                    children: [
+                      .composite(
+                        id: 'r2_a',
+                        on: {
+                          'step': .to(
+                            target: 'r2_b',
+                            action: (_, _) => log.add('r2:step'),
+                          ),
+                        },
+                      ),
+                      .composite(id: 'r2_b'),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        await machine.handle('step');
+
+        expect(log, ['r1:step', 'r2:step']);
+        expect(machine.getState('r1_b')!.isActive, isTrue);
+        expect(machine.getState('r2_b')!.isActive, isTrue);
+        expect(
+          machine.stateString,
+          'State(root)/ParallelState(p)/(State(r1)/State(r1_b),State(r2)/State(r2_b))',
+        );
+      },
+    );
   });
 }
