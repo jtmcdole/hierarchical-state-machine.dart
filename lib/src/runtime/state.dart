@@ -135,8 +135,9 @@ base class State<S, E> extends BaseState<S, E> {
 
   /// Whether this state is considered complete.
   ///
-  /// For a composite state, it is complete if its active child is completed.
-  bool get isCompleted => active?.isCompleted ?? false;
+  /// For a composite state, it is complete when its active child is a
+  /// [FinalState].
+  bool get isCompleted => active is FinalState<S, E>;
 
   /// Checks if completion conditions are met and triggers handlers if so.
   void _checkCompletion() {
@@ -147,13 +148,16 @@ base class State<S, E> extends BaseState<S, E> {
         continue;
       }
 
-      hsm.observer.onInternalTransition(this, null, null);
-      handler.action?.call();
-
-      if (handler.target != null) {
+      final target = handler.target;
+      final action = handler.action;
+      if (target == null) {
+        hsm.observer.onInternalTransition(this, null, null);
+        action?.call();
+      } else {
         _transition(
-          handler.target!,
+          target,
           kind: handler.kind,
+          action: action == null ? null : (_, _) => action(),
           history: handler.history,
           lca: handler.lca,
         );
@@ -161,10 +165,11 @@ base class State<S, E> extends BaseState<S, E> {
       return; // Take first matching handler
     }
 
-    // Notify parent that we are complete. For composite states, nothing
-    // will happen - but for ParallelStates, they wills check if all children
-    // are complete before further processing.
-    parent?.onChildFinal(this);
+    // Only notify a ParallelState parent; composite states complete only when
+    // their own active child is a FinalState.
+    if (parent case final ParallelState<S, E> parallel) {
+      parallel.onChildFinal(this);
+    }
   }
 
   /// Adds multiple handlers for [event] to this state's [handlers].

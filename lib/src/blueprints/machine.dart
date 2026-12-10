@@ -181,7 +181,7 @@ class MachineBlueprint<S, E> {
         );
       }
 
-      final lca = lowestCommonAncestor(choice, defaultTarget);
+      final lca = _resolveLca(choice, defaultTarget, defaultTransDef.kind);
       choice.defaultChoice.lca = lca;
       _validateOrthogonalTransition(choice, defaultTarget, lca, errors);
     }
@@ -215,7 +215,7 @@ class MachineBlueprint<S, E> {
       }
 
       if (target != null) {
-        final lca = lowestCommonAncestor(choice, target);
+        final lca = _resolveLca(choice, target, optionDef.kind);
         handler.lca = lca;
         _validateOrthogonalTransition(choice, target, lca, errors);
       }
@@ -394,7 +394,7 @@ class MachineBlueprint<S, E> {
         history: compDef.history,
       );
       if (target != null) {
-        final lca = lowestCommonAncestor(state, target);
+        final lca = _resolveLca(state, target, compDef.kind);
         state.completionHandlers.last.lca = lca;
         if (target is ParallelState && compDef.history == .shallow) {
           errors.add(
@@ -430,31 +430,9 @@ class MachineBlueprint<S, E> {
       );
     }
 
-    BaseState<S, E>? lca;
-
-    if (target != null) {
-      // LCA has a technical meaning; however what we're storing is either
-      // the LCA or the lowest state in a lineage if its local. This is for
-      // caching reasons.
-      final TransitionKind kind =
-          transDef.kind == .local && target.hasLineage(state)
-          ? .local
-          : .external;
-      // Local means we don't concern ourselves with lca; we do not want
-      // to exit/enter the main source or exit/enter the main target.
-      if (kind == .local) {
-        if (state.isAncestorOf(target)) {
-          // transition is down the tree
-          lca = state;
-        } else {
-          // state is a descendant of target - upwards local transition
-          lca = target;
-        }
-      } else {
-        // no lineage.
-        lca = lowestCommonAncestor(state, target);
-      }
-    }
+    final lca = target != null
+        ? _resolveLca(state, target, transDef.kind)
+        : null;
     final handlers = state.addHandler(
       event,
       target: target,
@@ -464,9 +442,6 @@ class MachineBlueprint<S, E> {
       history: transDef.history,
     );
 
-    // LCA has a technical meaning; however we're storing either the LCA or
-    // the lowest state in a lineage if its local. This is for
-    // caching reasons.
     handlers.last.lca = lca;
 
     if (target != null) {
@@ -481,6 +456,19 @@ class MachineBlueprint<S, E> {
       }
       _validateOrthogonalTransition(state, target, lca, errors);
     }
+  }
+
+  BaseState<S, E>? _resolveLca(
+    BaseState<S, E> source,
+    BaseState<S, E> target,
+    TransitionKind kind,
+  ) {
+    // Store either the true LCA or, for local transitions along a shared
+    // lineage, the ancestor endpoint so it is neither exited nor re-entered.
+    if (kind == .local && target.hasLineage(source)) {
+      return source.isAncestorOf(target) ? source : target;
+    }
+    return lowestCommonAncestor(source, target);
   }
 
   void _validateOrthogonalTransition(
