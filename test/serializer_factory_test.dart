@@ -167,19 +167,37 @@ void main() {
       await m1.handle(EventId.deferMe, null);
 
       final json = await serializer.encode(m1);
-      final m2 = createMachine();
+      final handledEvents = <(EventId, Object?)>[];
+      final observer = TestObserver<StateId, EventId>(
+        eventHandling: (m, e, d) {
+          handledEvents.add((e, d));
+        },
+      );
+      final m2 = createMachine(observer: observer);
 
       await serializer.decode(
         m2,
         json,
         stateFactory: (obj) => StateId.values.byName(obj as String),
         eventFactory: (obj) => EventId.values.byName(obj as String),
-        dataFactory: (obj) => obj,
+        dataFactory: (obj) =>
+            fail('dataFactory should not be called for null data: $obj'),
       );
 
-      m2.start();
+      expect(m2.isRunning, isTrue);
+      expect(m2.getState(StateId.s1)?.isActive, isTrue);
+
       await m2.settled;
-      // Verify it doesn't crash and handled null
+      handledEvents.clear();
+
+      expect(await m2.handle(EventId.toS2), isTrue);
+      await m2.settled;
+
+      expect(m2.getState(StateId.s2)?.isActive, isTrue);
+      expect(
+        handledEvents,
+        equals([(EventId.toS2, null), (EventId.deferMe, null)]),
+      );
     });
   });
 }

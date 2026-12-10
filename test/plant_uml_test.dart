@@ -118,7 +118,7 @@ void main() {
   });
 
   group('Verification', () {
-    test('Visualize Parallel Machine', () async {
+    test('Visualize Parallel Machine', () {
       final blueprint = MachineBlueprint(
         name: 'ParallelMachine',
         root: .parallel(
@@ -145,6 +145,10 @@ void main() {
       );
       expect(result, contains('state Root {'));
       expect(result, contains('  ||'));
+      expect(result, contains('    Region1 : onEnter: Action()'));
+      expect(result, contains('    Region1 : onExit: Action()'));
+      expect(result, contains('    Region1 : event1: [Guard()] / Action()'));
+      expect(result, contains(r'    Region1 : defer:\l  event1,\l  event2,'));
     });
 
     test('PlantUmlEncoder transitions and labels', () {

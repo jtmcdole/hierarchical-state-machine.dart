@@ -185,12 +185,16 @@ void main() {
         expect(machine, isNull);
         expect(errors, isNotEmpty);
         expect(
-          errors.any(
-            (e) =>
-                e is ForkValidationError &&
-                e.message.contains('at least two target transitions'),
+          errors,
+          contains(
+            isA<ForkValidationError<States>>()
+                .having((e) => e.forkId, 'forkId', States.invalidFork)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  contains('at least two target transitions'),
+                ),
           ),
-          isTrue,
         );
       },
     );
@@ -234,14 +238,30 @@ void main() {
         expect(machine, isNull);
         expect(errors, isNotEmpty);
         expect(
-          errors.any(
-            (e) =>
-                e is ForkValidationError &&
-                e.message.contains(
-                  'Multiple targets detected for the same orthogonal region',
+          errors,
+          contains(
+            isA<ForkValidationError<States>>()
+                .having((e) => e.forkId, 'forkId', States.invalidFork)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  contains('exceeds the number of orthogonal regions'),
                 ),
           ),
-          isTrue,
+        );
+        expect(
+          errors,
+          contains(
+            isA<ForkValidationError<States>>()
+                .having((e) => e.forkId, 'forkId', States.invalidFork)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  contains(
+                    'Multiple targets detected for the same orthogonal region',
+                  ),
+                ),
+          ),
         );
       },
     );
@@ -268,14 +288,18 @@ void main() {
       expect(machine, isNull);
       expect(errors, isNotEmpty);
       expect(
-        errors.any(
-          (e) =>
-              e is ForkValidationError &&
-              e.message.contains(
-                'The Lowest Common Ancestor of all fork targets must be a ParallelState. Found:',
+        errors,
+        contains(
+          isA<ForkValidationError<States>>()
+              .having((e) => e.forkId, 'forkId', States.invalidFork)
+              .having(
+                (e) => e.message,
+                'message',
+                contains(
+                  'The Lowest Common Ancestor of all fork targets must be a ParallelState. Found:',
+                ),
               ),
         ),
-        isTrue,
       );
     });
 
