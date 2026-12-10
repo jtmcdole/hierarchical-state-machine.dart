@@ -9,6 +9,7 @@ enum MyState { root, p, a, a1, a2, a2_1, a2_2, b, b1, b2, idle }
 enum MyEvent {
   toPDeep,
   toBDeep,
+  toAShallow,
   toA2Shallow,
   toPB2,
   toA2,
@@ -31,6 +32,7 @@ void main() {
             .toIdle: .to(target: .idle),
             .toPDeep: .to(target: .p, history: .deep),
             .toBDeep: .to(target: .b, history: .deep),
+            .toAShallow: .to(target: .a, history: .shallow),
             .toA2Shallow: .to(target: .a2, history: .shallow),
             .toPB2: .to(target: .b2),
           },
@@ -119,7 +121,7 @@ void main() {
 
       expect(
         hsm.stateString,
-        contains('State(MyState.a)/State(MyState.a2)/State(MyState.a2_1)'),
+        contains('State(MyState.a)/State(MyState.a2)/State(MyState.a2_2)'),
       );
       expect(
         hsm.stateString,
@@ -127,6 +129,31 @@ void main() {
         reason: 'b initial path taken to b1',
       );
     });
+
+    test(
+      'Shallow history to A restores A2 and enters A2 default (A2_1)',
+      () async {
+        await setupActiveConfig();
+
+        // Exit to Idle - reset state
+        await hsm.handle(.toIdle);
+        expect(hsm.stateString, 'State(MyState.root)/State(MyState.idle)');
+
+        // Return to A's shallow history: A restores A2, then A2 enters its
+        // initial state A2_1 (not A2_2). Region B takes its default path to B1.
+        await hsm.handle(.toAShallow);
+
+        expect(
+          hsm.stateString,
+          contains('State(MyState.a)/State(MyState.a2)/State(MyState.a2_1)'),
+        );
+        expect(
+          hsm.stateString,
+          contains('State(MyState.b)/State(MyState.b1)'),
+          reason: 'b initial path taken to b1',
+        );
+      },
+    );
 
     test('Deep history on B restores B2', () async {
       await setupActiveConfig();
