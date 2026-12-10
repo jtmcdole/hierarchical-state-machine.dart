@@ -154,8 +154,9 @@ final class Machine<S, E> {
   }
 
   /// A future that completes when all events in the work queue are processed.
-  Future<void> get settled =>
-      _eventQueue.isEmpty ? Future.value() : onSettled.first;
+  Future<void> get settled => (!_handlingEvent && _eventQueue.isEmpty)
+      ? Future.value()
+      : onSettled.first;
 
   /// Returns a serializer for this machine.
   Serializer<S, E> get serializer => Serializer<S, E>();
@@ -212,12 +213,9 @@ final class Machine<S, E> {
       if (!threw && _running && _eventQueue.isNotEmpty) {
         Future.doWhile(_processEventLoop);
       } else {
-        final hadPendingWork = _eventQueue.isNotEmpty;
         _drainQueueAsUnhandled();
         _handlingEvent = false;
-        if (hadPendingWork || !_running) {
-          _settling?.add(this);
-        }
+        _settling?.add(this);
       }
     }
   }
