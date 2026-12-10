@@ -170,6 +170,89 @@ void main() {
         expect(await machine.handle('e1'), isFalse, reason: 'Stopped');
       });
 
+      test(
+        'stop drains replayed deferred events and prevents stale replay on restart',
+        () async {
+          var deferredHandled = 0;
+          var exitEventHandled = false;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 'a',
+              on: {
+                'deferred': .to(action: (_, _) => deferredHandled++),
+                'fromExit': .to(action: (_, _) => exitEventHandled = true),
+              },
+              children: [
+                .composite(
+                  id: 'a',
+                  defer: {'deferred'},
+                  exit: () {
+                    unawaited(machine.handle('fromExit'));
+                  },
+                  on: {'toB': .to(target: 'b')},
+                ),
+                .composite(
+                  id: 'b',
+                  on: {'deferred': .to(action: (_, _) => deferredHandled++)},
+                ),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          expect(await machine.handle('deferred'), isTrue);
+          expect(machine.stop(), isTrue);
+          await machine.settled.timeout(const Duration(seconds: 1));
+          expect(exitEventHandled, isFalse);
+
+          expect(machine.start(), isTrue);
+          expect(await machine.handle('toB'), isTrue);
+          await machine.settled.timeout(const Duration(seconds: 1));
+          expect(deferredHandled, 0);
+        },
+      );
+
+      test('stop drains queued follow-up events and settles', () async {
+        var t2Executed = false;
+        late Future<bool> t2Future;
+        machineDef = MachineBlueprint(
+          root: .composite(
+            id: 'root',
+            on: {
+              't1': .to(
+                action: (_, _) {
+                  t2Future = machine.handle('t2');
+                },
+              ),
+              't2': .to(action: (_, _) => t2Executed = true),
+            },
+          ),
+        );
+        final (compiled, errors) = machineDef.compile(
+          observer: const TestPrintObserver(),
+        );
+        expect(errors, isEmpty);
+        machine = compiled!;
+        machine.start();
+
+        expect(await machine.handle('t1'), isTrue);
+        expect(machine.isHandlingEvent, isTrue);
+        final settledFuture = machine.settled;
+
+        expect(machine.stop(), isTrue);
+        expect(await t2Future, isFalse);
+        await settledFuture.timeout(const Duration(seconds: 1));
+
+        expect(t2Executed, isFalse);
+        expect(machine.isHandlingEvent, isFalse);
+      });
+
       test('error handling in event loop', () async {
         machineDef = MachineBlueprint(
           root: .composite(

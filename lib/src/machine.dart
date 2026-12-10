@@ -92,26 +92,43 @@ final class Machine<S, E> {
   /// Halts a running machine, exiting all states.
   bool stop() {
     if (!isRunning) return false;
-    observer.onMachineStopped(this);
-    _root._exit([]);
     _running = false;
+    _root._exit([]);
+    _drainQueueAsUnhandled();
+    if (!_handlingEvent) {
+      _settling?.add(this);
+    }
+    observer.onMachineStopped(this);
     return true;
   }
 
   /// Immediately halts the machine, clearing all history and deferrals.
   void _terminate() {
     if (!_running) return;
-    observer.onMachineTerminated(this);
     _running = false;
+    _drainQueueAsUnhandled();
 
     for (final state in _states.values) {
       if (state is State<S, E>) {
+        state.isActive = false;
+        state._active = null;
         state._history = null;
         state.deferredQueue.clear();
       }
     }
 
+    observer.onMachineTerminated(this);
     onTerminated?.call();
+  }
+
+  /// Removes all queued work and completes any pending futures with `false`.
+  void _drainQueueAsUnhandled() {
+    while (_eventQueue.isNotEmpty) {
+      final work = _eventQueue.removeFirst();
+      if (!work.completer.isCompleted) {
+        work.completer.complete(false);
+      }
+    }
   }
 
   /// Returns if the machine is currently processing events.
@@ -168,50 +185,65 @@ final class Machine<S, E> {
     if (!isRunning) {
       return Future.value(false);
     }
-    var work =
+    final work =
         (_eventQueue..add(_QueuedWork(event, data, _nextEventDataId++))).last;
     if (_handlingEvent) {
       return work.completer.future;
     }
 
     _handlingEvent = true;
-    Future.doWhile(() {
-      var _QueuedWork(:eventData, :completer) = _eventQueue.removeFirst();
-
-      // An event could already be handled if it was deferred by multiple
-      // regions and replayed later. We can only "handle" the event once.
-      if (!eventData.handled) {
-        observer.onEventHandling(this, eventData.event, eventData.data);
-        try {
-          final (status, deferrals) = _root._handle(eventData);
-          if (status == HandledStatus.deferred && deferrals != null) {
-            completer.complete(true);
-          } else {
-            completer.complete(status == HandledStatus.handled);
-          }
-        } catch (error, stackTrace) {
-          observer.onEventError(
-            this,
-            eventData.event,
-            eventData.data,
-            error,
-            stackTrace,
-          );
-          completer.completeError(error, stackTrace);
-        }
-      }
-
-      if (_eventQueue.isEmpty) {
-        _handlingEvent = false;
-
-        /// If there is anyone waiting on all events in the machine to complete,
-        /// notify them.
-        _settling?.add(this);
-        return Future.value(false);
-      }
-      return Future.value(true);
-    });
+    Future.doWhile(_processEventLoop);
     return work.completer.future;
+  }
+
+  Future<bool> _processEventLoop() {
+    if (!_running || _eventQueue.isEmpty) {
+      return _finishEventLoop();
+    }
+
+    _dispatchWork(_eventQueue.removeFirst());
+
+    if (!_running || _eventQueue.isEmpty) {
+      return _finishEventLoop();
+    }
+    return Future.value(true);
+  }
+
+  Future<bool> _finishEventLoop() {
+    _drainQueueAsUnhandled();
+    _handlingEvent = false;
+
+    // If there is anyone waiting on all events in the machine to complete,
+    // notify them.
+    _settling?.add(this);
+    return Future.value(false);
+  }
+
+  void _dispatchWork(_QueuedWork<E> work) {
+    final _QueuedWork(:eventData, :completer) = work;
+
+    // An event could already be handled if it was deferred by multiple
+    // regions and replayed later. We can only "handle" the event once.
+    if (eventData.handled) return;
+
+    observer.onEventHandling(this, eventData.event, eventData.data);
+    try {
+      final (status, deferrals) = _root._handle(eventData);
+      if (status == HandledStatus.deferred && deferrals != null) {
+        completer.complete(true);
+      } else {
+        completer.complete(status == HandledStatus.handled);
+      }
+    } catch (error, stackTrace) {
+      observer.onEventError(
+        this,
+        eventData.event,
+        eventData.data,
+        error,
+        stackTrace,
+      );
+      completer.completeError(error, stackTrace);
+    }
   }
 
   /// Returns a string that represents all of the active states of the machine.
