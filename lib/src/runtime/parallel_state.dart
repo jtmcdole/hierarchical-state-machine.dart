@@ -40,7 +40,7 @@ base class ParallelState<S, E> extends State<S, E> {
 
   @override
   String get stateString {
-    return '$this/(${_children.map((e) => e.stateString).join(',')})';
+    return '$this/(${[for (final e in _children) e.stateString].join(',')})';
   }
 
   @override
@@ -50,19 +50,16 @@ base class ParallelState<S, E> extends State<S, E> {
 
     for (final child in _children) {
       if (!isActive || !hsm.isRunning) break;
-      final (status, childDeferrals) = child._handle(eventData);
-      if (status == HandledStatus.deferred && childDeferrals != null) {
+      if (child._handle(eventData) case (
+        HandledStatus.deferred,
+        final childDeferrals?,
+      )) {
         (allDeferrals ??= []).add(childDeferrals);
       }
     }
 
     if (eventData.handled) {
-      // Drop all deferrals since the event was handled.
-      for (final deferrals in allDeferrals ?? const []) {
-        deferrals.remove(eventData);
-        hsm.observer.onEventDropped(this, eventData.event, eventData.data);
-      }
-
+      _dropDeferrals(allDeferrals, eventData);
       return (HandledStatus.handled, null);
     }
 
@@ -70,12 +67,23 @@ base class ParallelState<S, E> extends State<S, E> {
       return (HandledStatus.unhandled, null);
     }
 
-    if (allDeferrals?.isNotEmpty ?? false) {
-      return (HandledStatus.deferred, allDeferrals!.first);
+    if (allDeferrals case [final first, ...]) {
+      return (HandledStatus.deferred, first);
     }
 
     // This lets the parallel state have its own deferrals/handlers.
     return super._handle(eventData);
+  }
+
+  void _dropDeferrals(
+    List<Set<EventData<E>>>? allDeferrals,
+    EventData<E> eventData,
+  ) {
+    if (allDeferrals == null) return;
+    for (final deferrals in allDeferrals) {
+      deferrals.remove(eventData);
+      hsm.observer.onEventDropped(this, eventData.event, eventData.data);
+    }
   }
 
   @override

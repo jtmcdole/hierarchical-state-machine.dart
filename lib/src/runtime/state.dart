@@ -193,7 +193,8 @@ base class State<S, E> extends BaseState<S, E> {
         hsm.observer.onEventHandled(this, eventData.event, eventData.data);
 
         // 2: See if this was just an internal event (i.e. no transitioning)
-        if (handler.isInternal) {
+        final target = handler.target;
+        if (target == null) {
           hsm.observer.onInternalTransition(
             this,
             eventData.event,
@@ -203,16 +204,14 @@ base class State<S, E> extends BaseState<S, E> {
           return (HandledStatus.handled, null);
         }
 
-        if (handler.target != null) {
-          _transition(
-            handler.target!,
-            kind: handler.kind,
-            eventData: eventData,
-            action: handler.action,
-            history: handler.history,
-            lca: handler.lca,
-          );
-        }
+        _transition(
+          target,
+          kind: handler.kind,
+          eventData: eventData,
+          action: handler.action,
+          history: handler.history,
+          lca: handler.lca,
+        );
 
         return (HandledStatus.handled, null);
       }
