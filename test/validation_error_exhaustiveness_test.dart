@@ -10,6 +10,8 @@ String _describeValidationError(ValidationError error) => switch (error) {
     'transition:$baseId->$targetId:$details',
   InvalidInitialStateError(:final initialStateId, :final parentId) =>
     'initial:$initialStateId:$parentId',
+  InvalidRegionError(:final childId, :final parallelId) =>
+    'invalid-region:$childId:$parallelId',
   InvalidRootError() => 'invalid-root',
   UnknownDefinitionTypeError(:final type, :final id) => 'unknown:$type:$id',
 };
@@ -23,6 +25,7 @@ void main() {
         ForkValidationError('fork', 'invalid target'),
         TransitionError('root', 'p', 'cannot target parallel state'),
         InvalidInitialStateError('a', 'root'),
+        InvalidRegionError('c', 'p'),
         InvalidRootError(),
         UnknownDefinitionTypeError(String, 'x'),
       ];
@@ -35,6 +38,7 @@ void main() {
           'fork:fork:invalid target',
           'transition:root->p:cannot target parallel state',
           'initial:a:root',
+          'invalid-region:c:p',
           'invalid-root',
           'unknown:String:x',
         ],

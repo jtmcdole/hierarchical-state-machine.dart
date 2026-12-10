@@ -202,6 +202,16 @@
   S initialStateId;
   S parentId;
 ```
+## Class: `InvalidRegionError`
+### Constructors
+```dart
+  InvalidRegionError(S childId, S parallelId);
+```
+### Fields
+```dart
+  S childId;
+  S parallelId;
+```
 ## Class: `InvalidRootError`
 ### Constructors
 ```dart
