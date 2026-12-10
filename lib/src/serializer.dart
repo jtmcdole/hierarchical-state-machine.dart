@@ -233,17 +233,19 @@ class Serializer<S, E> {
         if (state.isActive && state is State<S, E>) state,
     ]..sort((a, b) => a.path.length.compareTo(b.path.length));
 
-    // Trigger onEnter side-effects in top-down order
-    // This handles both simple composite paths and parallel regions naturally
-    for (final state in activeStates) {
-      // call the observer.
-      hsm.observer.onStateEnter(state);
-      // call developer to handle any state initialization/
-      state.onEnter?.call();
-    }
+    hsm._runWithEventLock(() {
+      // Trigger onEnter side-effects in top-down order
+      // This handles both simple composite paths and parallel regions naturally
+      for (final state in activeStates) {
+        // call the observer.
+        hsm.observer.onStateEnter(state);
+        // call developer to handle any state initialization/
+        state.onEnter?.call();
+      }
 
-    // we're not started.
-    hsm.observer.onMachineStarted(hsm);
+      // we're now started.
+      hsm.observer.onMachineStarted(hsm);
+    });
   }
 }
 

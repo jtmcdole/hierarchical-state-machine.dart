@@ -107,4 +107,79 @@ void main() {
     expect(m2.isRunning, isTrue);
     expect(m2.stateString, contains('b'));
   });
+
+  test(
+    'decode queues re-entrant events from entry until wake-up completes',
+    () async {
+      final log = <String>[];
+      var triggerOnEnter = false;
+      late Machine<String, String> activeMachine;
+      late Future<bool> goFuture;
+
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'AwakenRtcTest',
+        root: .composite(
+          id: 'root',
+          initial: 's1',
+          children: [
+            .composite(
+              id: 's1',
+              initial: 's1_a',
+              entry: () {
+                log.add('s1:enter');
+                if (triggerOnEnter) {
+                  goFuture = activeMachine.handle('go');
+                }
+              },
+              exit: () => log.add('s1:exit'),
+              on: {'go': .to(target: 's2', action: (_, _) => log.add('s1:go'))},
+              children: [
+                .composite(
+                  id: 's1_a',
+                  entry: () => log.add('s1_a:enter'),
+                  exit: () => log.add('s1_a:exit'),
+                ),
+              ],
+            ),
+            .composite(id: 's2', entry: () => log.add('s2:enter')),
+          ],
+        ),
+      );
+
+      final (m1, errors1) = blueprint.compile();
+      expect(errors1, isEmpty);
+      activeMachine = m1!;
+      m1.start();
+      final json = await serializer.encode(m1);
+
+      log.clear();
+      triggerOnEnter = true;
+      final (m2, errors2) = blueprint.compile();
+      expect(errors2, isEmpty);
+      activeMachine = m2!;
+
+      await serializer.decode(
+        m2,
+        json,
+        stateFactory: (id) => id as String,
+        eventFactory: (e) => e as String,
+        dataFactory: (d) => d,
+      );
+      await m2.settled.timeout(const Duration(seconds: 1));
+
+      expect(await goFuture, isTrue);
+      expect(m2.isHandlingEvent, isFalse);
+      expect(m2.getState('s2')!.isActive, isTrue);
+      expect(m2.getState('s1')!.isActive, isFalse);
+      expect(m2.getState('s1_a')!.isActive, isFalse);
+      expect(log, [
+        's1:enter',
+        's1_a:enter',
+        's1_a:exit',
+        's1:exit',
+        's1:go',
+        's2:enter',
+      ]);
+    },
+  );
 }

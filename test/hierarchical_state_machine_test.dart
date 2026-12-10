@@ -253,6 +253,144 @@ void main() {
         expect(machine.isHandlingEvent, isFalse);
       });
 
+      test(
+        'start queues re-entrant events from entry until initial entry completes',
+        () async {
+          final log = <String>[];
+          late Future<bool> goFuture;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 's1',
+              children: [
+                .composite(
+                  id: 's1',
+                  initial: 's1_a',
+                  entry: () {
+                    log.add('s1:enter');
+                    goFuture = machine.handle('go');
+                  },
+                  exit: () => log.add('s1:exit'),
+                  on: {
+                    'go': .to(target: 's2', action: (_, _) => log.add('s1:go')),
+                  },
+                  children: [
+                    .composite(
+                      id: 's1_a',
+                      entry: () => log.add('s1_a:enter'),
+                      exit: () => log.add('s1_a:exit'),
+                    ),
+                  ],
+                ),
+                .composite(id: 's2', entry: () => log.add('s2:enter')),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+          await machine.settled.timeout(const Duration(seconds: 1));
+
+          expect(await goFuture, isTrue);
+          expect(machine.isHandlingEvent, isFalse);
+          expect(machine.getState('s2')!.isActive, isTrue);
+          expect(machine.getState('s1')!.isActive, isFalse);
+          expect(machine.getState('s1_a')!.isActive, isFalse);
+          expect(log, [
+            's1:enter',
+            's1_a:enter',
+            's1_a:exit',
+            's1:exit',
+            's1:go',
+            's2:enter',
+          ]);
+        },
+      );
+
+      test(
+        'start queues re-entrant events from initialAction until initial entry completes',
+        () async {
+          final log = <String>[];
+          late Future<bool> goFuture;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 's1',
+              initialAction: () {
+                log.add('root:init');
+                goFuture = machine.handle('go');
+              },
+              children: [
+                .composite(
+                  id: 's1',
+                  entry: () => log.add('s1:enter'),
+                  exit: () => log.add('s1:exit'),
+                  on: {
+                    'go': .to(target: 's2', action: (_, _) => log.add('s1:go')),
+                  },
+                ),
+                .composite(id: 's2', entry: () => log.add('s2:enter')),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+          await machine.settled.timeout(const Duration(seconds: 1));
+
+          expect(await goFuture, isTrue);
+          expect(machine.isHandlingEvent, isFalse);
+          expect(machine.getState('s2')!.isActive, isTrue);
+          expect(machine.getState('s1')!.isActive, isFalse);
+          expect(log, [
+            'root:init',
+            's1:enter',
+            's1:exit',
+            's1:go',
+            's2:enter',
+          ]);
+        },
+      );
+
+      test(
+        'start releases event lock and drains queued events when entry throws',
+        () async {
+          late Future<bool> goFuture;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 's1',
+              entry: () {
+                goFuture = machine.handle('go');
+              },
+              on: {'go': .to(target: 's2')},
+              children: [
+                .composite(
+                  id: 's1',
+                  entry: () => throw StateError('entry failed'),
+                ),
+                .composite(id: 's2'),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+
+          expect(() => machine.start(), throwsStateError);
+          expect(machine.isHandlingEvent, isFalse);
+          expect(await goFuture, isFalse);
+        },
+      );
+
       test('error handling in event loop', () async {
         machineDef = MachineBlueprint(
           root: .composite(

@@ -84,8 +84,10 @@ final class Machine<S, E> {
     observer.onMachineStarting(this);
     _running = true;
     final rootState = root as State<S, E>;
-    rootState._enter([rootState], 0);
-    observer.onMachineStarted(this);
+    _runWithEventLock(() {
+      rootState._enter([rootState], 0);
+      observer.onMachineStarted(this);
+    });
     return true;
   }
 
@@ -194,6 +196,30 @@ final class Machine<S, E> {
     _handlingEvent = true;
     Future.doWhile(_processEventLoop);
     return work.completer.future;
+  }
+
+  /// Runs [body] with the event lock held so re-entrant events wait until
+  /// [body] finishes before being processed.
+  void _runWithEventLock(void Function() body) {
+    _handlingEvent = true;
+    var threw = false;
+    try {
+      body();
+    } catch (_) {
+      threw = true;
+      rethrow;
+    } finally {
+      if (!threw && _running && _eventQueue.isNotEmpty) {
+        Future.doWhile(_processEventLoop);
+      } else {
+        final hadPendingWork = _eventQueue.isNotEmpty;
+        _drainQueueAsUnhandled();
+        _handlingEvent = false;
+        if (hadPendingWork || !_running) {
+          _settling?.add(this);
+        }
+      }
+    }
   }
 
   Future<bool> _processEventLoop() {
