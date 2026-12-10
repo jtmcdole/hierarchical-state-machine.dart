@@ -1,13 +1,13 @@
 part of 'machine.dart';
 
-/// Serialize a hierarchial state machine for storage.
+/// Serialize a hierarchical state machine for storage.
 class Serializer<S, E> {
   /// Serializes [hsm] to a string for offline storage.
   ///
   /// This call waits for the machine to be settled.
   ///
-  /// The [S], [E], and [D] data types are not known to this library and require
-  /// "toJson()" functions to serialize.
+  /// State IDs ([S]), events ([E]), and event payload data are not known to
+  /// this library and require "toJson()" functions to serialize.
   Future<String> encode(Machine<S, E> hsm) async {
     // Ensure we're settled
     await hsm.settled;
@@ -101,9 +101,9 @@ class Serializer<S, E> {
   /// [FingerprintException]. This could be harmless in the case you have added
   /// new states. To bypass this, set [ignoreFingerPrint] to true.
   ///
-  /// The [S], [E], and [D] data types are not known to this library and require
-  /// providing [stateFactory], [eventFactory], and [dataFactory] to rehydrate
-  /// them.
+  /// State IDs ([S]), events ([E]), and event payload data are not known to
+  /// this library and require providing [stateFactory], [eventFactory], and
+  /// [dataFactory] to rehydrate them.
   Future<void> decode(
     Machine<S, E> hsm,
     String source, {
@@ -239,7 +239,7 @@ class Serializer<S, E> {
       for (final state in activeStates) {
         // call the observer.
         hsm.observer.onStateEnter(state);
-        // call developer to handle any state initialization/
+        // call developer to handle any state initialization.
         state.onEnter?.call();
       }
 
