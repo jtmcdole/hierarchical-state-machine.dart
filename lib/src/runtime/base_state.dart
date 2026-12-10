@@ -99,7 +99,21 @@ abstract base class BaseState<S, E> implements HsmState<S, E> {
     // to skip forward to the first state being entered.
     lcaIndex++;
 
-    if (lca is State<S, E>) {
+    if (lca == null) {
+      // Recursively exits the entire active subtree bottom-up, including root.
+      hsm._root._exit(nextPath);
+    } else if (lca is ParallelState<S, E>) {
+      final targetRegion = lcaIndex < nextPath.length
+          ? nextPath[lcaIndex]
+          : null;
+      for (final region in lca.regions) {
+        if (targetRegion == null || region == targetRegion) {
+          // Recursively exits all active descendants in this region bottom-up.
+          region._exit(nextPath);
+        }
+      }
+    } else if (lca is State<S, E>) {
+      // Recursively exits active descendants below lca bottom-up.
       lca.active?._exit(nextPath);
     }
 
