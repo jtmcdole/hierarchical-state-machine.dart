@@ -3,13 +3,15 @@ part of '../machine.dart';
 /// A state in which all direct descendants are active at the same time.
 ///
 /// Regions process events in declaration order. When two regions have
-/// conflicting transitions, such as an explicit exit or a [TerminateState], the
-/// earlier region wins. Later regions do not run after the parallel state exits
-/// or the machine stops.
+/// conflicting transitions, such as an explicit exit, a reset, or a
+/// [TerminateState], the earlier region wins. Later regions do not run after
+/// the parallel state exits or resets, or after the machine stops.
 ///
 /// States can handle events by registering [EventHandler] via the [addHandler]
 /// and [addHandlers] methods. See [EventHandler] for more information.
 base class ParallelState<S, E> extends State<S, E> {
+  int _entryGeneration = 0;
+
   /// A state in which all direct descendants are active at the same time.
   ///
   /// States can handle events by registering [EventHandler] via the [addHandler]
@@ -47,9 +49,10 @@ base class ParallelState<S, E> extends State<S, E> {
   (HandledStatus, Set<EventData<E>>?) _handle(EventData<E> eventData) {
     // As an optimization - track deferrals to remove if any child handles it.
     List<Set<EventData<E>>>? allDeferrals;
+    final generation = _entryGeneration;
 
     for (final child in _children) {
-      if (!isActive || !hsm.isRunning) break;
+      if (!isActive || !hsm.isRunning || _entryGeneration != generation) break;
       final (status, childDeferrals) = child._handle(eventData);
       if (status == HandledStatus.deferred && childDeferrals != null) {
         (allDeferrals ??= []).add(childDeferrals);
@@ -66,7 +69,7 @@ base class ParallelState<S, E> extends State<S, E> {
       return (HandledStatus.handled, null);
     }
 
-    if (!isActive || !hsm.isRunning) {
+    if (!isActive || !hsm.isRunning || _entryGeneration != generation) {
       return (HandledStatus.unhandled, null);
     }
 
@@ -80,6 +83,7 @@ base class ParallelState<S, E> extends State<S, E> {
 
   @override
   void _exit(List<BaseState<S, E>> to) {
+    _entryGeneration++;
     for (var child in _children) {
       child._exit(to);
     }
@@ -99,6 +103,7 @@ base class ParallelState<S, E> extends State<S, E> {
     EventData<E>? eventData,
     HistoryType history = HistoryType.none,
   }) {
+    _entryGeneration++;
     if (!isActive) {
       isActive = true;
       if (!isRoot) {
@@ -153,6 +158,7 @@ base class ParallelState<S, E> extends State<S, E> {
     List<ForkTransition<S, E>> transitions, {
     EventData<E>? eventData,
   }) {
+    _entryGeneration++;
     if (!isActive) {
       isActive = true;
       if (!isRoot) {
