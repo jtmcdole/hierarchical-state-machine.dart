@@ -6,10 +6,16 @@ import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:path/path.dart' as p;
 
-Future<int> main(List<String> args) async {
-  if (args.any((arg) => arg == '--help' || arg == '-h') || args.length > 1) {
-    stderr.writeln('Usage: dart list_api.dart [<path_to_output>]');
-    return -1;
+Future<void> main(List<String> args) async {
+  const usage = 'Usage: dart run tool/list_api.dart [<path_to_output>]';
+  if (args.any((arg) => arg == '--help' || arg == '-h')) {
+    stdout.writeln(usage);
+    return;
+  }
+  if (args.length > 1) {
+    stderr.writeln(usage);
+    exitCode = 64;
+    return;
   }
 
   final paths = [
@@ -41,8 +47,6 @@ Future<int> main(List<String> args) async {
   } else {
     stdout.write('$buffer');
   }
-
-  return 0;
 }
 
 void handleLibrary(ResolvedLibraryResult libraryResult, StringBuffer buffer) {
