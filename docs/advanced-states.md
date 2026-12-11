@@ -27,8 +27,10 @@ stateDiagram-v2
 
 Key rules for parallel states:
 
+- Every direct child of a `ParallelBlueprint` must be a `CompositeBlueprint` or nested `ParallelBlueprint` (otherwise `compile()` reports `InvalidRegionError`).
+- Direct transitions between sibling orthogonal regions are rejected at compile time with `TransitionError`.
 - All regions enter in declaration order when the parallel state enters.
-- Every event goes to every region. If two regions both handle the same event, both transitions run.
+- Every event goes to regions in declaration order. If an earlier region exits, resets, or stops the parallel state, later regions do not receive that event.
 - Regions exit in declaration order when an external transition leaves the parallel state.
 - `machine.stateString` formats active parallel regions in parentheses, such as `ParallelState(keyboard)/(State(main_keypad)/State(main_default),State(numeric_keypad)/State(numbers))`.
 
@@ -38,7 +40,7 @@ See [example/keyboard.dart](../example/keyboard.dart) for the full Caps Lock and
 
 A `FinalBlueprint` (`.finish(id: ...)`) marks a region or composite state as finished. Once active, a final state ignores external events.
 
-When a composite state's active child enters a final state, the composite state becomes complete and evaluates its `completion` list (`CompletionBlueprint`).
+When a composite state enters a direct `FinalBlueprint` child, the composite state becomes complete and evaluates its `completion` list (`CompletionBlueprint`).
 
 For a parallel state, completion waits until every region reaches a final state. When the last region finishes, the parallel state evaluates its `completion` list.
 
@@ -217,6 +219,8 @@ flowchart LR
 A `TerminateBlueprint` (`.terminate(id: ...)`) halts the machine immediately.
 
 A transition to a terminate state exits active states below its lowest common ancestor (LCA). Ancestor states at or above the LCA do not run `exit` callbacks. By contrast, `machine.stop()` exits the full active hierarchy up through the root.
+
+Both `stop()` and termination are terminal: a stopped or terminated machine frees its queues and state and cannot be restarted or decoded again. To run again or restore from a snapshot, compile a new `Machine`.
 
 When the transition enters the terminate state:
 

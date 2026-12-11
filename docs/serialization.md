@@ -4,14 +4,14 @@ You can save a running machine to a JSON string and restore it later into a new 
 
 ## How serialization works
 
-Every compiled machine exposes a `serializer` getter (`Serializer<S, E>`). You call `encode()` to capture a snapshot and `decode()` to hydrate a freshly compiled, stopped machine.
+Every compiled machine exposes a `serializer` getter (`Serializer<S, E>`). You call `encode()` to capture a snapshot and `decode()` to hydrate a freshly compiled, unstarted machine.
 
 ```mermaid
 flowchart LR
     Running["Running Machine"] --> Wait["encode() awaits settled"]
     Wait --> Snapshot["JSON string + SHA-1 fingerprint"]
     Snapshot --> Storage["Disk / DB / Network"]
-    Storage --> NewMachine["New compiled Machine (stopped)"]
+    Storage --> NewMachine["New compiled Machine (unstarted)"]
     NewMachine --> Decode["decode() checks fingerprint"]
     Decode --> Awaken["Hydrate states & call entry() top-down"]
     Awaken --> Restored["Running Machine"]
