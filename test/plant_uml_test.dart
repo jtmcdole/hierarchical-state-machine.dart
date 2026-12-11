@@ -307,5 +307,144 @@ void main() {
 
       expect(result, contains('[*] --> A : / Action()'));
     });
+
+    test(
+      'PlantUmlEncoder encodes TransitionBlueprint.any including nested and internal branches',
+      () {
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'MultiTransitionMachine',
+          root: .composite(
+            id: 'Root',
+            initial: 's1',
+            children: [
+              .composite(
+                id: 's1',
+                on: {
+                  'ev': .any([
+                    .to(target: 's2', guard: (_, _) => true),
+                    .any([.to(target: 's3'), .to(action: (_, _) {})]),
+                  ]),
+                },
+              ),
+              .composite(id: 's2'),
+              .composite(id: 's3'),
+            ],
+          ),
+        );
+
+        final result = blueprint.toPlantUml();
+        final lines = result.split('\n');
+
+        expect(result, contains('s1 --> s2 : ev [Guard()]'));
+        expect(result, contains('s1 --> s3 : ev'));
+        expect(result, contains('s1 : ev: / Action()'));
+        expect(lines, isNot(contains(matches(RegExp(r's1 : ev:\s*$')))));
+      },
+    );
+
+    test(
+      'PlantUmlEncoder encodes CompletionBlueprint on composite and parallel states',
+      () {
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'CompletionMachine',
+          root: .composite(
+            id: 'Root',
+            initial: 's1',
+            children: [
+              .composite(
+                id: 's1',
+                initial: 's1a',
+                completion: [
+                  .to(target: 'done', guard: () => true, action: () {}),
+                  .to(target: 'p1', history: .deep),
+                  .to(guard: () => false, action: () {}),
+                ],
+                children: [
+                  .composite(
+                    id: 's1a',
+                    on: {'finish': .to(target: 's1End')},
+                  ),
+                  .finish(id: 's1End'),
+                ],
+              ),
+              .parallel(
+                id: 'p1',
+                on: {'abort': .to(target: 'done')},
+                completion: [
+                  .to(target: 'done', action: () {}),
+                  .to(),
+                ],
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'r1End',
+                    children: [.finish(id: 'r1End')],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'r2End',
+                    children: [.finish(id: 'r2End')],
+                  ),
+                ],
+              ),
+              .composite(id: 'done'),
+            ],
+          ),
+        );
+
+        final result = blueprint.toPlantUml();
+
+        expect(result, contains('s1 --> done : [Guard()] / Action()'));
+        expect(result, contains('s1 --> p1[H*]'));
+        expect(result, contains('s1 : [Guard()] / Action()'));
+        expect(result, contains('p1 --> done : abort'));
+        expect(result, contains('p1 --> done : / Action()'));
+        expect(result, contains('p1 : completion'));
+      },
+    );
+
+    test(
+      'PlantUmlEncoder does not leak fork detection across encode calls',
+      () {
+        final withFork = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'Root',
+            children: [
+              .fork(
+                id: 'MyFork',
+                transitions: [
+                  .to(target: 'R1'),
+                  .to(target: 'R2'),
+                ],
+              ),
+              .parallel(
+                id: 'P',
+                children: [
+                  .composite(id: 'R1'),
+                  .composite(id: 'R2'),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final withoutFork = MachineBlueprint<String, String>(
+          root: .parallel(
+            id: 'P',
+            children: [
+              .composite(id: 'R1'),
+              .composite(id: 'R2'),
+            ],
+          ),
+        );
+
+        final encoder = PlantUmlEncoder<String, String>();
+        final first = encoder.encode(withFork);
+        final second = encoder.encode(withoutFork);
+
+        expect(first, isNot(contains('  --')));
+        expect(second, contains('  --'));
+      },
+    );
   });
 }
