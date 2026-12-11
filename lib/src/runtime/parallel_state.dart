@@ -62,7 +62,7 @@ base class ParallelState<S, E> extends State<S, E> {
 
   @override
   String get stateString {
-    return '$this/(${_children.map((e) => e.stateString).join(',')})';
+    return '$this/(${[for (final e in _children) e.stateString].join(',')})';
   }
 
   @override
@@ -77,8 +77,10 @@ base class ParallelState<S, E> extends State<S, E> {
     // later regions do not run against stale state.
     for (final child in _children) {
       if (_isEntryInterrupted(generation)) break;
-      final (status, childDeferrals) = child._handle(eventData);
-      if (status == HandledStatus.deferred && childDeferrals != null) {
+      if (child._handle(eventData) case (
+        HandledStatus.deferred,
+        final childDeferrals?,
+      )) {
         (allDeferrals ??= []).add(childDeferrals);
       }
     }
@@ -86,11 +88,7 @@ base class ParallelState<S, E> extends State<S, E> {
     if (eventData.handled) {
       // A later region handled the event, so drop deferrals collected from
       // earlier regions to prevent duplicate replay when they exit.
-      for (final deferrals in allDeferrals ?? const []) {
-        deferrals.remove(eventData);
-        hsm.observer.onEventDropped(this, eventData.event, eventData.data);
-      }
-
+      _dropDeferrals(allDeferrals, eventData);
       return (HandledStatus.handled, null);
     }
 
@@ -101,13 +99,24 @@ base class ParallelState<S, E> extends State<S, E> {
       return (HandledStatus.unhandled, null);
     }
 
-    if (allDeferrals?.isNotEmpty ?? false) {
-      return (HandledStatus.deferred, allDeferrals!.first);
+    if (allDeferrals case [final first, ...]) {
+      return (HandledStatus.deferred, first);
     }
 
     // No region handled or deferred the event; fall through to this parallel
     // state's own handlers and deferrals.
     return super._handle(eventData);
+  }
+
+  void _dropDeferrals(
+    List<Set<EventData<E>>>? allDeferrals,
+    EventData<E> eventData,
+  ) {
+    if (allDeferrals == null) return;
+    for (final deferrals in allDeferrals) {
+      deferrals.remove(eventData);
+      hsm.observer.onEventDropped(this, eventData.event, eventData.data);
+    }
   }
 
   @override

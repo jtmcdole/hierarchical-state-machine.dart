@@ -37,49 +37,40 @@ extension StateLCAExtension<S, E> on List<BaseState<S, E>> {
   ///
   /// Returns null if the collection is empty.
   BaseState<S, E>? lca() {
-    final pathCount = length;
-    if (pathCount == 0) return null;
-    if (pathCount == 1) return first.parent;
+    if (isEmpty) return null;
+    if (length == 1) return first.parent;
 
-    // Convert to lists once to allow indexed access
+    // Convert to lists once to allow indexed access.
     final paths = [for (final state in this) state.path];
+    final common = _commonPrefix(paths);
 
-    // The shortest path defines the maximum possible depth of the LCA
-    int minPathLength = paths.first.length;
-    for (int i = 1; i < pathCount; i++) {
-      if (paths[i].length < minPathLength) {
-        minPathLength = paths[i].length;
+    // Strict Ancestor Rule: If the common node is one of the target states,
+    // the true common ancestor must be its parent.
+    for (final state in this) {
+      if (identical(state, common)) {
+        return common?.parent;
+      }
+    }
+
+    return common;
+  }
+
+  BaseState<S, E>? _commonPrefix(List<List<BaseState<S, E>>> paths) {
+    // The shortest path defines the maximum possible depth of the LCA.
+    var minLength = paths.first.length;
+    for (var i = 1; i < paths.length; i++) {
+      if (paths[i].length < minLength) {
+        minLength = paths[i].length;
       }
     }
 
     BaseState<S, E>? common;
-
-    for (int i = 0; i < minPathLength; i++) {
-      final candidate = paths[0][i];
-
-      // Check if all other paths share this node at depth i
-      bool isMatch = true;
-      for (int j = 1; j < paths.length; j++) {
-        if (paths[j][i] != candidate) {
-          isMatch = false;
-          break;
-        }
+    for (var i = 0; i < minLength; i++) {
+      final candidate = paths.first[i];
+      for (var j = 1; j < paths.length; j++) {
+        if (paths[j][i] != candidate) return common;
       }
-
-      if (isMatch) {
-        common = candidate;
-      } else {
-        // Paths have diverged; we found our LCA in the previous iteration
-        break;
-      }
-    }
-
-    // Strict Ancestor Rule: If the common node is one of the target states,
-    // the true common ancestor must be its parent.
-    for (int i = 0; i < pathCount; i++) {
-      if (identical(this[i], common)) {
-        return common?.parent;
-      }
+      common = candidate;
     }
 
     return common;
