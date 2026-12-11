@@ -93,7 +93,7 @@ final class DefaultTransitionBlueprint<S, E> {
 
   /// Specialized transition for choice states (no guard).
   ///
-  /// Shorthand for defining a fork transition.
+  /// Shorthand for defining a default choice transition.
   DefaultTransitionBlueprint.to({
     required S target,
     ActionFunction<E?, Object?>? action,
@@ -175,7 +175,7 @@ final class CompletionBlueprint<S, E> {
   /// the source State... have completed execution". They execute with dispatching
   /// priority. UML 14.2.3.8.3
   ///
-  /// Shorthand for defining a fork transition.
+  /// Shorthand for defining a completion transition.
   CompletionBlueprint.to({
     S? target,
     bool Function()? guard,

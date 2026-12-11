@@ -34,6 +34,9 @@ class PlantUmlEncoder<S, E> {
 
   /// Encodes the given [blueprint] into a PlantUML string.
   String encode(MachineBlueprint<S, E> blueprint) {
+    // Pass 1: Scan for forks up front because PlantUML rejects parallel region
+    // separators (`--` / `||`) when fork transitions target states across
+    // orthogonal regions.
     final hasForks = _containsFork(blueprint.root);
 
     final buffer = StringBuffer();
@@ -51,7 +54,13 @@ class PlantUmlEncoder<S, E> {
       buffer.writeln('skinparam $param');
     }
 
+    // Pass 2: Recursively emit state declarations, nested regions, initial
+    // pointers, and internal state details (entry/exit, internal transitions,
+    // internal completions, deferrals).
     _encodeState(blueprint.root, buffer, 0, hasForks: hasForks);
+
+    // Pass 3: Recursively emit all external transition arrows after every
+    // state block has been declared.
     _encodeTransitions(blueprint.root, buffer);
 
     buffer.writeln('@enduml');
@@ -112,6 +121,8 @@ class PlantUmlEncoder<S, E> {
     buffer.writeln('${spaces}state ${definition.id} {');
     _encodeStateDetails(definition, buffer, indent + 1);
     for (var i = 0; i < definition.children.length; i++) {
+      // Omit region separators when the blueprint contains a fork so PlantUML
+      // can render cross-region fork arrows without syntax errors.
       if (i > 0 && !hasForks) {
         buffer.writeln('$spaces  ${parallelSeparator.value}');
       }
@@ -162,6 +173,8 @@ class PlantUmlEncoder<S, E> {
       buffer.writeln('$spaces$id : onExit: Action()');
     }
 
+    // Render targetless event handlers and completions inside the state body;
+    // transitions with a target are emitted as arrows in Pass 3.
     _encodeInternalTransitions(definition, buffer, spaces);
     _encodeInternalCompletions(definition, buffer, spaces);
 
@@ -269,6 +282,8 @@ class PlantUmlEncoder<S, E> {
     ChoiceBlueprint<S, E> definition,
     StringBuffer buffer,
   ) {
+    // Emit the fallback default branch labeled `[else]`, then expand each
+    // guarded option (including any nested TransitionBlueprint.any branches).
     final def = definition.defaultTransition;
     _writeTransition(
       buffer,
@@ -297,6 +312,8 @@ class PlantUmlEncoder<S, E> {
     CompositeBlueprint<S, E> definition,
     StringBuffer buffer,
   ) {
+    // Expand event handlers (including TransitionBlueprint.any multi-branches)
+    // and external completion transitions, then recurse into child states.
     final onEntries = definition.on?.entries ?? const [];
     for (final MapEntry(key: event, value: trans) in onEntries) {
       for (final branch in trans.transitions) {

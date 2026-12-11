@@ -1,13 +1,13 @@
 part of 'machine.dart';
 
-/// Serialize a hierarchial state machine for storage.
+/// Serializes a hierarchical state machine for storage.
 class Serializer<S, E> {
   /// Serializes [hsm] to a string for offline storage.
   ///
   /// This call waits for the machine to be settled.
   ///
-  /// The [S], [E], and [D] data types are not known to this library and require
-  /// "toJson()" functions to serialize.
+  /// State IDs ([S]), events ([E]), and event payload data are not known to
+  /// this library and require "toJson()" functions to serialize.
   Future<String> encode(Machine<S, E> hsm) async {
     // Wait for queued events and transitions to finish so the snapshot
     // captures a consistent resting state.
