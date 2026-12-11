@@ -3,6 +3,31 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## 3.0.0
+
+### Breaking changes
+
+- Added `InvalidRegionError` to the sealed `ValidationError` hierarchy. Exhaustive switches on `ValidationError` must handle `InvalidRegionError`.
+- `MachineBlueprint.compile()` now rejects non-region direct children of `ParallelBlueprint` with `InvalidRegionError`, and rejects direct transitions (event, choice, completion, and fork) between sibling orthogonal regions with `TransitionError`.
+- `Machine.stop()` and entering a `TerminateBlueprint` are now one-shot and terminal. A stopped or terminated machine frees its queues, active flags, history, and `onSettled` stream, and rejects further `start()` and `Serializer.decode()` calls. Compile a new `Machine` to run again or rehydrate from a snapshot.
+- `StateTypeExtension` is now parameterized as `StateTypeExtension<S, E>` on `HsmState<S, E>`.
+
+### New features
+
+- Exported `TransitionError` and `InvalidRegionError` from the package barrel.
+- Added `TransitionBlueprint.transitions` to recursively expand `TransitionBlueprint.any` branches in declaration order.
+- Added educational guides under `docs/` covering core concepts, advanced states, serialization, and PlantUML export.
+
+### Bug fixes
+
+- Queued re-entrant `handle()` calls during `Machine.start()` and `Serializer.decode()` wake-up, and waited for active event handling before completing `Machine.settled`.
+- Fixed `ParallelState` lifecycle ordering, shallow history on explicit region paths, greedy declaration-order dispatch after exit/reset/re-entry, and mid-entry exit/termination guards.
+- Fixed deep history fallback to `initialState` when history is empty.
+- Fixed recursive exits for `null` and `ParallelState` LCAs, completion action ordering and direct-final scoping, `ForkState` ancestor activation and outer parallel sibling entry, and nested `TransitionBlueprint.any` expansion in composite and choice states.
+- Guarded transition, exit, guard, and entry callbacks against mid-transition `Machine.stop()`.
+- Fixed `PlantUmlEncoder` support for `TransitionBlueprint.any` and `CompletionBlueprint` transitions, and removed mutable state and `dynamic` parameters.
+- Enabled strict analyzer checks (`strict-casts`, `strict-inference`, `strict-raw-types`) and fixed CI/tooling exit code propagation.
+
 ## 2026-07-01
 
 ### Changes

@@ -40,7 +40,7 @@ Add the package to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  hierarchical_state_machine: ^2.4.0
+  hierarchical_state_machine: ^3.0.0
 ```
 
 Define your state and event enums, build a `MachineBlueprint`, compile it, and send events:
