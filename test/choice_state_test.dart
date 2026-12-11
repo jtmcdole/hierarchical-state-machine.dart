@@ -1,6 +1,5 @@
 import 'package:test/test.dart';
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
-import 'test_observer.dart';
 
 // Test types
 enum MyState { root, a1, choice, targetB, targetC, targetD, targetE, missing }
@@ -40,9 +39,7 @@ void main() {
         ),
       );
 
-      final (compiled, errors) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (compiled, errors) = machineDef.compile();
       expect(errors, isEmpty);
       machine = compiled!;
       machine.start();
@@ -101,9 +98,7 @@ void main() {
           ],
         ),
       );
-      final (compiled, errors) = blueprint.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (compiled, errors) = blueprint.compile();
       expect(errors, isEmpty);
       return compiled!..start();
     }

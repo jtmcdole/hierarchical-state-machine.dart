@@ -3,8 +3,6 @@
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 import 'package:test/test.dart';
 
-import 'test_observer.dart';
-
 enum _ForkStates {
   s,
   s1,
@@ -111,9 +109,7 @@ void main() {
           ),
         );
 
-        final (machine, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (machine, errors) = machineDef.compile();
         expect(errors, isEmpty);
         expect(machine, isNotNull);
 
@@ -182,9 +178,7 @@ void main() {
         ),
       );
 
-      final (machine, errors) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, errors) = machineDef.compile();
       expect(errors, isEmpty);
       expect(machine, isNotNull);
 
@@ -400,9 +394,7 @@ void main() {
         ),
       );
 
-      final (machine, errors) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, errors) = machineDef.compile();
       expect(errors, isEmpty);
       expect(machine, isNotNull);
 
@@ -766,9 +758,7 @@ void main() {
           ),
         );
 
-        final (compiled, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (compiled, errors) = machineDef.compile();
         expect(errors, isEmpty);
         machine = compiled!;
         machine.start();
@@ -848,9 +838,7 @@ void main() {
           ),
         );
 
-        final (compiled, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (compiled, errors) = machineDef.compile();
         expect(errors, isEmpty);
         machine = compiled!;
         machine.start();
@@ -909,9 +897,7 @@ void main() {
         ),
       );
 
-      final (machine, errors) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, errors) = machineDef.compile();
       expect(errors, isEmpty);
       machine!.start();
 
@@ -966,9 +952,7 @@ void main() {
         ),
       );
 
-      final (machine, errors) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, errors) = machineDef.compile();
       expect(errors, isEmpty);
       machine!.start();
 

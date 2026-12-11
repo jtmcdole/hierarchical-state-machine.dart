@@ -1,8 +1,6 @@
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 import 'package:test/test.dart';
 
-import 'test_observer.dart';
-
 enum _TransitionState { root, s1, s11, s111, s112, s12, s1Final, s2 }
 
 enum _TransitionEvent {
@@ -107,9 +105,7 @@ void main() {
         ),
       );
 
-      final (compiled, errors) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (compiled, errors) = machineDef.compile();
       expect(errors, isEmpty);
       machine = compiled!;
       machine.start();
@@ -285,9 +281,7 @@ void main() {
         ),
       );
 
-      final (compiled, errors) = blueprint.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (compiled, errors) = blueprint.compile();
       expect(errors, isEmpty);
       final m = compiled!;
       m.start();
@@ -530,9 +524,7 @@ void main() {
         ),
       );
 
-      final (compiled, errors) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (compiled, errors) = machineDef.compile();
       expect(errors, isEmpty);
       hsm = compiled!;
       hsm.start();
