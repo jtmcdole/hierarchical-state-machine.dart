@@ -33,6 +33,8 @@ part 'runtime/observer.dart';
 
 part 'serializer.dart';
 
+enum _MachineLifecycle { unstarted, running, stopped }
+
 /// A hierarchical state machine (HSM) container of [S] states that accepts
 /// [E] events.
 ///
@@ -50,9 +52,9 @@ final class Machine<S, E> {
   /// The name of this state machine.
   final String name;
 
-  /// Returns whether or not the state machine has been [start]ed.
-  bool get isRunning => _running;
-  bool _running = false;
+  /// Returns whether the state machine is currently running.
+  bool get isRunning => _lifecycle == .running;
+  _MachineLifecycle _lifecycle = .unstarted;
 
   /// The root state of the machine.
   HsmState<S, E> get root => _root;
@@ -78,38 +80,66 @@ final class Machine<S, E> {
   /// Returns the state with the given [id], if it exists in this machine.
   HsmState<S, E>? getState(S id) => _states[id];
 
-  /// Initializes the state machine and enters the root state.
+  /// Starts the state machine and enters the root state.
+  ///
+  /// Returns `false` if the machine is already running or has been stopped or
+  /// terminated. Stopped machines cannot be restarted; compile a new [Machine]
+  /// from the blueprint instead.
   bool start() {
-    if (isRunning) return false;
+    if (_lifecycle != .unstarted) return false;
     observer.onMachineStarting(this);
-    _running = true;
+    _lifecycle = .running;
     final rootState = root as State<S, E>;
     _runWithEventLock(() {
       rootState._enter([rootState], 0);
-      observer.onMachineStarted(this);
+      if (isRunning) {
+        observer.onMachineStarted(this);
+      }
     });
     return true;
   }
 
-  /// Halts a running machine, exiting all states.
+  /// Halts a running machine permanently, running exit callbacks across all
+  /// active states and releasing runtime state.
+  ///
+  /// Pending events in the queue complete with `false`, all active flags,
+  /// history pointers, and deferred queues are cleared, and [onSettled] closes
+  /// once any active handler finishes. Returns `false` if the machine is not
+  /// running.
+  ///
+  /// Stopped machines cannot be restarted or rehydrated with
+  /// [Serializer.decode]; compile a new [Machine] from the blueprint instead.
   bool stop() {
     if (!isRunning) return false;
-    _running = false;
-    _root._exit([]);
-    _drainQueueAsUnhandled();
-    if (!_handlingEvent) {
-      _settling?.add(this);
+    _lifecycle = .stopped;
+    try {
+      _root._exit([]);
+    } finally {
+      _drainQueueAsUnhandled();
+      _clearRuntimeState();
+      if (!_handlingEvent) {
+        _notifySettled();
+      }
     }
     observer.onMachineStopped(this);
     return true;
   }
 
-  /// Immediately halts the machine, clearing all history and deferrals.
+  /// Immediately halts the machine permanently, clearing runtime state.
   void _terminate() {
-    if (!_running) return;
-    _running = false;
+    if (!isRunning) return;
+    _lifecycle = .stopped;
     _drainQueueAsUnhandled();
+    _clearRuntimeState();
+    if (!_handlingEvent) {
+      _notifySettled();
+    }
+    observer.onMachineTerminated(this);
+    onTerminated?.call();
+  }
 
+  /// Clears active flags, pointers, history, and deferred queues for all states.
+  void _clearRuntimeState() {
     for (final state in _states.values) {
       if (state is State<S, E>) {
         state.isActive = false;
@@ -118,9 +148,16 @@ final class Machine<S, E> {
         state.deferredQueue.clear();
       }
     }
+  }
 
-    observer.onMachineTerminated(this);
-    onTerminated?.call();
+  /// Notifies settled waiters and closes the stream controller once stopped.
+  void _notifySettled() {
+    final controller = _settling;
+    if (controller == null || controller.isClosed) return;
+    controller.add(this);
+    if (_lifecycle == .stopped && !controller.isClosed) {
+      unawaited(controller.close());
+    }
   }
 
   /// Removes all queued work and completes any pending futures with `false`.
@@ -146,15 +183,24 @@ final class Machine<S, E> {
   final Queue<_QueuedWork<E>> _eventQueue = Queue<_QueuedWork<E>>();
   StreamController<Machine<S, E>>? _settling;
 
-  /// A stream who's events represent times when the machine's work queue is
-  /// emptied.
+  /// A broadcast stream that emits this machine whenever the work queue empties.
+  ///
+  /// The stream closes once the machine is stopped or terminated and any active
+  /// handler finishes.
   Stream<Machine<S, E>> get onSettled {
+    if (_settling == null && _lifecycle == .stopped) {
+      return const Stream.empty();
+    }
     _settling ??= StreamController<Machine<S, E>>.broadcast();
     return _settling!.stream;
   }
 
-  /// A future that completes when all events in the work queue are processed.
-  Future<void> get settled => (!_handlingEvent && _eventQueue.isEmpty)
+  /// A future that completes when all queued events are processed.
+  ///
+  /// Resolves immediately when no handler is active and the machine is idle or
+  /// has been stopped or terminated.
+  Future<void> get settled =>
+      (!_handlingEvent && (_eventQueue.isEmpty || _lifecycle == .stopped))
       ? Future.value()
       : onSettled.first;
 
@@ -210,24 +256,24 @@ final class Machine<S, E> {
       threw = true;
       rethrow;
     } finally {
-      if (!threw && _running && _eventQueue.isNotEmpty) {
+      if (!threw && isRunning && _eventQueue.isNotEmpty) {
         Future.doWhile(_processEventLoop);
       } else {
         _drainQueueAsUnhandled();
         _handlingEvent = false;
-        _settling?.add(this);
+        _notifySettled();
       }
     }
   }
 
   Future<bool> _processEventLoop() {
-    if (!_running || _eventQueue.isEmpty) {
+    if (!isRunning || _eventQueue.isEmpty) {
       return _finishEventLoop();
     }
 
     _dispatchWork(_eventQueue.removeFirst());
 
-    if (!_running || _eventQueue.isEmpty) {
+    if (!isRunning || _eventQueue.isEmpty) {
       return _finishEventLoop();
     }
     return Future.value(true);
@@ -237,9 +283,8 @@ final class Machine<S, E> {
     _drainQueueAsUnhandled();
     _handlingEvent = false;
 
-    // If there is anyone waiting on all events in the machine to complete,
-    // notify them.
-    _settling?.add(this);
+    // Notify settled waiters and close the controller if the machine stopped.
+    _notifySettled();
     return Future.value(false);
   }
 

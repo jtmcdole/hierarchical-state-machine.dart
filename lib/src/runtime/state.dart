@@ -286,6 +286,7 @@ base class State<S, E> extends BaseState<S, E> {
       hsm.observer.onStateEnter(this);
       onEnter?.call();
     }
+    if (!hsm.isRunning) return;
 
     // Check if we need to transition to our initialState
     if (index < path.length - 1) {

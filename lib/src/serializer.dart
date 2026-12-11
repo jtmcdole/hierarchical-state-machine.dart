@@ -123,15 +123,18 @@ class Serializer<S, E> {
     return output.events.first.toString();
   }
 
-  /// Hydrates [source] into the non-running [hsm] and sets it running.
+  /// Hydrates [source] into an unstarted [hsm] and starts it running.
   ///
-  /// Validates the definitions haven't changed for the machine or throws a
-  /// [FingerprintException]. This could be harmless in the case you have added
-  /// new states. To bypass this, set [ignoreFingerPrint] to true.
+  /// Throws a [StateError] if [hsm] is already running or has been stopped or
+  /// terminated. Stopped machines cannot be rehydrated; compile a new [Machine]
+  /// from the blueprint instead.
   ///
-  /// The [S], [E], and [D] data types are not known to this library and require
-  /// providing [stateFactory], [eventFactory], and [dataFactory] to rehydrate
-  /// them.
+  /// Validates the definitions have not changed for the machine or throws a
+  /// [FingerprintException]. Set [ignoreFingerPrint] to `true` to skip this
+  /// check when adding compatible states.
+  ///
+  /// Provide [stateFactory], [eventFactory], and [dataFactory] to convert JSON
+  /// values back into [S], [E], and event data types.
   Future<void> decode(
     Machine<S, E> hsm,
     String source, {
@@ -140,37 +143,59 @@ class Serializer<S, E> {
     required E Function(Object) eventFactory,
     required Object? Function(Object) dataFactory,
   }) async {
-    if (hsm.isRunning) throw StateError('The machine is currently running');
+    if (hsm._lifecycle != .unstarted) {
+      throw StateError(
+        hsm.isRunning
+            ? 'The machine is currently running'
+            : 'The machine has been stopped; compile a new Machine to decode',
+      );
+    }
 
     final Map<String, Object?> snapshot = json.decode(source);
 
-    // 1. Integrity Check
-    final currentFingerprint = await _calculateFingerprint(hsm);
     if (!ignoreFingerPrint) {
-      if (snapshot['fingerprint'] case String storedFingerprint) {
-        if (storedFingerprint != currentFingerprint) {
-          throw FingerprintException(storedFingerprint, currentFingerprint);
-        }
-      } else {
-        throw FingerprintException(
-          '${snapshot['fingerprint']}',
-          currentFingerprint,
-        );
-      }
+      await _verifyFingerprint(hsm, snapshot);
     }
 
-    // 2. Hydrate Event Pool
+    final eventPool = _hydrateEventPool(snapshot, eventFactory, dataFactory);
+    hsm._nextEventDataId = snapshot['nextEventId'] as int;
+    _restoreStates(hsm, snapshot, eventPool, stateFactory);
+    _awaken(hsm);
+  }
+
+  Future<void> _verifyFingerprint(
+    Machine<S, E> hsm,
+    Map<String, Object?> snapshot,
+  ) async {
+    final currentFingerprint = await _calculateFingerprint(hsm);
+    if (snapshot['fingerprint'] case String storedFingerprint) {
+      if (storedFingerprint != currentFingerprint) {
+        throw FingerprintException(storedFingerprint, currentFingerprint);
+      }
+      return;
+    }
+    throw FingerprintException(
+      '${snapshot['fingerprint']}',
+      currentFingerprint,
+    );
+  }
+
+  Map<int, EventData<E>> _hydrateEventPool(
+    Map<String, Object?> snapshot,
+    E Function(Object) eventFactory,
+    Object? Function(Object) dataFactory,
+  ) {
     final eventPool = <int, EventData<E>>{};
-    if (snapshot['deferred'] case List differed) {
-      for (var event in differed) {
+    if (snapshot['deferred'] case List deferred) {
+      for (final event in deferred) {
         if (event case {
           'id': int id,
-          'event': Object event,
+          'event': Object rawEvent,
           'data': Object? data,
           'handled': bool handled,
         }) {
           final hydrated = EventData<E>(
-            eventFactory(event),
+            eventFactory(rawEvent),
             data != null ? dataFactory(data) : data,
             id,
           ).._handled = handled;
@@ -178,54 +203,68 @@ class Serializer<S, E> {
         }
       }
     }
+    return eventPool;
+  }
 
-    hsm._nextEventDataId = snapshot['nextEventId'] as int;
-
-    // 3. Restore State Data
+  void _restoreStates(
+    Machine<S, E> hsm,
+    Map<String, Object?> snapshot,
+    Map<int, EventData<E>> eventPool,
+    S Function(Object) stateFactory,
+  ) {
     if (snapshot['states'] case List states) {
       for (final entry in states) {
         if (entry is! Map<String, Object?>) continue;
         final stateData = entry.cast<String, Object?>();
-
         final id = stateFactory(stateData['id'] as Object);
         final state = hsm._states[id];
         if (state == null) {
-          // This should never happy if the fingerprints matched...
+          // This should never happen if the fingerprints matched.
           throw MissingStateError(id, id, 'unable to hydrate missing state');
         }
-
         if (state case State<S, E> composite) {
-          composite.isActive = stateData['active'] == true;
-          // Restore Deferred Queue
-          if (stateData['deferrals'] case List ids) {
-            state.deferredQueue.clear();
-            for (final int eventId in ids) {
-              if (eventPool[eventId] case var event?) {
-                state.deferredQueue.add(event);
-              }
-            }
-          }
-
-          // Restore Pointers
-          if (stateData['activeId'] != null) {
-            final activeId = stateFactory(stateData['activeId'] as Object);
-            state._active = hsm._states[activeId] as State<S, E>?;
-          }
-          if (stateData['historyId'] != null) {
-            final historyId = stateFactory(stateData['historyId'] as Object);
-            state._history = hsm._states[historyId] as State<S, E>?;
-          }
+          _restoreCompositeState(
+            hsm,
+            composite,
+            stateData,
+            eventPool,
+            stateFactory,
+          );
         }
       }
     }
+  }
 
-    _awaken(hsm);
+  void _restoreCompositeState(
+    Machine<S, E> hsm,
+    State<S, E> state,
+    Map<String, Object?> stateData,
+    Map<int, EventData<E>> eventPool,
+    S Function(Object) stateFactory,
+  ) {
+    state.isActive = stateData['active'] == true;
+    if (stateData['deferrals'] case List ids) {
+      state.deferredQueue.clear();
+      for (final int eventId in ids) {
+        if (eventPool[eventId] case final event?) {
+          state.deferredQueue.add(event);
+        }
+      }
+    }
+    if (stateData['activeId'] case final Object rawActiveId) {
+      final activeId = stateFactory(rawActiveId);
+      state._active = hsm._states[activeId] as State<S, E>?;
+    }
+    if (stateData['historyId'] case final Object rawHistoryId) {
+      final historyId = stateFactory(rawHistoryId);
+      state._history = hsm._states[historyId] as State<S, E>?;
+    }
   }
 
   void _awaken(Machine<S, E> hsm) {
     // We're starting the machine through a special path - calling "enter()"
     // would just corrupt the tree and trigger transitions.
-    hsm._running = true;
+    hsm._lifecycle = .running;
 
     // Identify all active states and sort them by depth
     final activeStates = [
@@ -237,6 +276,7 @@ class Serializer<S, E> {
       // Trigger onEnter side-effects in top-down order
       // This handles both simple composite paths and parallel regions naturally
       for (final state in activeStates) {
+        if (!hsm.isRunning) break;
         // call the observer.
         hsm.observer.onStateEnter(state);
         // call developer to handle any state initialization/
@@ -244,7 +284,9 @@ class Serializer<S, E> {
       }
 
       // we're now started.
-      hsm.observer.onMachineStarted(hsm);
+      if (hsm.isRunning) {
+        hsm.observer.onMachineStarted(hsm);
+      }
     });
   }
 }

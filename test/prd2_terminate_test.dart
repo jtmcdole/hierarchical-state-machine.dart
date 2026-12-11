@@ -195,12 +195,13 @@ void main() {
     );
 
     test(
-      'Queued follow-up event does not execute after TerminateState and restart re-runs root onEnter',
+      'Queued follow-up event does not execute after TerminateState and start refuses restart',
       () async {
         var rootEnterCount = 0;
         var nextExecuted = false;
         late Machine<States, Events> machine;
         late Future<bool> queuedNextFuture;
+        late Future<void> settledDuringHandler;
 
         final machineDef = MachineBlueprint<States, Events>(
           root: .composite(
@@ -216,6 +217,7 @@ void main() {
                     target: States.t1,
                     action: (_, _) {
                       queuedNextFuture = machine.handle(Events.next);
+                      settledDuringHandler = machine.settled;
                     },
                   ),
                 },
@@ -233,18 +235,28 @@ void main() {
         machine.start();
         expect(rootEnterCount, 1);
 
+        var onSettledClosed = false;
+        final sub = machine.onSettled.listen(
+          null,
+          onDone: () => onSettledClosed = true,
+        );
+
         expect(await machine.handle(Events.terminate), isTrue);
         expect(await queuedNextFuture, isFalse);
+        await settledDuringHandler.timeout(const Duration(seconds: 1));
         await machine.settled.timeout(const Duration(seconds: 1));
+        await Future<void>.value();
 
         expect(machine.isRunning, isFalse);
         expect(nextExecuted, isFalse);
         expect(machine.root.isActive, isFalse);
+        expect(onSettledClosed, isTrue);
 
-        expect(machine.start(), isTrue);
-        expect(rootEnterCount, 2);
-        expect(machine.root.isActive, isTrue);
-        expect(machine.getState(States.s1)!.isActive, isTrue);
+        expect(machine.start(), isFalse);
+        expect(rootEnterCount, 1);
+        expect(machine.root.isActive, isFalse);
+        expect(machine.getState(States.s1)!.isActive, isFalse);
+        await sub.cancel();
       },
     );
   });
