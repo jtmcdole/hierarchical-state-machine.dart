@@ -1,7 +1,7 @@
 part of '../machine.dart';
 
 /// The base unit of the state machine, capturing identity and tree structure.
-abstract base class BaseState<S, E> implements HsmState<S, E> {
+sealed class BaseState<S, E> implements HsmState<S, E> {
   /// A unique identifier for this state.
   @override
   final S id;

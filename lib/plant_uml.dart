@@ -211,10 +211,10 @@ class PlantUmlEncoder<S, E> {
 
     // Check history type safely
     HistoryType history = switch (trans) {
-      TransitionBlueprint<S, E> _ ||
-      DefaultTransitionBlueprint<S, E> _ ||
-      ForkTransitionBlueprint<S, E> _ ||
-      CompletionBlueprint<S, E> _ => trans.history,
+      TransitionBlueprint<S, E>(:final history) => history,
+      DefaultTransitionBlueprint<S, E>(:final history) => history,
+      ForkTransitionBlueprint<S, E>(:final history) => history,
+      CompletionBlueprint<S, E>(:final history) => history,
       _ => HistoryType.none,
     };
 

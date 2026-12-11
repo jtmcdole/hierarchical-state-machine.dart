@@ -196,8 +196,8 @@ void main() {
       final snapshot = {
         'name': machine.name,
         'nextEventId': 0,
-        'states': [],
-        'deferred': [],
+        'states': <Object?>[],
+        'deferred': <Object?>[],
       };
       final json = jsonEncode(snapshot);
 
@@ -252,7 +252,7 @@ void main() {
             eventFactory: (e) => e as String,
             dataFactory: (d) => d,
           ),
-          throwsA(isA<MissingStateError>()),
+          throwsA(isA<MissingStateError<String>>()),
         );
       },
     );

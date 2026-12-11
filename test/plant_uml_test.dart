@@ -22,7 +22,7 @@ void main() {
     });
 
     test('PlantUmlEncoder basic encoding', () {
-      final blueprint = MachineBlueprint(
+      final blueprint = MachineBlueprint<String, String>(
         name: 'SimpleMachine',
         root: .composite(
           id: 'Root',
@@ -31,7 +31,7 @@ void main() {
         ),
       );
 
-      final encoder = PlantUmlEncoder();
+      final encoder = PlantUmlEncoder<String, String>();
       final result = encoder.encode(blueprint);
 
       expect(result, contains('@startuml'));
@@ -42,14 +42,14 @@ void main() {
     });
 
     test('PlantUmlEncoder with direction and skinparams', () {
-      final blueprint = MachineBlueprint(
+      final blueprint = MachineBlueprint<String, String>(
         root: .composite(
           id: 'Root',
           children: [.composite(id: 'State1')],
         ),
       );
 
-      final encoder = PlantUmlEncoder(
+      final encoder = PlantUmlEncoder<String, String>(
         direction: 'left to right',
         skinparams: ['monochrome true', 'shadowing false'],
       );

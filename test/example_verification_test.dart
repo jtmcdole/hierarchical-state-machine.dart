@@ -14,7 +14,7 @@ void main() {
 
       expect(result.exitCode, 0, reason: 'Example should run successfully');
       expect(
-        LineSplitter.split(result.stdout),
+        LineSplitter.split(result.stdout as String),
         containsAllInOrder([
           'Machine compiled successfully: GameMachine',
           'Active states: State(root)/State(loading)',
@@ -48,7 +48,7 @@ void main() {
       expect(result.exitCode, 0, reason: 'Example should run successfully');
 
       expect(
-        LineSplitter.split(result.stdout),
+        LineSplitter.split(result.stdout as String),
         containsAllInOrder([
           'Simulating typing...',
           'Toggling CAPS_LOCK...',
@@ -72,7 +72,7 @@ void main() {
       expect(result.exitCode, 0, reason: 'Example should run successfully');
 
       expect(
-        LineSplitter.split(result.stdout),
+        LineSplitter.split(result.stdout as String),
         containsAllInOrder([
           '--- starting staging cicd ---',
           'checkout',
