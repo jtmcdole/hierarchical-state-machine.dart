@@ -30,7 +30,7 @@ abstract class BasicBlueprint<S, E> {
 
   /// A compound state in which each direct child forms a region.
   ///
-  /// A parallel state is like a [CompositeState] except that all direct children
+  /// A parallel state is like a [CompositeBlueprint] except that all direct children
   /// are active at the same time - meaning they each have the ability to handle
   /// events.
   factory BasicBlueprint.parallel({
@@ -248,13 +248,13 @@ class CompositeBlueprint<S, E> extends BasicBlueprint<S, E> {
 
 /// A compound state in which each direct child forms a region.
 ///
-/// A parallel state is like a [CompositeState] except that all direct children
+/// A parallel state is like a [CompositeBlueprint] except that all direct children
 /// are active at the same time - meaning they each have the ability to handle
 /// events.
 class ParallelBlueprint<S, E> extends CompositeBlueprint<S, E> {
   /// Creates a new [ParallelBlueprint] with the specified configuration.
   ///
-  /// A parallel state is like a [CompositeState] except that all direct children
+  /// A parallel state is like a [CompositeBlueprint] except that all direct children
   /// are active at the same time - meaning they each have the ability to handle
   /// events.
   ParallelBlueprint({

@@ -76,58 +76,53 @@ class MachineBlueprint<S, E> {
   ) {
     final BaseState<S, E> state;
 
-    if (def is ParallelBlueprint<S, E>) {
-      state = ParallelState<S, E>(
-        def.id,
-        hsm,
-        parent: parent,
-        onEnter: def.entry,
-        onExit: def.exit,
-      );
-      // record state before visiting the children.
-      _recordState(state, statesMap, errors);
-      for (final childDef in def.children) {
-        _createState(
-          childDef,
-          state as ParallelState<S, E>,
+    switch (def) {
+      case ParallelBlueprint<S, E>():
+        final parallel = state = ParallelState<S, E>(
+          def.id,
           hsm,
-          statesMap,
-          errors,
+          parent: parent,
+          onEnter: def.entry,
+          onExit: def.exit,
         );
-      }
-    } else if (def is CompositeBlueprint<S, E>) {
-      final composite = state = State<S, E>(
-        def.id,
-        hsm,
-        parent: parent,
-        onEnter: def.entry,
-        onExit: def.exit,
-      );
-      for (var event in def.defer) {
-        composite.addDeferral(event);
-      }
-      // record state before visiting the children.
-      _recordState(state, statesMap, errors);
-      for (final childDef in def.children) {
-        _createState(childDef, state as State<S, E>, hsm, statesMap, errors);
-      }
-    } else if (def is FinalBlueprint<S, E>) {
-      state = FinalState<S, E>(def.id, hsm, parent: parent);
-      _recordState(state, statesMap, errors);
-    } else if (def is TerminateBlueprint<S, E>) {
-      state = TerminateState<S, E>(def.id, hsm, parent: parent);
-      _recordState(state, statesMap, errors);
-    } else if (def is ChoiceBlueprint<S, E>) {
-      state = ChoiceState<S, E>(def.id, hsm, parent: parent);
-      _recordState(state, statesMap, errors);
-    } else if (def is ForkBlueprint<S, E>) {
-      // children will be filled in resolve.
-      state = ForkState<S, E>(def.id, hsm, parent: parent, children: []);
-      _recordState(state, statesMap, errors);
-    } else {
-      errors.add(UnknownDefinitionTypeError(def.runtimeType, def.id));
-      state = State<S, E>(def.id, hsm);
-      _recordState(state, statesMap, errors);
+        // record state before visiting the children.
+        _recordState(parallel, statesMap, errors);
+        for (final childDef in def.children) {
+          _createState(childDef, parallel, hsm, statesMap, errors);
+        }
+      case CompositeBlueprint<S, E>():
+        final composite = state = State<S, E>(
+          def.id,
+          hsm,
+          parent: parent,
+          onEnter: def.entry,
+          onExit: def.exit,
+        );
+        for (final event in def.defer) {
+          composite.addDeferral(event);
+        }
+        // record state before visiting the children.
+        _recordState(composite, statesMap, errors);
+        for (final childDef in def.children) {
+          _createState(childDef, composite, hsm, statesMap, errors);
+        }
+      case FinalBlueprint<S, E>():
+        state = FinalState<S, E>(def.id, hsm, parent: parent);
+        _recordState(state, statesMap, errors);
+      case TerminateBlueprint<S, E>():
+        state = TerminateState<S, E>(def.id, hsm, parent: parent);
+        _recordState(state, statesMap, errors);
+      case ChoiceBlueprint<S, E>():
+        state = ChoiceState<S, E>(def.id, hsm, parent: parent);
+        _recordState(state, statesMap, errors);
+      case ForkBlueprint<S, E>():
+        // children will be filled in resolve.
+        state = ForkState<S, E>(def.id, hsm, parent: parent, children: []);
+        _recordState(state, statesMap, errors);
+      default:
+        errors.add(UnknownDefinitionTypeError(def.runtimeType, def.id));
+        state = State<S, E>(def.id, hsm);
+        _recordState(state, statesMap, errors);
     }
     return state;
   }

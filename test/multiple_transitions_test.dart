@@ -1,5 +1,5 @@
 import 'package:test/test.dart';
-import 'package:hierarchical_state_machine/src/machine.dart';
+import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 
 import 'test_observer.dart';
 
