@@ -99,24 +99,10 @@ base class ForkState<S, E> extends BaseState<S, E> {
     for (final child in children) {
       child.action?.call(eventData?.event, eventData?.data);
     }
+    if (!hsm.isRunning) return;
 
     // 3. Enter path to P (excluding P).
-    for (var i = lcaIndex + 1; i < nextPath.length - 1; i++) {
-      final s = nextPath[i];
-      if (s is! State<S, E> || s.isActive) continue;
-
-      s.isActive = true;
-      if (!s.isRoot) {
-        s.parent?._active = s;
-        s.parent?._history = s;
-      }
-      hsm.observer.onStateEnter(s);
-      s.onEnter?.call();
-
-      if (s is ParallelState<S, E>) {
-        _enterParallelSiblings(s, nextPath[i + 1], eventData);
-      }
-    }
+    if (!_enterAncestors(nextPath, lcaIndex, eventData)) return;
 
     // 4. Enter Parallel State with targets.
     p.enterWith(children, eventData: eventData);
@@ -138,12 +124,50 @@ base class ForkState<S, E> extends BaseState<S, E> {
     }
   }
 
+  bool _enterAncestors(
+    List<BaseState<S, E>> nextPath,
+    int lcaIndex,
+    EventData<E>? eventData,
+  ) {
+    for (var i = lcaIndex + 1; i < nextPath.length - 1; i++) {
+      final s = nextPath[i];
+      if (s is! State<S, E> || s.isActive) continue;
+      if (!_enterAncestor(s, nextPath[i + 1], eventData)) return false;
+    }
+    return true;
+  }
+
+  bool _enterAncestor(
+    State<S, E> state,
+    BaseState<S, E> nextState,
+    EventData<E>? eventData,
+  ) {
+    if (state is ParallelState<S, E>) {
+      final generation = ++state._entryGeneration;
+      state._activateOnEnter();
+      if (state._isEntryInterrupted(generation)) return false;
+      _enterParallelSiblings(state, nextState, eventData, generation);
+      return !state._isEntryInterrupted(generation);
+    }
+
+    state.isActive = true;
+    if (!state.isRoot) {
+      state.parent?._active = state;
+      state.parent?._history = state;
+    }
+    hsm.observer.onStateEnter(state);
+    state.onEnter?.call();
+    return state.isActive && hsm.isRunning;
+  }
+
   void _enterParallelSiblings(
     ParallelState<S, E> parallel,
     BaseState<S, E> targetRegion,
     EventData<E>? eventData,
+    int generation,
   ) {
     for (final region in parallel.regions) {
+      if (parallel._isEntryInterrupted(generation)) break;
       if (region != targetRegion) {
         region._enter([region], 0, eventData: eventData);
       }

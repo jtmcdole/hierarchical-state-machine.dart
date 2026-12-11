@@ -31,6 +31,20 @@ base class ParallelState<S, E> extends State<S, E> {
   @override
   State<S, E>? get active => null;
 
+  bool _isEntryInterrupted(int generation) =>
+      !isActive || !hsm.isRunning || _entryGeneration != generation;
+
+  void _activateOnEnter() {
+    if (isActive) return;
+    isActive = true;
+    if (!isRoot) {
+      parent?._active = this;
+      parent?._history = this;
+    }
+    hsm.observer.onStateEnter(this);
+    onEnter?.call();
+  }
+
   /// Returns true if all children are completed.
   @override
   bool get isCompleted {
@@ -52,7 +66,7 @@ base class ParallelState<S, E> extends State<S, E> {
     final generation = _entryGeneration;
 
     for (final child in _children) {
-      if (!isActive || !hsm.isRunning || _entryGeneration != generation) break;
+      if (_isEntryInterrupted(generation)) break;
       final (status, childDeferrals) = child._handle(eventData);
       if (status == HandledStatus.deferred && childDeferrals != null) {
         (allDeferrals ??= []).add(childDeferrals);
@@ -69,7 +83,7 @@ base class ParallelState<S, E> extends State<S, E> {
       return (HandledStatus.handled, null);
     }
 
-    if (!isActive || !hsm.isRunning || _entryGeneration != generation) {
+    if (_isEntryInterrupted(generation)) {
       return (HandledStatus.unhandled, null);
     }
 
@@ -84,8 +98,10 @@ base class ParallelState<S, E> extends State<S, E> {
   @override
   void _exit(List<BaseState<S, E>> to) {
     _entryGeneration++;
-    for (var child in _children) {
-      child._exit(to);
+    for (final child in _children) {
+      if (child.isActive) {
+        child._exit(to);
+      }
     }
 
     if (parent?.active == this) {
@@ -103,20 +119,14 @@ base class ParallelState<S, E> extends State<S, E> {
     EventData<E>? eventData,
     HistoryType history = HistoryType.none,
   }) {
-    _entryGeneration++;
-    if (!isActive) {
-      isActive = true;
-      if (!isRoot) {
-        parent?._active = this;
-        parent?._history = this;
-      }
-      hsm.observer.onStateEnter(this);
-      onEnter?.call();
-    }
+    final generation = ++_entryGeneration;
+    _activateOnEnter();
+    if (_isEntryInterrupted(generation)) return;
 
-    var activeChild = this == path.last ? null : path[index + 1];
+    final activeChild = this == path.last ? null : path[index + 1];
 
-    for (var child in _children) {
+    for (final child in _children) {
+      if (_isEntryInterrupted(generation)) break;
       // The child is being entered either as part of the target path
       // or as a default entry (index 0 of its own path).
       if (child == activeChild) {
@@ -158,42 +168,23 @@ base class ParallelState<S, E> extends State<S, E> {
     List<ForkTransition<S, E>> transitions, {
     EventData<E>? eventData,
   }) {
-    _entryGeneration++;
-    if (!isActive) {
-      isActive = true;
-      if (!isRoot) {
-        parent?._active = this;
-        parent?._history = this;
-      }
-      hsm.observer.onStateEnter(this);
-      onEnter?.call();
-    }
+    final generation = ++_entryGeneration;
+    _activateOnEnter();
+    if (_isEntryInterrupted(generation)) return;
 
     hsm.observer.onInternalTransition(this, eventData?.event, eventData?.data);
 
-    for (var child in _children) {
-      // Find which transition belongs to this child (region)
-      ForkTransition<S, E>? transitionForRegion;
-      for (final t in transitions) {
-        if (t.target == child || t.target.isDescendantOf(child)) {
-          transitionForRegion = t;
-          break;
-        }
-      }
-
-      if (transitionForRegion != null) {
-        // Optimization: calculate entry index for the target path
-        // Since child is an ancestor of target (or is target), child is in target.path
-        // We know child is a direct child of this (ParallelState), so its index
-        // in target.path is child.path.length - 1.
-        final targetPath = transitionForRegion.target.path;
-        final entryIndex = child.path.length - 1;
-
+    for (final child in _children) {
+      if (_isEntryInterrupted(generation)) break;
+      final transition = _findTransitionForRegion(child, transitions);
+      if (transition != null) {
+        // Since child is an ancestor of target (or is target), child is in
+        // target.path at index child.path.length - 1.
         child._enter(
-          targetPath,
-          entryIndex,
+          transition.target.path,
+          child.path.length - 1,
           eventData: eventData,
-          history: transitionForRegion.history,
+          history: transition.history,
         );
       } else {
         // Default entry
@@ -205,6 +196,18 @@ base class ParallelState<S, E> extends State<S, E> {
         );
       }
     }
+  }
+
+  ForkTransition<S, E>? _findTransitionForRegion(
+    State<S, E> region,
+    List<ForkTransition<S, E>> transitions,
+  ) {
+    for (final t in transitions) {
+      if (t.target == region || t.target.isDescendantOf(region)) {
+        return t;
+      }
+    }
+    return null;
   }
 
   @override

@@ -1166,5 +1166,157 @@ void main() {
         expect(machine.getState('r2_b')!.isActive, isFalse);
       },
     );
+
+    test(
+      'mid-entry completion exit from r1 stops before entering r2 and only exits active regions',
+      () {
+        final log = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ParallelMidEntryExit',
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                entry: () => log.add('enter:p'),
+                exit: () => log.add('exit:p'),
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'r1_f',
+                    entry: () => log.add('enter:r1'),
+                    exit: () => log.add('exit:r1'),
+                    completion: [.to(target: 'outside')],
+                    children: [.finish(id: 'r1_f')],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'r2_a',
+                    entry: () => log.add('enter:r2'),
+                    exit: () => log.add('exit:r2'),
+                    children: [
+                      .composite(
+                        id: 'r2_a',
+                        entry: () => log.add('enter:r2_a'),
+                        exit: () => log.add('exit:r2_a'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(id: 'outside', entry: () => log.add('enter:outside')),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        expect(machine.getState('p')!.isActive, isFalse);
+        expect(machine.getState('outside')!.isActive, isTrue);
+        expect(machine.getState('r2')!.isActive, isFalse);
+        expect(machine.getState('r2_a')!.isActive, isFalse);
+        expect(machine.stateString, 'State(root)/State(outside)');
+        expect(log, [
+          'enter:p',
+          'enter:r1',
+          'exit:r1',
+          'exit:p',
+          'enter:outside',
+        ]);
+      },
+    );
+
+    test('terminating machine during r1 entry stops before entering r2', () {
+      final log = <String>[];
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'ParallelMidEntryTerminate',
+        root: .composite(
+          id: 'root',
+          initial: 'p',
+          children: [
+            .parallel(
+              id: 'p',
+              children: [
+                .composite(
+                  id: 'r1',
+                  initial: 'term',
+                  children: [.terminate(id: 'term')],
+                ),
+                .composite(
+                  id: 'r2',
+                  initial: 'r2_a',
+                  entry: () => log.add('enter:r2'),
+                  exit: () => log.add('exit:r2'),
+                  children: [
+                    .composite(id: 'r2_a', entry: () => log.add('enter:r2_a')),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final (machine, errors) = blueprint.compile();
+      expect(errors, isEmpty);
+      machine!.start();
+
+      expect(machine.isRunning, isFalse);
+      expect(machine.getState('p')!.isActive, isFalse);
+      expect(machine.getState('r1')!.isActive, isFalse);
+      expect(machine.getState('r2')!.isActive, isFalse);
+      expect(machine.getState('r2_a')!.isActive, isFalse);
+      expect(log, isEmpty);
+    });
+
+    test(
+      'stopping machine inside ParallelState.onEnter skips region entries',
+      () {
+        final log = <String>[];
+        late final Machine<String, String> machine;
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ParallelStopInOnEnter',
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                entry: () {
+                  log.add('enter:p');
+                  machine.stop();
+                },
+                children: [
+                  .composite(
+                    id: 'r1',
+                    entry: () => log.add('enter:r1'),
+                    exit: () => log.add('exit:r1'),
+                  ),
+                  .composite(
+                    id: 'r2',
+                    entry: () => log.add('enter:r2'),
+                    exit: () => log.add('exit:r2'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (compiled, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine = compiled!;
+        machine.start();
+
+        expect(machine.isRunning, isFalse);
+        expect(machine.getState('p')!.isActive, isFalse);
+        expect(machine.getState('r1')!.isActive, isFalse);
+        expect(machine.getState('r2')!.isActive, isFalse);
+        expect(log, ['enter:p']);
+      },
+    );
   });
 }

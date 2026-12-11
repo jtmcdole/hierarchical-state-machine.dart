@@ -504,5 +504,139 @@ void main() {
         expect(machine.getState('innerR2b')!.isActive, isTrue);
       },
     );
+
+    test(
+      'Fork targeting terminate state in earlier region stops before entering later region',
+      () async {
+        final log = <String>[];
+        final machineDef = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'idle',
+            children: [
+              .composite(
+                id: 'idle',
+                on: {'go': .to(target: 'fork')},
+              ),
+              .fork(
+                id: 'fork',
+                transitions: [
+                  .to(target: 'term'),
+                  .to(target: 'r2_a'),
+                ],
+              ),
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(
+                    id: 'r1',
+                    children: [.terminate(id: 'term')],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    entry: () => log.add('enter:r2'),
+                    exit: () => log.add('exit:r2'),
+                    children: [
+                      .composite(
+                        id: 'r2_a',
+                        entry: () => log.add('enter:r2_a'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = machineDef.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        await machine.handle('go');
+
+        expect(machine.isRunning, isFalse);
+        expect(machine.getState('p')!.isActive, isFalse);
+        expect(machine.getState('r2')!.isActive, isFalse);
+        expect(machine.getState('r2_a')!.isActive, isFalse);
+        expect(log, isEmpty);
+      },
+    );
+
+    test(
+      'Fork into nested parallel stops entering remaining outer siblings and inner parallel when earlier outer sibling exits',
+      () async {
+        final log = <String>[];
+        final machineDef = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'idle',
+            children: [
+              .composite(
+                id: 'idle',
+                on: {'go': .to(target: 'fork')},
+              ),
+              .fork(
+                id: 'fork',
+                transitions: [
+                  .to(target: 'innerR1a'),
+                  .to(target: 'innerR2a'),
+                ],
+              ),
+              .parallel(
+                id: 'outerP',
+                children: [
+                  .composite(
+                    id: 'outerR1',
+                    entry: () => log.add('enter:outerR1'),
+                    children: [
+                      .parallel(
+                        id: 'innerP',
+                        entry: () => log.add('enter:innerP'),
+                        children: [
+                          .composite(
+                            id: 'innerR1',
+                            children: [.composite(id: 'innerR1a')],
+                          ),
+                          .composite(
+                            id: 'innerR2',
+                            children: [.composite(id: 'innerR2a')],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'outerR2',
+                    initial: 'outerR2_f',
+                    completion: [.to(target: 'outside')],
+                    children: [.finish(id: 'outerR2_f')],
+                  ),
+                  .composite(
+                    id: 'outerR3',
+                    entry: () => log.add('enter:outerR3'),
+                    exit: () => log.add('exit:outerR3'),
+                  ),
+                ],
+              ),
+              .composite(id: 'outside', entry: () => log.add('enter:outside')),
+            ],
+          ),
+        );
+
+        final (machine, errors) = machineDef.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        await machine.handle('go');
+
+        expect(machine.getState('outerP')!.isActive, isFalse);
+        expect(machine.getState('outside')!.isActive, isTrue);
+        expect(machine.getState('outerR3')!.isActive, isFalse);
+        expect(machine.getState('outerR1')!.isActive, isFalse);
+        expect(machine.getState('innerP')!.isActive, isFalse);
+        expect(log, ['enter:outside']);
+      },
+    );
   });
 }
