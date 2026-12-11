@@ -372,6 +372,7 @@
   HistoryType history;
   TransitionKind kind;
   S? target;
+  Iterable<TransitionBlueprint<S, E>> transitions;
 ```
 ## Extension: `TransitionBlueprintX` on `TransitionBlueprint<S, E>`
 ### Methods
