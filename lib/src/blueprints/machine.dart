@@ -185,41 +185,49 @@ class MachineBlueprint<S, E> {
       _validateOrthogonalTransition(choice, defaultTarget, lca, errors);
     }
 
-    for (final optionDef in def.options) {
-      BaseState<S, E>? target;
-
-      target = statesMap[optionDef.target];
-      if (target == null) {
-        errors.add(
-          MissingStateError(optionDef.target, def.id, 'choice option'),
-        );
+    for (final option in def.options) {
+      for (final optionDef in option.transitions) {
+        _resolveChoiceOption(optionDef, def, choice, statesMap, errors);
       }
-
-      // TODO: Validation requirement: all choice targets must be valid.
-      final handler = EventHandler<S, E>(
-        target: target,
-        guard: optionDef.guard,
-        action: optionDef.action,
-        kind: optionDef.kind,
-        history: optionDef.history,
-      );
-      if (target is ParallelState && optionDef.history == .shallow) {
-        errors.add(
-          TransitionError(
-            choice.id,
-            target!.id,
-            'choice optional transition cannot target parallel state with shallow history',
-          ),
-        );
-      }
-
-      if (target != null) {
-        final lca = _resolveLca(choice, target, optionDef.kind);
-        handler.lca = lca;
-        _validateOrthogonalTransition(choice, target, lca, errors);
-      }
-      choice.choiceOptions.add(handler);
     }
+  }
+
+  void _resolveChoiceOption(
+    TransitionBlueprint<S, E> optionDef,
+    ChoiceBlueprint<S, E> def,
+    ChoiceState<S, E> choice,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors,
+  ) {
+    final target = statesMap[optionDef.target];
+    if (target == null) {
+      errors.add(MissingStateError(optionDef.target, def.id, 'choice option'));
+    }
+
+    // TODO: Validation requirement: all choice targets must be valid.
+    final handler = EventHandler<S, E>(
+      target: target,
+      guard: optionDef.guard,
+      action: optionDef.action,
+      kind: optionDef.kind,
+      history: optionDef.history,
+    );
+    if (target is ParallelState<S, E> && optionDef.history == .shallow) {
+      errors.add(
+        TransitionError(
+          choice.id,
+          target.id,
+          'choice optional transition cannot target parallel state with shallow history',
+        ),
+      );
+    }
+
+    if (target != null) {
+      final lca = _resolveLca(choice, target, optionDef.kind);
+      handler.lca = lca;
+      _validateOrthogonalTransition(choice, target, lca, errors);
+    }
+    choice.choiceOptions.add(handler);
   }
 
   void _resolveFork(
