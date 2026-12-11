@@ -26,6 +26,7 @@ base class FinalState<S, E> extends State<S, E> {
     HistoryType history = HistoryType.none,
   }) {
     super._enter(path, index, eventData: eventData, history: history);
+    if (!hsm.isRunning) return;
     parent?._clearHistory();
     _notifyParentOfCompletion();
   }

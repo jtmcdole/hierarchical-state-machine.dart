@@ -99,26 +99,12 @@ abstract base class BaseState<S, E> implements HsmState<S, E> {
     // to skip forward to the first state being entered.
     lcaIndex++;
 
-    if (lca == null) {
-      // Recursively exits the entire active subtree bottom-up, including root.
-      hsm._root._exit(nextPath);
-    } else if (lca is ParallelState<S, E>) {
-      final targetRegion = lcaIndex < nextPath.length
-          ? nextPath[lcaIndex]
-          : null;
-      for (final region in lca.regions) {
-        if (targetRegion == null || region == targetRegion) {
-          // Recursively exits all active descendants in this region bottom-up.
-          region._exit(nextPath);
-        }
-      }
-    } else if (lca is State<S, E>) {
-      // Recursively exits active descendants below lca bottom-up.
-      lca.active?._exit(nextPath);
-    }
+    _exitToLca(lca, nextPath, lcaIndex);
+    if (!hsm.isRunning) return;
 
     // Handle any action
     action?.call(eventData?.event, eventData?.data);
+    if (!hsm.isRunning) return;
 
     // Then enter with the given path.
     if (lcaIndex < nextPath.length) {
@@ -137,6 +123,37 @@ abstract base class BaseState<S, E> implements HsmState<S, E> {
         eventData: eventData,
         history: history,
       );
+    }
+  }
+
+  void _exitToLca(
+    BaseState<S, E>? lca,
+    List<BaseState<S, E>> nextPath,
+    int lcaIndex,
+  ) {
+    if (lca == null) {
+      // Recursively exits the entire active subtree bottom-up, including root.
+      hsm._root._exit(nextPath);
+      return;
+    }
+
+    if (lca is ParallelState<S, E>) {
+      final targetRegion = lcaIndex < nextPath.length
+          ? nextPath[lcaIndex]
+          : null;
+      for (final region in lca.regions) {
+        if (!hsm.isRunning) return;
+        if (targetRegion == null || region == targetRegion) {
+          // Recursively exits all active descendants in this region bottom-up.
+          region._exit(nextPath);
+        }
+      }
+      return;
+    }
+
+    if (lca is State<S, E>) {
+      // Recursively exits active descendants below lca bottom-up.
+      lca.active?._exit(nextPath);
     }
   }
 

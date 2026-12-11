@@ -64,8 +64,10 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
     HistoryType history = HistoryType.none,
   }) {
     for (var handler in choiceOptions) {
-      if (handler.guard == null ||
-          handler.guard!(eventData?.event, eventData?.data)) {
+      final guardPassed =
+          handler.guard?.call(eventData?.event, eventData?.data) ?? true;
+      if (!hsm.isRunning) return;
+      if (guardPassed) {
         hsm.observer.onInternalTransition(
           this,
           eventData?.event,

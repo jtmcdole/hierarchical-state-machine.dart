@@ -141,10 +141,12 @@ base class State<S, E> extends BaseState<S, E> {
 
   /// Checks if completion conditions are met and triggers handlers if so.
   void _checkCompletion() {
-    if (!isCompleted) return;
+    if (!hsm.isRunning || !isCompleted) return;
 
     for (final handler in completionHandlers) {
-      if (handler.guard != null && !handler.guard!()) {
+      final guardPassed = handler.guard?.call() ?? true;
+      if (!hsm.isRunning) return;
+      if (!guardPassed) {
         continue;
       }
 
@@ -191,41 +193,13 @@ base class State<S, E> extends BaseState<S, E> {
         return (status, deferrals);
       }
     }
+    if (!hsm.isRunning) return (HandledStatus.unhandled, null);
 
-    if (handlers[eventData.event] case var eventHandlers?) {
-      for (final handler in eventHandlers) {
-        // 1: Evaluate the guard condition (if one exists)
-        if (!(handler.guard?.call(eventData.event, eventData.data) ?? true)) {
-          continue;
-        }
-
-        eventData.handled = true;
-        hsm.observer.onEventHandled(this, eventData.event, eventData.data);
-
-        // 2: See if this was just an internal event (i.e. no transitioning)
-        if (handler.isInternal) {
-          hsm.observer.onInternalTransition(
-            this,
-            eventData.event,
-            eventData.data,
-          );
-          handler.action?.call(eventData.event, eventData.data);
-          return (HandledStatus.handled, null);
-        }
-
-        if (handler.target != null) {
-          _transition(
-            handler.target!,
-            kind: handler.kind,
-            eventData: eventData,
-            action: handler.action,
-            history: handler.history,
-            lca: handler.lca,
-          );
-        }
-
+    if (handlers[eventData.event] case final eventHandlers?) {
+      if (_dispatchHandlers(eventHandlers, eventData)) {
         return (HandledStatus.handled, null);
       }
+      if (!hsm.isRunning) return (HandledStatus.unhandled, null);
     }
 
     // Check for deferral
@@ -239,9 +213,54 @@ base class State<S, E> extends BaseState<S, E> {
     return (HandledStatus.unhandled, null);
   }
 
+  bool _dispatchHandlers(
+    List<EventHandler<S, E>> eventHandlers,
+    EventData<E> eventData,
+  ) {
+    for (final handler in eventHandlers) {
+      // 1: Evaluate the guard condition (if one exists)
+      final guardPassed =
+          handler.guard?.call(eventData.event, eventData.data) ?? true;
+      if (!hsm.isRunning) return false;
+      if (!guardPassed) {
+        continue;
+      }
+
+      eventData.handled = true;
+      hsm.observer.onEventHandled(this, eventData.event, eventData.data);
+
+      // 2: See if this was just an internal event (i.e. no transitioning)
+      if (handler.isInternal) {
+        hsm.observer.onInternalTransition(
+          this,
+          eventData.event,
+          eventData.data,
+        );
+        handler.action?.call(eventData.event, eventData.data);
+        return true;
+      }
+
+      if (handler.target != null) {
+        _transition(
+          handler.target!,
+          kind: handler.kind,
+          eventData: eventData,
+          action: handler.action,
+          history: handler.history,
+          lca: handler.lca,
+        );
+      }
+
+      return true;
+    }
+    return false;
+  }
+
   /// Performs the exit logic for this state and any active child.
   void _exit(List<BaseState<S, E>> to) {
+    if (!isActive) return;
     active?._exit(to);
+    if (!isActive) return;
 
     if (parent?.active == this) {
       parent?._active = null;
@@ -251,7 +270,7 @@ base class State<S, E> extends BaseState<S, E> {
     onExit?.call();
 
     // Replay deferred events at the front of the line.
-    if (deferredQueue.isNotEmpty) {
+    if (hsm.isRunning && deferredQueue.isNotEmpty) {
       for (var deferral in [...deferredQueue].reversed) {
         // If the event was handled during replay, we don't re-queue it; this
         // can happen if an event was deferred in multiple regions of a

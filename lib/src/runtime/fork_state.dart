@@ -93,35 +93,20 @@ base class ForkState<S, E> extends BaseState<S, E> {
     final lcaIndex = exitLca == null ? -1 : exitLca.path.length - 1;
 
     // 1. Exit from current (Fork) up to LCA.
-    _exitToLca(exitLca, nextPath, lcaIndex);
+    _exitToLca(exitLca, nextPath, lcaIndex + 1);
+    if (!hsm.isRunning) return;
 
     // 2. Execute transition actions before entering target-side ancestors.
     for (final child in children) {
       child.action?.call(eventData?.event, eventData?.data);
+      if (!hsm.isRunning) return;
     }
-    if (!hsm.isRunning) return;
 
     // 3. Enter path to P (excluding P).
     if (!_enterAncestors(nextPath, lcaIndex, eventData)) return;
 
     // 4. Enter Parallel State with targets.
     p.enterWith(children, eventData: eventData);
-  }
-
-  void _exitToLca(
-    BaseState<S, E>? exitLca,
-    List<BaseState<S, E>> nextPath,
-    int lcaIndex,
-  ) {
-    if (exitLca == null) {
-      hsm._root._exit(nextPath);
-    } else if (exitLca is ParallelState<S, E>) {
-      if (nextPath[lcaIndex + 1] case final State<S, E> targetRegion) {
-        targetRegion._exit(nextPath);
-      }
-    } else if (exitLca is State<S, E>) {
-      exitLca.active?._exit(nextPath);
-    }
   }
 
   bool _enterAncestors(

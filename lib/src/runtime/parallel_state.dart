@@ -97,12 +97,14 @@ base class ParallelState<S, E> extends State<S, E> {
 
   @override
   void _exit(List<BaseState<S, E>> to) {
+    if (!isActive) return;
     _entryGeneration++;
     for (final child in _children) {
       if (child.isActive) {
         child._exit(to);
       }
     }
+    if (!isActive) return;
 
     if (parent?.active == this) {
       parent?._active = null;
@@ -127,24 +129,17 @@ base class ParallelState<S, E> extends State<S, E> {
 
     for (final child in _children) {
       if (_isEntryInterrupted(generation)) break;
-      // The child is being entered either as part of the target path
-      // or as a default entry (index 0 of its own path).
-      if (child == activeChild) {
-        child._enter(path, index + 1, eventData: eventData, history: history);
-      } else {
-        child._enter(
-          [child],
-          0,
-          eventData: eventData,
-          history: activeChild == null
-              ? switch (history) {
-                  .deep => .deep,
-                  _ => .none,
-                }
-              : .none,
-        );
-      }
+      _enterRegion(
+        child,
+        activeChild,
+        path,
+        index,
+        eventData: eventData,
+        history: history,
+      );
     }
+    if (_isEntryInterrupted(generation)) return;
+
     if (activeChild == null && initialState != null) {
       hsm.observer.onInternalTransition(
         this,
@@ -158,6 +153,27 @@ base class ParallelState<S, E> extends State<S, E> {
         lca: this,
       );
     }
+  }
+
+  void _enterRegion(
+    State<S, E> child,
+    BaseState<S, E>? activeChild,
+    List<BaseState<S, E>> path,
+    int index, {
+    EventData<E>? eventData,
+    HistoryType history = HistoryType.none,
+  }) {
+    // The child is being entered either as part of the target path
+    // or as a default entry (index 0 of its own path).
+    if (child == activeChild) {
+      child._enter(path, index + 1, eventData: eventData, history: history);
+      return;
+    }
+
+    final defaultHistory = activeChild == null && history == .deep
+        ? HistoryType.deep
+        : HistoryType.none;
+    child._enter([child], 0, eventData: eventData, history: defaultHistory);
   }
 
   /// Enters this parallel state with explicit target states for its regions.

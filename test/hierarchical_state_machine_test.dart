@@ -330,6 +330,317 @@ void main() {
         },
       );
 
+      test(
+        'stop called inside root entry during start skips initial child and skips onMachineStarted',
+        () async {
+          final log = <String>[];
+          final observerEvents = <String>[];
+          late Future<void> settledFuture;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 'a',
+              entry: () {
+                log.add('root:enter');
+                settledFuture = machine.settled;
+                expect(machine.stop(), isTrue);
+              },
+              exit: () => log.add('root:exit'),
+              children: [.composite(id: 'a', entry: () => log.add('a:enter'))],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: _LifecycleRecorder(observerEvents),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+
+          expect(machine.start(), isTrue);
+          await settledFuture.timeout(const Duration(seconds: 1));
+          await machine.settled.timeout(const Duration(seconds: 1));
+
+          expect(machine.isRunning, isFalse);
+          expect(machine.isHandlingEvent, isFalse);
+          expect(machine.root.isActive, isFalse);
+          expect(machine.getState('a')!.isActive, isFalse);
+          expect(log, ['root:enter', 'root:exit']);
+          expect(observerEvents, [
+            'starting',
+            'enter:root',
+            'exit:root',
+            'stopped',
+          ]);
+          expect(observerEvents, isNot(contains('started')));
+          expect(machine.start(), isFalse);
+        },
+      );
+
+      test(
+        'stop called inside transition action skips target entry and leaves all states inactive',
+        () async {
+          final log = <String>[];
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 'a',
+              exit: () => log.add('root:exit'),
+              children: [
+                .composite(
+                  id: 'a',
+                  exit: () => log.add('a:exit'),
+                  on: {
+                    'go': .to(
+                      target: 'b',
+                      action: (_, _) {
+                        log.add('go:action');
+                        expect(machine.stop(), isTrue);
+                      },
+                    ),
+                  },
+                ),
+                .composite(
+                  id: 'b',
+                  initial: 'b1',
+                  entry: () => log.add('b:enter'),
+                  children: [
+                    .composite(id: 'b1', entry: () => log.add('b1:enter')),
+                  ],
+                ),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          expect(await machine.handle('go'), isTrue);
+          await machine.settled.timeout(const Duration(seconds: 1));
+
+          expect(machine.isRunning, isFalse);
+          expect(machine.root.isActive, isFalse);
+          expect(machine.getState('a')!.isActive, isFalse);
+          expect(machine.getState('b')!.isActive, isFalse);
+          expect(machine.getState('b1')!.isActive, isFalse);
+          expect(log, ['a:exit', 'go:action', 'root:exit']);
+        },
+      );
+
+      test(
+        'stop called inside state exit callback skips transition action, target entry, and duplicate ancestor exits',
+        () async {
+          final log = <String>[];
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 'a',
+              exit: () => log.add('root:exit'),
+              children: [
+                .composite(
+                  id: 'a',
+                  initial: 'aa',
+                  exit: () => log.add('a:exit'),
+                  children: [
+                    .composite(
+                      id: 'aa',
+                      exit: () {
+                        log.add('aa:exit');
+                        expect(machine.stop(), isTrue);
+                      },
+                      on: {
+                        'go': .to(
+                          target: 'b',
+                          action: (_, _) => log.add('go:action'),
+                        ),
+                      },
+                    ),
+                  ],
+                ),
+                .composite(id: 'b', entry: () => log.add('b:enter')),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          expect(await machine.handle('go'), isTrue);
+          await machine.settled.timeout(const Duration(seconds: 1));
+
+          expect(machine.isRunning, isFalse);
+          expect(machine.root.isActive, isFalse);
+          expect(machine.getState('a')!.isActive, isFalse);
+          expect(machine.getState('aa')!.isActive, isFalse);
+          expect(machine.getState('b')!.isActive, isFalse);
+          expect(log, ['aa:exit', 'a:exit', 'root:exit']);
+        },
+      );
+
+      test(
+        'stop called inside event guard skips transition and parent bubbling',
+        () async {
+          final log = <String>[];
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 'a',
+              on: {
+                'go': .to(
+                  target: 'b',
+                  action: (_, _) => log.add('root:action'),
+                ),
+              },
+              children: [
+                .composite(
+                  id: 'a',
+                  on: {
+                    'go': .to(
+                      target: 'b',
+                      guard: (_, _) {
+                        log.add('a:guard');
+                        expect(machine.stop(), isTrue);
+                        return false;
+                      },
+                      action: (_, _) => log.add('a:action'),
+                    ),
+                  },
+                ),
+                .composite(id: 'b', entry: () => log.add('b:enter')),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          expect(await machine.handle('go'), isFalse);
+          await machine.settled.timeout(const Duration(seconds: 1));
+
+          expect(machine.isRunning, isFalse);
+          expect(machine.root.isActive, isFalse);
+          expect(machine.getState('a')!.isActive, isFalse);
+          expect(machine.getState('b')!.isActive, isFalse);
+          expect(log, ['a:guard']);
+        },
+      );
+
+      test(
+        'stop called inside choice guard skips remaining options and default transition',
+        () async {
+          final log = <String>[];
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 'a',
+              children: [
+                .composite(
+                  id: 'a',
+                  on: {'go': .to(target: 'decide')},
+                ),
+                .choice(
+                  id: 'decide',
+                  options: [
+                    .to(
+                      target: 'b',
+                      guard: (_, _) {
+                        log.add('choice:guard');
+                        expect(machine.stop(), isTrue);
+                        return false;
+                      },
+                      action: (_, _) => log.add('choice:action'),
+                    ),
+                  ],
+                  defaultTransition: .to(
+                    target: 'c',
+                    action: (_, _) => log.add('choice:default'),
+                  ),
+                ),
+                .composite(id: 'b', entry: () => log.add('b:enter')),
+                .composite(id: 'c', entry: () => log.add('c:enter')),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          expect(await machine.handle('go'), isTrue);
+          await machine.settled.timeout(const Duration(seconds: 1));
+
+          expect(machine.isRunning, isFalse);
+          expect(machine.root.isActive, isFalse);
+          expect(machine.getState('a')!.isActive, isFalse);
+          expect(machine.getState('b')!.isActive, isFalse);
+          expect(machine.getState('c')!.isActive, isFalse);
+          expect(log, ['choice:guard']);
+        },
+      );
+
+      test(
+        'stop called inside completion guard skips completion transition',
+        () async {
+          final log = <String>[];
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 'a',
+              children: [
+                .composite(
+                  id: 'a',
+                  initial: 'a1',
+                  completion: [
+                    .to(
+                      target: 'b',
+                      guard: () {
+                        log.add('completion:guard');
+                        expect(machine.stop(), isTrue);
+                        return true;
+                      },
+                      action: () => log.add('completion:action'),
+                    ),
+                  ],
+                  children: [
+                    .composite(
+                      id: 'a1',
+                      on: {'done': .to(target: 'a_done')},
+                    ),
+                    .finish(id: 'a_done'),
+                  ],
+                ),
+                .composite(id: 'b', entry: () => log.add('b:enter')),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          expect(await machine.handle('done'), isTrue);
+          await machine.settled.timeout(const Duration(seconds: 1));
+
+          expect(machine.isRunning, isFalse);
+          expect(machine.root.isActive, isFalse);
+          expect(machine.getState('a')!.isActive, isFalse);
+          expect(machine.getState('a_done')!.isActive, isFalse);
+          expect(machine.getState('b')!.isActive, isFalse);
+          expect(log, ['completion:guard']);
+        },
+      );
+
       test('stop drains queued follow-up events and settles', () async {
         var t2Executed = false;
         late Future<bool> t2Future;
@@ -1352,3 +1663,29 @@ void main() {
 enum TestEvents { one, two, three, four }
 
 enum TestStates { a, aa, ab, b }
+
+final class _LifecycleRecorder extends MachineObserver<String, String> {
+  final List<String> events;
+
+  const _LifecycleRecorder(this.events);
+
+  @override
+  void onMachineStarting(Machine<String, String> machine) =>
+      events.add('starting');
+
+  @override
+  void onMachineStarted(Machine<String, String> machine) =>
+      events.add('started');
+
+  @override
+  void onMachineStopped(Machine<String, String> machine) =>
+      events.add('stopped');
+
+  @override
+  void onStateEnter(HsmState<String, String> state) =>
+      events.add('enter:${state.id}');
+
+  @override
+  void onStateExit(HsmState<String, String> state) =>
+      events.add('exit:${state.id}');
+}
