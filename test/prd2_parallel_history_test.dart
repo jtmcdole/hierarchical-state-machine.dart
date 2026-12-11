@@ -1,4 +1,3 @@
-import 'package:hierarchical_state_machine/src/machine.dart';
 import 'package:test/test.dart';
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 import 'test_observer.dart';
@@ -174,6 +173,15 @@ void main() {
   });
 
   group('Parallel shallow target are illegal for', () {
+    Matcher isTransitionError({
+      required String baseId,
+      required String targetId,
+      required String details,
+    }) => isA<TransitionError<String>>()
+        .having((e) => e.baseId, 'baseId', baseId)
+        .having((e) => e.targetId, 'targetId', targetId)
+        .having((e) => e.details, 'details', details);
+
     test('transitions', () {
       final def = MachineBlueprint<String, String>(
         root: .composite(
@@ -197,9 +205,16 @@ void main() {
 
       final (machine, errors) = def.compile();
       expect(machine, isNull);
+      expect(errors, hasLength(1));
       expect(
-        errors.toString(),
-        '[ValidationError: Transition "root -> p" validation failed: cannot target parallel state with shallow history]',
+        errors,
+        contains(
+          isTransitionError(
+            baseId: 'root',
+            targetId: 'p',
+            details: 'cannot target parallel state with shallow history',
+          ),
+        ),
       );
     });
 
@@ -227,10 +242,23 @@ void main() {
 
       final (machine, errors) = def.compile();
       expect(machine, isNull);
+      expect(errors, hasLength(2));
       expect(
-        errors.toString(),
-        '[ValidationError: Transition "c -> p" validation failed: choice default transition cannot target parallel state with shallow history,'
-        ' ValidationError: Transition "c -> p" validation failed: choice optional transition cannot target parallel state with shallow history]',
+        errors,
+        containsAll([
+          isTransitionError(
+            baseId: 'c',
+            targetId: 'p',
+            details:
+                'choice default transition cannot target parallel state with shallow history',
+          ),
+          isTransitionError(
+            baseId: 'c',
+            targetId: 'p',
+            details:
+                'choice optional transition cannot target parallel state with shallow history',
+          ),
+        ]),
       );
     });
 
@@ -258,9 +286,14 @@ void main() {
       final (machine, errors) = def.compile();
       expect(machine, isNull);
       expect(
-        errors.toString(),
+        errors,
         contains(
-          'ValidationError: Transition "c -> p" validation failed: fork transition cannot target parallel state with shallow history',
+          isTransitionError(
+            baseId: 'c',
+            targetId: 'p',
+            details:
+                'fork transition cannot target parallel state with shallow history',
+          ),
         ),
       );
     });
@@ -288,9 +321,14 @@ void main() {
       final (machine, errors) = def.compile();
       expect(machine, isNull);
       expect(
-        errors.toString(),
+        errors,
         contains(
-          'ValidationError: Transition "a -> p" validation failed: completion cannot target parallel state with shallow history',
+          isTransitionError(
+            baseId: 'a',
+            targetId: 'p',
+            details:
+                'completion cannot target parallel state with shallow history',
+          ),
         ),
       );
     });

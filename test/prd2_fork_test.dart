@@ -352,5 +352,79 @@ void main() {
       expect(machine.stateString, contains('State(States.s31)'));
       expect(machine.stateString, contains('State(States.s32)'));
     });
+
+    test(
+      'Cross-region fork targeting parallel state in sibling region returns compilation error',
+      () {
+        final machineDef = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'outerP',
+            children: [
+              .parallel(
+                id: 'outerP',
+                children: [
+                  .composite(
+                    id: 'outerR1',
+                    initial: 'outerR1a',
+                    children: [
+                      .composite(
+                        id: 'outerR1a',
+                        on: {'go': .to(target: 'fork')},
+                      ),
+                      .fork(
+                        id: 'fork',
+                        transitions: [
+                          .to(target: 'innerR1b'),
+                          .to(target: 'innerR2b'),
+                        ],
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'outerR2',
+                    initial: 'innerP',
+                    children: [
+                      .parallel(
+                        id: 'innerP',
+                        children: [
+                          .composite(
+                            id: 'innerR1',
+                            initial: 'innerR1a',
+                            children: [
+                              .composite(id: 'innerR1a'),
+                              .composite(id: 'innerR1b'),
+                            ],
+                          ),
+                          .composite(
+                            id: 'innerR2',
+                            initial: 'innerR2a',
+                            children: [
+                              .composite(id: 'innerR2a'),
+                              .composite(id: 'innerR2b'),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = machineDef.compile();
+        expect(machine, isNull);
+        expect(
+          errors,
+          contains(
+            isA<TransitionError<String>>()
+                .having((e) => e.baseId, 'baseId', 'fork')
+                .having((e) => e.targetId, 'targetId', 'innerP'),
+          ),
+        );
+      },
+    );
   });
 }
