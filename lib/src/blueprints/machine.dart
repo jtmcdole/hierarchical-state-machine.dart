@@ -285,7 +285,9 @@ class MachineBlueprint<S, E> {
     }
 
     final p = fork.targetsLca = lca;
-    fork.lca = lowestCommonAncestor(fork, p);
+    final exitLca = lowestCommonAncestor(fork, p);
+    fork.lca = exitLca;
+    _validateOrthogonalTransition(fork, p, exitLca, errors);
 
     // 3. Number of targets <= number of orthogonal regions.
     final regions = p.regions;
