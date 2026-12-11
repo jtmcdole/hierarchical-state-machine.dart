@@ -96,7 +96,7 @@ void main() {
           expect(p1, isNotNull);
           expect(
             p1,
-            isA<ParallelBlueprint>(),
+            isA<ParallelBlueprint<String, String>>(),
             reason: 'Parallel state should not be demoted to Composite',
           );
         },

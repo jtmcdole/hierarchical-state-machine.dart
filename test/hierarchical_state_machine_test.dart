@@ -131,11 +131,11 @@ void main() {
         unawaited(machine.settled.then((_) => settled = true));
         expect(settled, isFalse);
         expect(t2, isFalse);
-        await Future.value();
+        await Future<void>.value();
         expect(t2, isTrue);
         expect(machine.isHandlingEvent, isFalse);
         expect(settled, isFalse);
-        await Future.value();
+        await Future<void>.value();
         expect(settled, isTrue);
       });
 

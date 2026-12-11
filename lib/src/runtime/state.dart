@@ -367,7 +367,7 @@ base class State<S, E> extends BaseState<S, E> {
   }
 
   /// Patches [ActionFunction] to [onInitialState].
-  void _handleInitialAction(E? event, data) {
+  void _handleInitialAction(E? event, Object? data) {
     onInitialState?.call();
   }
 }

@@ -312,15 +312,17 @@ class PlantUmlEncoder<S, E> {
       }
     }
 
-    for (final comp in definition.completion ?? const []) {
-      _writeTransition(
-        buffer,
-        definition.id,
-        target: comp.target,
-        history: comp.history,
-        hasGuard: comp.guard != null,
-        hasAction: comp.action != null,
-      );
+    if (definition.completion case final completions?) {
+      for (final comp in completions) {
+        _writeTransition(
+          buffer,
+          definition.id,
+          target: comp.target,
+          history: comp.history,
+          hasGuard: comp.guard != null,
+          hasAction: comp.action != null,
+        );
+      }
     }
 
     for (final child in definition.children) {
