@@ -141,10 +141,13 @@ base class State<S, E> extends BaseState<S, E> {
 
   /// Checks if completion conditions are met and triggers handlers if so.
   void _checkCompletion() {
+    // Only evaluate completion handlers while running and complete (for a
+    // composite state, its direct active child must be a FinalState).
     if (!hsm.isRunning || !isCompleted) return;
 
     for (final handler in completionHandlers) {
       final guardPassed = handler.guard?.call() ?? true;
+      // A completion guard can stop the machine; abort before transitioning.
       if (!hsm.isRunning) return;
       if (!guardPassed) {
         continue;
@@ -164,11 +167,13 @@ base class State<S, E> extends BaseState<S, E> {
           lca: handler.lca,
         );
       }
-      return; // Take first matching handler
+      // First matching completion handler wins.
+      return;
     }
 
-    // Only notify a ParallelState parent; composite states complete only when
-    // their own active child is a FinalState.
+    // Propagate completion only to a ParallelState parent, which completes
+    // once all of its regions are complete. A composite parent completes only
+    // when its own direct active child is a FinalState.
     if (parent case final ParallelState<S, E> parallel) {
       parallel.onChildFinal(this);
     }
@@ -187,18 +192,26 @@ base class State<S, E> extends BaseState<S, E> {
   void addDeferral(E event) => deferEvents.add(event);
 
   /// Internal handler for events, to be implemented by subclasses.
+  // Event dispatch order:
+  // 1. Active child first (deepest active state gets priority).
+  // 2. This state's own handlers (first passing guard wins).
+  // 3. This state's deferrals.
+  // 4. Return unhandled so the event bubbles to the parent.
   (HandledStatus, Set<EventData<E>>?) _handle(EventData<E> eventData) {
     if (active?._handle(eventData) case (var status, var deferrals)) {
       if (status != HandledStatus.unhandled) {
         return (status, deferrals);
       }
     }
+    // A descendant's guard or callback may have stopped the machine without
+    // handling the event; stop bubbling before checking this state's handlers.
     if (!hsm.isRunning) return (HandledStatus.unhandled, null);
 
     if (handlers[eventData.event] case final eventHandlers?) {
       if (_dispatchHandlers(eventHandlers, eventData)) {
         return (HandledStatus.handled, null);
       }
+      // Stop before checking deferrals if a handler guard stopped the machine.
       if (!hsm.isRunning) return (HandledStatus.unhandled, null);
     }
 
@@ -218,9 +231,10 @@ base class State<S, E> extends BaseState<S, E> {
     EventData<E> eventData,
   ) {
     for (final handler in eventHandlers) {
-      // 1: Evaluate the guard condition (if one exists)
+      // 1. Evaluate the guard condition (if one exists).
       final guardPassed =
           handler.guard?.call(eventData.event, eventData.data) ?? true;
+      // Abort if the guard stopped or terminated the machine.
       if (!hsm.isRunning) return false;
       if (!guardPassed) {
         continue;
@@ -258,8 +272,11 @@ base class State<S, E> extends BaseState<S, E> {
 
   /// Performs the exit logic for this state and any active child.
   void _exit(List<BaseState<S, E>> to) {
+    // Exit bottom-up: skip if already inactive, then exit active child first.
     if (!isActive) return;
     active?._exit(to);
+    // Re-check isActive after child exit to avoid double-exiting if a
+    // descendant's onExit called stop() and already exited this state.
     if (!isActive) return;
 
     if (parent?.active == this) {
@@ -269,12 +286,12 @@ base class State<S, E> extends BaseState<S, E> {
     hsm.observer.onStateExit(this);
     onExit?.call();
 
-    // Replay deferred events at the front of the line.
+    // Replay deferred events to the front of the queue in original order
+    // (prepending in reverse). Skip replay if onExit stopped the machine.
     if (hsm.isRunning && deferredQueue.isNotEmpty) {
       for (var deferral in [...deferredQueue].reversed) {
-        // If the event was handled during replay, we don't re-queue it; this
-        // can happen if an event was deferred in multiple regions of a
-        // parallel state.
+        // Skip events already handled during an earlier replay (for example,
+        // when deferred in multiple regions of a parallel state).
         if (!deferral.handled) {
           hsm._prependWork(deferral);
         }
@@ -295,7 +312,9 @@ base class State<S, E> extends BaseState<S, E> {
     EventData<E>? eventData,
     HistoryType history = HistoryType.none,
   }) {
-    // We might already be active right now.
+    // Step 1: Activate this state if not already active (a local transition to
+    // self or an ancestor skips onEnter). Update parent pointers before onEnter
+    // so observers and callbacks see the new active path.
     if (!isActive) {
       isActive = true;
       if (!isRoot) {
@@ -305,11 +324,12 @@ base class State<S, E> extends BaseState<S, E> {
       hsm.observer.onStateEnter(this);
       onEnter?.call();
     }
+    // Halt descent if onEnter stopped or terminated the machine.
     if (!hsm.isRunning) return;
 
-    // Check if we need to transition to our initialState
+    // Step 2: If an explicit target path continues below this state, descend
+    // to the next state along path.
     if (index < path.length - 1) {
-      // Keep walking down the transition path requested.
       path[index + 1]._enter(
         path,
         index + 1,
@@ -317,7 +337,9 @@ base class State<S, E> extends BaseState<S, E> {
         history: history,
       );
     } else {
-      // Path exhausted. Check for history restoration.
+      // Step 3: At the end of the explicit path, restore shallow or deep
+      // history if requested and previously recorded. Shallow history stops at
+      // this child (passing HistoryType.none); deep history propagates down.
       if (history != HistoryType.none && _history != null) {
         hsm.observer.onInternalTransition(
           this,
@@ -336,6 +358,8 @@ base class State<S, E> extends BaseState<S, E> {
         return;
       }
 
+      // Step 4: Fall back to initialState for default entry or when history
+      // was requested on a state with no recorded history yet.
       if (initialState != null) {
         hsm.observer.onInternalTransition(
           this,

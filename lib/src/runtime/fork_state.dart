@@ -92,23 +92,31 @@ base class ForkState<S, E> extends BaseState<S, E> {
     // because we know LCA is an ancestor of P (or null).
     final lcaIndex = exitLca == null ? -1 : exitLca.path.length - 1;
 
-    // 1. Exit from current (Fork) up to LCA.
+    // 4-phase fork flow:
+    // 1. Exit active states below exitLca (between this fork and target p).
+    // 2. Run all fork branch actions before entering any target-side states.
+    // 3. Activate intermediate ancestors between exitLca and p (excluding p),
+    //    default-entering sibling regions of any outer ParallelState along the
+    //    path.
+    // 4. Enter target parallel state p via enterWith().
     _exitToLca(exitLca, nextPath, lcaIndex + 1);
     if (!hsm.isRunning) return;
 
-    // 2. Execute transition actions before entering target-side ancestors.
     for (final child in children) {
       child.action?.call(eventData?.event, eventData?.data);
+      // Abort before entering target states if a branch action stopped the
+      // machine.
       if (!hsm.isRunning) return;
     }
 
-    // 3. Enter path to P (excluding P).
     if (!_enterAncestors(nextPath, lcaIndex, eventData)) return;
 
-    // 4. Enter Parallel State with targets.
     p.enterWith(children, eventData: eventData);
   }
 
+  // Walks nextPath from just below exitLca down to p's parent, activating each
+  // inactive ancestor top-down. Returns false if an onEnter or sibling region
+  // entry exits, resets, or stops the machine.
   bool _enterAncestors(
     List<BaseState<S, E>> nextPath,
     int lcaIndex,
@@ -128,6 +136,9 @@ base class ForkState<S, E> extends BaseState<S, E> {
     EventData<E>? eventData,
   ) {
     if (state is ParallelState<S, E>) {
+      // Entering an outer parallel ancestor must also default-enter its other
+      // regions; nextState is the region on the path toward p, which the outer
+      // loop enters next.
       final generation = ++state._entryGeneration;
       state._activateOnEnter();
       if (state._isEntryInterrupted(generation)) return false;
@@ -142,6 +153,7 @@ base class ForkState<S, E> extends BaseState<S, E> {
     }
     hsm.observer.onStateEnter(state);
     state.onEnter?.call();
+    // Stop if onEnter exited this ancestor or stopped the machine.
     return state.isActive && hsm.isRunning;
   }
 

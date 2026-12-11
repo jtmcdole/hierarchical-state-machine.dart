@@ -143,6 +143,8 @@ class Serializer<S, E> {
     required E Function(Object) eventFactory,
     required Object? Function(Object) dataFactory,
   }) async {
+    // Decoding requires an unstarted machine; running or stopped machines
+    // cannot be rehydrated in place.
     if (hsm._lifecycle != .unstarted) {
       throw StateError(
         hsm.isRunning
@@ -262,28 +264,27 @@ class Serializer<S, E> {
   }
 
   void _awaken(Machine<S, E> hsm) {
-    // We're starting the machine through a special path - calling "enter()"
-    // would just corrupt the tree and trigger transitions.
+    // Mark the machine running without calling _enter(), which would trigger
+    // initial transitions and overwrite the restored active tree.
     hsm._lifecycle = .running;
 
-    // Identify all active states and sort them by depth
+    // Sort active states shallowest-first so onEnter runs top-down across both
+    // composite paths and parallel regions.
     final activeStates = [
       for (final state in hsm._states.values)
         if (state.isActive && state is State<S, E>) state,
     ]..sort((a, b) => a.path.length.compareTo(b.path.length));
 
+    // Hold the event lock during awakening so re-entrant handle() calls from
+    // onEnter wait until all restored states finish awakening, then drain FIFO.
     hsm._runWithEventLock(() {
-      // Trigger onEnter side-effects in top-down order
-      // This handles both simple composite paths and parallel regions naturally
       for (final state in activeStates) {
+        // Stop awakening deeper states if an onEnter callback called stop().
         if (!hsm.isRunning) break;
-        // call the observer.
         hsm.observer.onStateEnter(state);
-        // call developer to handle any state initialization/
         state.onEnter?.call();
       }
 
-      // we're now started.
       if (hsm.isRunning) {
         hsm.observer.onMachineStarted(hsm);
       }

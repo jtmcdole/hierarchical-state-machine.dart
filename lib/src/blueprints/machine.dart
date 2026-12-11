@@ -88,6 +88,9 @@ class MachineBlueprint<S, E> {
         // record state before visiting the children.
         _recordState(state, statesMap, errors);
         for (final childDef in def.children) {
+          // Each direct child of a parallel state is an orthogonal region and
+          // must be a composite or nested parallel state, not a pseudo-state
+          // or final state.
           if (childDef is! CompositeBlueprint<S, E>) {
             errors.add(InvalidRegionError(childDef.id, def.id));
             continue;
@@ -185,6 +188,8 @@ class MachineBlueprint<S, E> {
       _validateOrthogonalTransition(choice, defaultTarget, lca, errors);
     }
 
+    // Recursively expand TransitionBlueprint.any branches in declaration order
+    // so each leaf branch becomes a guarded choice option.
     for (final option in def.options) {
       for (final optionDef in option.transitions) {
         _resolveChoiceOption(optionDef, def, choice, statesMap, errors);
@@ -292,6 +297,9 @@ class MachineBlueprint<S, E> {
       return;
     }
 
+    // Compute the exit boundary between this fork and its target parallel
+    // state, and reject forks that cross directly between orthogonal regions
+    // of an enclosing parallel state.
     final p = fork.targetsLca = lca;
     final exitLca = lowestCommonAncestor(fork, p);
     fork.lca = exitLca;
@@ -361,7 +369,8 @@ class MachineBlueprint<S, E> {
       }
     }
 
-    // Map handlers
+    // Expand TransitionBlueprint.any branches in declaration order and resolve
+    // each event handler's target, LCA, and orthogonal boundary rules.
     for (final MapEntry(key: event, value: transDef)
         in (def.on ?? {}).entries) {
       for (final subDef in transDef.transitions) {
@@ -474,6 +483,10 @@ class MachineBlueprint<S, E> {
     BaseState<S, E>? lca,
     List<ValidationError> errors,
   ) {
+    // When the LCA is a ParallelState and neither endpoint is an ancestor of
+    // the other, source and target sit in different orthogonal regions.
+    // Direct cross-region transitions would leave sibling regions inconsistent,
+    // so reject them across event, choice, completion, and fork transitions.
     if (lca is ParallelState<S, E> && !source.hasLineage(target)) {
       errors.add(
         TransitionError(

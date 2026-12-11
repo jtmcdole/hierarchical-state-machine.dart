@@ -33,6 +33,9 @@ part 'runtime/observer.dart';
 
 part 'serializer.dart';
 
+// One-shot lifecycle: unstarted -> running -> stopped.
+// Once stopped or terminated, a machine cannot restart; compile a fresh
+// Machine from the blueprint instead.
 enum _MachineLifecycle { unstarted, running, stopped }
 
 /// A hierarchical state machine (HSM) container of [S] states that accepts
@@ -90,8 +93,13 @@ final class Machine<S, E> {
     observer.onMachineStarting(this);
     _lifecycle = .running;
     final rootState = root as State<S, E>;
+    // Hold the event lock during startup so re-entrant handle() calls from
+    // onEnter or initial actions queue until the initial tree finishes
+    // entering, then drain in FIFO order.
     _runWithEventLock(() {
       rootState._enter([rootState], 0);
+      // Skip onMachineStarted if an entry callback stopped or terminated the
+      // machine during startup.
       if (isRunning) {
         observer.onMachineStarted(this);
       }
@@ -111,12 +119,18 @@ final class Machine<S, E> {
   /// [Serializer.decode]; compile a new [Machine] from the blueprint instead.
   bool stop() {
     if (!isRunning) return false;
+    // Mark stopped before running exit callbacks so re-entrant handle() calls,
+    // transitions, and deferred-event replays halt immediately.
     _lifecycle = .stopped;
     try {
       _root._exit([]);
     } finally {
+      // Permanently release queued work, active flags, history, and deferred
+      // queues even if an onExit callback throws.
       _drainQueueAsUnhandled();
       _clearRuntimeState();
+      // Emit onSettled and close _settling now when called outside an event
+      // loop; otherwise _finishEventLoop() does it once dispatch unwinds.
       if (!_handlingEvent) {
         _notifySettled();
       }
@@ -128,9 +142,12 @@ final class Machine<S, E> {
   /// Immediately halts the machine permanently, clearing runtime state.
   void _terminate() {
     if (!isRunning) return;
+    // Transition directly to stopped without running remaining exit callbacks,
+    // then release queued work, active flags, history, and deferred queues.
     _lifecycle = .stopped;
     _drainQueueAsUnhandled();
     _clearRuntimeState();
+    // Defer settling notification if an active event dispatch is unwinding.
     if (!_handlingEvent) {
       _notifySettled();
     }
@@ -155,6 +172,8 @@ final class Machine<S, E> {
     final controller = _settling;
     if (controller == null || controller.isClosed) return;
     controller.add(this);
+    // Close the stream once stopped so listeners and `await settled` do not
+    // stay open on a permanently halted machine.
     if (_lifecycle == .stopped && !controller.isClosed) {
       unawaited(controller.close());
     }
@@ -248,6 +267,8 @@ final class Machine<S, E> {
   /// Runs [body] with the event lock held so re-entrant events wait until
   /// [body] finishes before being processed.
   void _runWithEventLock(void Function() body) {
+    // Keep _handlingEvent true across start() and decode() so re-entrant
+    // handle() calls append to _eventQueue instead of starting a nested loop.
     _handlingEvent = true;
     var threw = false;
     try {
@@ -257,8 +278,11 @@ final class Machine<S, E> {
       rethrow;
     } finally {
       if (!threw && isRunning && _eventQueue.isNotEmpty) {
+        // Hand the lock to the async loop to drain queued events in FIFO order.
         Future.doWhile(_processEventLoop);
       } else {
+        // Release leftover work if body() stopped the machine or threw, then
+        // clear the lock and notify settled waiters.
         _drainQueueAsUnhandled();
         _handlingEvent = false;
         _notifySettled();
@@ -271,6 +295,8 @@ final class Machine<S, E> {
       return _finishEventLoop();
     }
 
+    // Pop and dispatch one event per turn so transitions, deferred replays,
+    // and re-entrant events run sequentially without interleaving.
     _dispatchWork(_eventQueue.removeFirst());
 
     if (!isRunning || _eventQueue.isEmpty) {
@@ -280,10 +306,11 @@ final class Machine<S, E> {
   }
 
   Future<bool> _finishEventLoop() {
+    // Complete remaining queued futures with false if the machine stopped
+    // mid-dispatch, release the lock, then emit onSettled and close _settling
+    // if stopped.
     _drainQueueAsUnhandled();
     _handlingEvent = false;
-
-    // Notify settled waiters and close the controller if the machine stopped.
     _notifySettled();
     return Future.value(false);
   }

@@ -61,6 +61,8 @@ final class _MultiTransitionBlueprint<S, E> extends TransitionBlueprint<S, E> {
 
   @override
   Iterable<TransitionBlueprint<S, E>> get transitions sync* {
+    // Recursively flatten nested TransitionBlueprint.any groups in declaration
+    // order so the compiler processes one flat sequence of leaf transitions.
     for (final transition in _transitions) {
       yield* transition.transitions;
     }
