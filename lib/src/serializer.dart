@@ -227,7 +227,7 @@ class Serializer<S, E> {
   void _awaken(Machine<S, E> hsm) {
     // We're starting the machine through a special path - calling "enter()"
     // would just corrupt the tree and trigger transitions.
-    hsm._running = true;
+    hsm._lifecycle = .running;
 
     // Identify all active states and sort them by depth
     final activeStates = [
