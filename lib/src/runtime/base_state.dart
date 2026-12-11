@@ -99,14 +99,20 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     // to skip forward to the first state being entered.
     lcaIndex++;
 
-    if (lca is State<S, E>) {
-      lca.active?._exit(nextPath);
-    }
+    // Transition pipeline:
+    // 1. Exit active states below the LCA bottom-up.
+    // 2. Run the transition action.
+    // 3. Enter nextPath top-down starting below the LCA.
+    _exitToLca(lca, nextPath, lcaIndex);
+    // An onExit callback can stop the machine; abort before running the action
+    // or entering the target.
+    if (!hsm.isRunning) return;
 
-    // Handle any action
     action?.call(eventData?.event, eventData?.data);
+    // An action callback can stop the machine; abort before entering target.
+    if (!hsm.isRunning) return;
 
-    // Then enter with the given path.
+    // Enter along nextPath starting at the first state below the LCA.
     if (lcaIndex < nextPath.length) {
       nextPath[lcaIndex]._enter(
         nextPath,
@@ -115,14 +121,53 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
         history: history,
       );
     } else {
-      // If we are targeting the LCA itself (or a local transition to self),
-      // we need to trigger stability/history logic on it.
+      // Target is the LCA itself (for example, a local transition to an
+      // ancestor or self). Run _enter with an out-of-bounds index so it skips
+      // re-running onEnter and falls through to history or initialState entry.
       nextState._enter(
         nextPath,
-        lcaIndex, // index will be out of bounds, but _enter handles that
+        lcaIndex,
         eventData: eventData,
         history: history,
       );
+    }
+  }
+
+  void _exitToLca(
+    BaseState<S, E>? lca,
+    List<BaseState<S, E>> nextPath,
+    int lcaIndex,
+  ) {
+    // External transition on root: no ancestor stays active, so exit the
+    // entire active tree bottom-up including root.
+    if (lca == null) {
+      hsm._root._exit(nextPath);
+      return;
+    }
+
+    // Parallel LCA: ParallelState.active is always null because all regions
+    // are active concurrently. For a local transition into one region, exit
+    // only targetRegion so sibling regions stay active; when targeting the
+    // parallel state itself (targetRegion == null), exit every region.
+    if (lca is ParallelState<S, E>) {
+      final targetRegion = lcaIndex < nextPath.length
+          ? nextPath[lcaIndex]
+          : null;
+      for (final region in lca.regions) {
+        // Stop exiting further regions if an onExit callback stopped the
+        // machine.
+        if (!hsm.isRunning) return;
+        if (targetRegion == null || region == targetRegion) {
+          region._exit(nextPath);
+        }
+      }
+      return;
+    }
+
+    // Composite LCA: exit its single active child subtree bottom-up while
+    // keeping the LCA itself active.
+    if (lca is State<S, E>) {
+      lca.active?._exit(nextPath);
     }
   }
 
