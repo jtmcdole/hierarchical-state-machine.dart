@@ -1,5 +1,8 @@
-import 'package:test/test.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:hierarchical_state_machine/src/machine.dart'; // For internal verification
+import 'package:test/test.dart';
+
+import 'fake_async_helpers.dart';
 
 enum Events { terminate, deferMe, next }
 
@@ -145,106 +148,108 @@ void main() {
 
     test(
       'Deferred event on s1 does not replay or transition after entering TerminateState',
-      () async {
-        var deferMeReplayed = false;
-        final machineDef = MachineBlueprint<States, Events>(
-          root: .composite(
-            id: States.root,
-            initial: States.s1,
-            on: {
-              Events.deferMe: .to(
-                target: States.s1,
-                action: (_, _) => deferMeReplayed = true,
-              ),
-            },
-            children: [
-              .composite(
-                id: States.s1,
-                defer: {Events.deferMe},
-                on: {Events.terminate: .to(target: States.t1)},
-              ),
-              .terminate(id: States.t1),
-            ],
-          ),
-        );
+      () {
+        fakeAsync((async) {
+          var deferMeReplayed = false;
+          final machineDef = MachineBlueprint<States, Events>(
+            root: .composite(
+              id: States.root,
+              initial: States.s1,
+              on: {
+                Events.deferMe: .to(
+                  target: States.s1,
+                  action: (_, _) => deferMeReplayed = true,
+                ),
+              },
+              children: [
+                .composite(
+                  id: States.s1,
+                  defer: {Events.deferMe},
+                  on: {Events.terminate: .to(target: States.t1)},
+                ),
+                .terminate(id: States.t1),
+              ],
+            ),
+          );
 
-        final (machine, errors) = machineDef.compile();
-        expect(errors, isEmpty);
-        machine!.start();
+          final (machine, errors) = machineDef.compile();
+          expect(errors, isEmpty);
+          machine!.start();
 
-        expect(await machine.handle(Events.deferMe), isTrue);
-        expect(await machine.handle(Events.terminate), isTrue);
-        await machine.settled.timeout(const Duration(seconds: 1));
-        await Future<void>.value();
+          expect(async.resolve(machine.handle(Events.deferMe)), isTrue);
+          expect(async.resolve(machine.handle(Events.terminate)), isTrue);
+          async.resolve(machine.settled);
 
-        expect(machine.isRunning, isFalse);
-        expect(deferMeReplayed, isFalse);
-        expect(machine.root.isActive, isFalse);
-        expect(machine.getState(States.s1)!.isActive, isFalse);
+          expect(machine.isRunning, isFalse);
+          expect(deferMeReplayed, isFalse);
+          expect(machine.root.isActive, isFalse);
+          expect(machine.getState(States.s1)!.isActive, isFalse);
+        });
       },
     );
 
     test(
       'Queued follow-up event does not execute after TerminateState and start refuses restart',
-      () async {
-        var rootEnterCount = 0;
-        var nextExecuted = false;
-        late Machine<States, Events> machine;
-        late Future<bool> queuedNextFuture;
-        late Future<void> settledDuringHandler;
+      () {
+        fakeAsync((async) {
+          var rootEnterCount = 0;
+          var nextExecuted = false;
+          late Machine<States, Events> machine;
+          late Future<bool> queuedNextFuture;
+          late Future<void> settledDuringHandler;
 
-        final machineDef = MachineBlueprint<States, Events>(
-          root: .composite(
-            id: States.root,
-            entry: () => rootEnterCount++,
-            initial: States.s1,
-            on: {Events.next: .to(action: (_, _) => nextExecuted = true)},
-            children: [
-              .composite(
-                id: States.s1,
-                on: {
-                  Events.terminate: .to(
-                    target: States.t1,
-                    action: (_, _) {
-                      queuedNextFuture = machine.handle(Events.next);
-                      settledDuringHandler = machine.settled;
-                    },
-                  ),
-                },
-              ),
-              .terminate(id: States.t1),
-            ],
-          ),
-        );
+          final machineDef = MachineBlueprint<States, Events>(
+            root: .composite(
+              id: States.root,
+              entry: () => rootEnterCount++,
+              initial: States.s1,
+              on: {Events.next: .to(action: (_, _) => nextExecuted = true)},
+              children: [
+                .composite(
+                  id: States.s1,
+                  on: {
+                    Events.terminate: .to(
+                      target: States.t1,
+                      action: (_, _) {
+                        queuedNextFuture = machine.handle(Events.next);
+                        settledDuringHandler = machine.settled;
+                      },
+                    ),
+                  },
+                ),
+                .terminate(id: States.t1),
+              ],
+            ),
+          );
 
-        final (compiled, errors) = machineDef.compile();
-        expect(errors, isEmpty);
-        machine = compiled!;
-        machine.start();
-        expect(rootEnterCount, 1);
+          final (compiled, errors) = machineDef.compile();
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+          expect(rootEnterCount, 1);
 
-        var onSettledClosed = false;
-        final sub = machine.onSettled.listen(
-          null,
-          onDone: () => onSettledClosed = true,
-        );
+          var onSettledClosed = false;
+          final sub = machine.onSettled.listen(
+            null,
+            onDone: () => onSettledClosed = true,
+          );
+          addTearDown(sub.cancel);
 
-        expect(await machine.handle(Events.terminate), isTrue);
-        expect(await queuedNextFuture, isFalse);
-        await settledDuringHandler.timeout(const Duration(seconds: 1));
-        await machine.settled.timeout(const Duration(seconds: 1));
-        await Future<void>.value();
+          expect(async.resolve(machine.handle(Events.terminate)), isTrue);
+          expect(async.resolve(queuedNextFuture), isFalse);
+          async.resolve(settledDuringHandler);
+          async.resolve(machine.settled);
 
-        expect(machine.isRunning, isFalse);
-        expect(nextExecuted, isFalse);
-        expect(machine.root.isActive, isFalse);
-        expect(onSettledClosed, isTrue);
+          expect(machine.isRunning, isFalse);
+          expect(nextExecuted, isFalse);
+          expect(machine.root.isActive, isFalse);
+          expect(onSettledClosed, isTrue);
 
-        expect(machine.start(), isFalse);
-        expect(rootEnterCount, 1);
-        expect(machine.root.isActive, isFalse);
-        expect(machine.getState(States.s1)!.isActive, isFalse);
-        await sub.cancel();
+          expect(machine.start(), isFalse);
+          expect(rootEnterCount, 1);
+          expect(machine.root.isActive, isFalse);
+          expect(machine.getState(States.s1)!.isActive, isFalse);
+        });
       },
     );
   });
