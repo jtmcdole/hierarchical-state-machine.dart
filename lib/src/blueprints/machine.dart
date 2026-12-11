@@ -88,6 +88,13 @@ class MachineBlueprint<S, E> {
         // record state before visiting the children.
         _recordState(parallel, statesMap, errors);
         for (final childDef in def.children) {
+          // Each direct child of a parallel state is an orthogonal region and
+          // must be a composite or nested parallel state, not a pseudo-state
+          // or final state.
+          if (childDef is! CompositeBlueprint<S, E>) {
+            errors.add(InvalidRegionError(childDef.id, def.id));
+            continue;
+          }
           _createState(childDef, parallel, hsm, statesMap, errors);
         }
       case CompositeBlueprint<S, E>():
@@ -176,43 +183,67 @@ class MachineBlueprint<S, E> {
         );
       }
 
-      choice.defaultChoice.lca = lowestCommonAncestor(choice, defaultTarget);
+      final lca = _resolveLca(choice, defaultTarget, defaultTransDef.kind);
+      choice.defaultChoice.lca = lca;
+      _validateOrthogonalTransition(choice, defaultTarget, lca, errors);
     }
 
-    for (final optionDef in def.options) {
-      final targetId = optionDef.target;
-      final target = targetId != null ? statesMap[targetId] : null;
-      if (target == null) {
-        errors.add(
-          targetId != null
-              ? MissingStateError(targetId, def.id, 'choice option')
-              : MissingStateError<S?>(null, def.id, 'choice option'),
-        );
+    // Recursively expand TransitionBlueprint.any branches in declaration order
+    // so each leaf branch becomes a guarded choice option.
+    for (final option in def.options) {
+      for (final optionDef in option.transitions) {
+        _resolveChoiceOption(optionDef, def, choice, statesMap, errors);
       }
+    }
+  }
 
-      // TODO: Validation requirement: all choice targets must be valid.
-      final handler = EventHandler<S, E>(
-        target: target,
-        guard: optionDef.guard,
-        action: optionDef.action,
-        kind: optionDef.kind,
-        history: optionDef.history,
+  void _resolveChoiceOption(
+    TransitionBlueprint<S, E> optionDef,
+    ChoiceBlueprint<S, E> def,
+    ChoiceState<S, E> choice,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors,
+  ) {
+    final targetId = optionDef.target;
+    if (targetId == null) {
+      errors.add(
+        TransitionError(
+          choice.id,
+          choice.id,
+          'choice option must specify a target state',
+        ),
       );
-      if (target is ParallelState<S, E> && optionDef.history == .shallow) {
-        errors.add(
-          TransitionError(
-            choice.id,
-            target.id,
-            'choice optional transition cannot target parallel state with shallow history',
-          ),
-        );
-      }
-
-      if (target != null) {
-        handler.lca = lowestCommonAncestor(choice, target);
-      }
-      choice.choiceOptions.add(handler);
+      return;
     }
+
+    final target = statesMap[targetId];
+    if (target == null) {
+      errors.add(MissingStateError<S>(targetId, def.id, 'choice option'));
+    }
+
+    final handler = EventHandler<S, E>(
+      target: target,
+      guard: optionDef.guard,
+      action: optionDef.action,
+      kind: optionDef.kind,
+      history: optionDef.history,
+    );
+    if (target is ParallelState<S, E> && optionDef.history == .shallow) {
+      errors.add(
+        TransitionError(
+          choice.id,
+          target.id,
+          'choice optional transition cannot target parallel state with shallow history',
+        ),
+      );
+    }
+
+    if (target != null) {
+      final lca = _resolveLca(choice, target, optionDef.kind);
+      handler.lca = lca;
+      _validateOrthogonalTransition(choice, target, lca, errors);
+    }
+    choice.choiceOptions.add(handler);
   }
 
   void _resolveFork(
@@ -277,8 +308,13 @@ class MachineBlueprint<S, E> {
       return;
     }
 
+    // Compute the exit boundary between this fork and its target parallel
+    // state, and reject forks that cross directly between orthogonal regions
+    // of an enclosing parallel state.
     final p = fork.targetsLca = lca;
-    fork.lca = lowestCommonAncestor(fork, p);
+    final exitLca = lowestCommonAncestor(fork, p);
+    fork.lca = exitLca;
+    _validateOrthogonalTransition(fork, p, exitLca, errors);
 
     // 3. Number of targets <= number of orthogonal regions.
     final regions = p.regions;
@@ -344,30 +380,19 @@ class MachineBlueprint<S, E> {
       }
     }
 
-    // Map handlers
+    // Expand TransitionBlueprint.any branches in declaration order and resolve
+    // each event handler's target, LCA, and orthogonal boundary rules.
     for (final MapEntry(key: event, value: transDef)
         in (def.on ?? {}).entries) {
-      switch (transDef) {
-        case _MultiTransitionBlueprint<S, E> multi:
-          for (final subDef in multi.transitions) {
-            _resolveTransitionDefinition(
-              subDef,
-              statesMap,
-              errors,
-              def,
-              event,
-              state,
-            );
-          }
-        default:
-          _resolveTransitionDefinition(
-            transDef,
-            statesMap,
-            errors,
-            def,
-            event,
-            state,
-          );
+      for (final subDef in transDef.transitions) {
+        _resolveTransitionDefinition(
+          subDef,
+          statesMap,
+          errors,
+          def,
+          event,
+          state,
+        );
       }
     }
 
@@ -386,7 +411,8 @@ class MachineBlueprint<S, E> {
         history: compDef.history,
       );
       if (target != null) {
-        state.completionHandlers.last.lca = lowestCommonAncestor(state, target);
+        final lca = _resolveLca(state, target, compDef.kind);
+        state.completionHandlers.last.lca = lca;
         if (target is ParallelState<S, E> && compDef.history == .shallow) {
           errors.add(
             TransitionError(
@@ -396,6 +422,7 @@ class MachineBlueprint<S, E> {
             ),
           );
         }
+        _validateOrthogonalTransition(state, target, lca, errors);
       }
     }
 
@@ -419,31 +446,9 @@ class MachineBlueprint<S, E> {
       errors.add(MissingStateError(targetId, def.id, 'event handler "$event"'));
     }
 
-    BaseState<S, E>? lca;
-
-    if (target != null) {
-      // LCA has a technical meaning; however what we're storing is either
-      // the LCA or the lowest state in a lineage if its local. This is for
-      // caching reasons.
-      final TransitionKind kind =
-          transDef.kind == .local && target.hasLineage(state)
-          ? .local
-          : .external;
-      // Local means we don't concern ourselves with lca; we do not want
-      // to exit/enter the main source or exit/enter the main target.
-      if (kind == .local) {
-        if (state.isAncestorOf(target)) {
-          // transition is down the tree
-          lca = state;
-        } else {
-          // state is a descendant of target - upwards local transition
-          lca = target;
-        }
-      } else {
-        // no lineage.
-        lca = lowestCommonAncestor(state, target);
-      }
-    }
+    final lca = target != null
+        ? _resolveLca(state, target, transDef.kind)
+        : null;
     final handlers = state.addHandler(
       event,
       target: target,
@@ -453,9 +458,6 @@ class MachineBlueprint<S, E> {
       history: transDef.history,
     );
 
-    // LCA has a technical meaning; however we're storing either the LCA or
-    // the lowest state in a lineage if its local. This is for
-    // caching reasons.
     handlers.last.lca = lca;
 
     if (target != null) {
@@ -468,6 +470,41 @@ class MachineBlueprint<S, E> {
           ),
         );
       }
+      _validateOrthogonalTransition(state, target, lca, errors);
+    }
+  }
+
+  BaseState<S, E>? _resolveLca(
+    BaseState<S, E> source,
+    BaseState<S, E> target,
+    TransitionKind kind,
+  ) {
+    // Store either the true LCA or, for local transitions along a shared
+    // lineage, the ancestor endpoint so it is neither exited nor re-entered.
+    if (kind == .local && target.hasLineage(source)) {
+      return source.isAncestorOf(target) ? source : target;
+    }
+    return lowestCommonAncestor(source, target);
+  }
+
+  void _validateOrthogonalTransition(
+    BaseState<S, E> source,
+    BaseState<S, E> target,
+    BaseState<S, E>? lca,
+    List<ValidationError> errors,
+  ) {
+    // When the LCA is a ParallelState and neither endpoint is an ancestor of
+    // the other, source and target sit in different orthogonal regions.
+    // Direct cross-region transitions would leave sibling regions inconsistent,
+    // so reject them across event, choice, completion, and fork transitions.
+    if (lca is ParallelState<S, E> && !source.hasLineage(target)) {
+      errors.add(
+        TransitionError(
+          source.id,
+          target.id,
+          'cannot transition directly between orthogonal regions of ${lca.id}',
+        ),
+      );
     }
   }
 }

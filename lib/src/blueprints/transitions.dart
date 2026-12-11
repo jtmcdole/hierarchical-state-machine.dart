@@ -46,11 +46,28 @@ final class TransitionBlueprint<S, E> {
   /// Defines multiple transitions to a target state.
   factory TransitionBlueprint.any(List<TransitionBlueprint<S, E>> targets) =
       _MultiTransitionBlueprint;
+
+  /// The individual transitions represented by this blueprint.
+  ///
+  /// For a single transition, yields this blueprint. For a blueprint created
+  /// with [TransitionBlueprint.any], recursively yields all nested branches in
+  /// declaration order.
+  Iterable<TransitionBlueprint<S, E>> get transitions => [this];
 }
 
 final class _MultiTransitionBlueprint<S, E> extends TransitionBlueprint<S, E> {
-  final List<TransitionBlueprint<S, E>> transitions;
-  _MultiTransitionBlueprint(this.transitions);
+  final List<TransitionBlueprint<S, E>> _transitions;
+  _MultiTransitionBlueprint(List<TransitionBlueprint<S, E>> transitions)
+    : _transitions = List.unmodifiable(transitions);
+
+  @override
+  Iterable<TransitionBlueprint<S, E>> get transitions sync* {
+    // Recursively flatten nested TransitionBlueprint.any groups in declaration
+    // order so the compiler processes one flat sequence of leaf transitions.
+    for (final transition in _transitions) {
+      yield* transition.transitions;
+    }
+  }
 }
 
 /// Specialized transition for choice states (no guard).

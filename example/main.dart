@@ -76,10 +76,7 @@ void main() async {
                 ),
                 .composite(
                   id: 'fighting',
-                  on: {
-                    .flee: .to(target: 'peaceful'),
-                    .stop: .to(target: 'idle'),
-                  },
+                  on: {.flee: .to(target: 'peaceful')},
                 ),
               ],
             ),

@@ -60,8 +60,11 @@ export 'src/machine.dart'
         DuplicateStateIdError,
         MissingStateError,
         InvalidInitialStateError,
+        InvalidRegionError,
         ForkValidationError,
+        TransitionError,
         InvalidRootError,
-        UnknownDefinitionTypeError;
-
-export 'src/machine.dart' show Serializer, FingerprintException;
+        UnknownDefinitionTypeError,
+        // Serialization
+        Serializer,
+        FingerprintException;
