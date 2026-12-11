@@ -71,9 +71,9 @@ final class Machine<S, E> {
 
   Machine._uninitialized({
     this.name = '',
-    MachineObserver<S, E>? observer,
+    required this.observer,
     this.onTerminated,
-  }) : observer = observer ?? NoOpObserver<S, E>();
+  });
 
   void _setRoot(State<S, E> rootState, Map<S, BaseState<S, E>> states) {
     _root = rootState;
@@ -123,7 +123,7 @@ final class Machine<S, E> {
     // transitions, and deferred-event replays halt immediately.
     _lifecycle = .stopped;
     try {
-      _root._exit([]);
+      _root._exit();
     } finally {
       // Permanently release queued work, active flags, history, and deferred
       // queues even if an onExit callback throws.
@@ -358,9 +358,6 @@ class _QueuedWork<E> {
     : eventData = EventData<E>(event, data, id);
 
   _QueuedWork.retry(this.eventData);
-
-  @override
-  String toString() => '$eventData';
 }
 
 /// Unique object representing event data passed during event handling.
@@ -387,8 +384,4 @@ class EventData<E> {
 
   /// Creates a new [EventData] with the specified event and data.
   EventData(this.event, this.data, this.id);
-
-  @override
-  String toString() =>
-      '[$id]{event: $event, data: $data${handled ? ', handled' : ''}}';
 }

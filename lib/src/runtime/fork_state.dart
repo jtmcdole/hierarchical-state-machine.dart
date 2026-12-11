@@ -9,10 +9,6 @@ class ForkTransition<S, E> {
   /// The destination state for this branch of the fork.
   final BaseState<S, E> target;
 
-  /// The lowest common ancestor between the source state and the target state.
-  /// Pre-calculated during compilation for performance.
-  BaseState<S, E>? lca;
-
   /// An optional effect behavior executed when this branch is taken.
   final ActionFunction<E?, Object?>? action;
 

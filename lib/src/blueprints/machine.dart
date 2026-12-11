@@ -266,7 +266,6 @@ class MachineBlueprint<S, E> {
         );
       }
 
-      forkTrans.lca = lowestCommonAncestor(fork, target);
       fork.children.add(forkTrans);
     }
 

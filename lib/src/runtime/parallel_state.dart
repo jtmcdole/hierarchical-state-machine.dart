@@ -7,8 +7,8 @@ part of '../machine.dart';
 /// [TerminateState], the earlier region wins. Later regions do not run after
 /// the parallel state exits or resets, or after the machine stops.
 ///
-/// States can handle events by registering [EventHandler] via the [addHandler]
-/// and [addHandlers] methods. See [EventHandler] for more information.
+/// States can handle events by registering an [EventHandler] via [addHandler].
+/// See [EventHandler] for more information.
 base class ParallelState<S, E> extends State<S, E> {
   // Monotonic counter incremented on every exit and entry of this parallel
   // state. Checking isActive alone cannot detect when an earlier region exits
@@ -18,8 +18,8 @@ base class ParallelState<S, E> extends State<S, E> {
 
   /// A state in which all direct descendants are active at the same time.
   ///
-  /// States can handle events by registering [EventHandler] via the [addHandler]
-  /// and [addHandlers] methods. See EventHandler for more information.
+  /// States can handle events by registering an [EventHandler] via [addHandler].
+  /// See [EventHandler] for more information.
   ParallelState(
     super.id,
     super.hsm, {
@@ -111,14 +111,14 @@ base class ParallelState<S, E> extends State<S, E> {
   }
 
   @override
-  void _exit(List<BaseState<S, E>> to) {
+  void _exit() {
     if (!isActive) return;
     // Increment generation before exiting regions so any in-flight entry or
     // dispatch loop on the call stack sees the interruption immediately.
     _entryGeneration++;
     for (final child in _children) {
       if (child.isActive) {
-        child._exit(to);
+        child._exit();
       }
     }
     // Re-check isActive in case a region's onExit called stop() and already
@@ -161,21 +161,6 @@ base class ParallelState<S, E> extends State<S, E> {
         index,
         eventData: eventData,
         history: history,
-      );
-    }
-    if (_isEntryInterrupted(generation)) return;
-
-    if (activeChild == null && initialState != null) {
-      hsm.observer.onInternalTransition(
-        this,
-        eventData?.event,
-        eventData?.data,
-      );
-      _transition(
-        initialState!,
-        eventData: eventData,
-        action: _handleInitialAction,
-        lca: this,
       );
     }
   }

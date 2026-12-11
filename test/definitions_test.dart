@@ -252,10 +252,7 @@ void main() {
         expect(machine, isNotNull);
 
         final fork = machine!.getState('fork') as ForkState<String, String>;
-        expect(fork.children[0].lca, isNotNull);
-        expect(fork.children[0].lca!.id, equals('root'));
-        expect(fork.children[1].lca, isNotNull);
-        expect(fork.children[1].lca!.id, equals('root'));
+        expect(fork.lca?.id, equals('root'));
         expect(fork.targetsLca?.id, 'p1');
       },
     );
