@@ -1,6 +1,33 @@
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 import 'package:test/test.dart';
 
+enum _FinalEvents { next, stop, leave, resumeShallow, resumeDeep }
+
+enum _FinalStates { root, s1, f1, s2 }
+
+enum _ComplexFinalStates { root, s1, s11, s111, s112, s12, s1final, s2 }
+
+enum _ParallelCompletionEvents { toF1, toF2, toF3, toF4 }
+
+enum _ParallelCompletionStates {
+  root,
+  p,
+  r1,
+  r1s1,
+  r1f1,
+  r2,
+  r2s1,
+  r2f1,
+  next,
+  p2,
+  r3,
+  r3s1,
+  r3f1,
+  r4,
+  r4s1,
+  r4f1,
+}
+
 final class _RecordingObserver<S, E> extends MachineObserver<S, E> {
   final List<String> events = [];
 
@@ -32,6 +59,380 @@ final class _RecordingObserver<S, E> extends MachineObserver<S, E> {
 }
 
 void main() {
+  group('FinalState Semantics', () {
+    test(
+      'FinalState entry triggers CompletionHandler in Composite State',
+      () async {
+        final machineDef = MachineBlueprint<_FinalStates, _FinalEvents>(
+          root: .composite(
+            id: _FinalStates.root,
+            initial: _FinalStates.s1,
+            completion: [.to(target: _FinalStates.s2)],
+            children: [
+              .composite(
+                id: _FinalStates.s1,
+                on: {_FinalEvents.stop: .to(target: _FinalStates.f1)},
+              ),
+              .finish(id: _FinalStates.f1),
+              .composite(id: _FinalStates.s2),
+            ],
+          ),
+        );
+
+        final (machine, errors) = machineDef.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        expect(machine.getState(_FinalStates.s1)!.isActive, isTrue);
+
+        await machine.handle(_FinalEvents.stop);
+
+        // Should automatically move to s2
+        expect(machine.getState(_FinalStates.s2)!.isActive, isTrue);
+      },
+    );
+
+    test('CompletionHandler guard blocks transition', () async {
+      final machineDef = MachineBlueprint<_FinalStates, _FinalEvents>(
+        root: .composite(
+          id: _FinalStates.root,
+          initial: _FinalStates.s1,
+          completion: [.to(target: _FinalStates.s2, guard: () => false)],
+          children: [
+            .composite(
+              id: _FinalStates.s1,
+              on: {_FinalEvents.stop: .to(target: _FinalStates.f1)},
+            ),
+            .finish(id: _FinalStates.f1),
+            .composite(id: _FinalStates.s2),
+          ],
+        ),
+      );
+
+      final (machine, errors) = machineDef.compile();
+      expect(errors, isEmpty);
+      machine!.start();
+      await machine.handle(_FinalEvents.stop);
+
+      // Should stay in f1 because completion transition was guarded
+      expect(machine.getState(_FinalStates.f1)!.isActive, isTrue);
+    });
+
+    test('Entering FinalState clears parent and descendant history', () async {
+      final machineDef = MachineBlueprint<_ComplexFinalStates, _FinalEvents>(
+        root: .composite(
+          id: .root,
+          initial: .s1,
+          children: [
+            .composite(
+              id: .s1,
+              initial: .s11,
+              completion: [.to(target: .s2)],
+              on: {.leave: .to(target: .s2)},
+              children: [
+                .composite(
+                  id: .s11,
+                  initial: .s111,
+                  children: [
+                    .composite(
+                      id: .s111,
+                      on: {.next: .to(target: .s112)},
+                    ),
+                    .composite(
+                      id: .s112,
+                      on: {
+                        .next: .to(target: .s12),
+                        .stop: .to(target: .s1final),
+                      },
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: .s12,
+                  on: {.stop: .to(target: .s1final)},
+                ),
+                .finish(id: .s1final),
+              ],
+            ),
+            .composite(
+              id: .s2,
+              on: {
+                .resumeShallow: .to(target: .s1, history: .shallow),
+                .resumeDeep: .to(target: .s1, history: .deep),
+              },
+            ),
+          ],
+        ),
+      );
+
+      final (machine, errors) = machineDef.compile();
+      expect(errors, isEmpty);
+      machine!.start();
+
+      // Advance to s112, leave s1, and verify deep history restores s112.
+      await machine.handle(.next);
+      expect(machine.getState(.s112)!.isActive, isTrue);
+
+      await machine.handle(.leave);
+      expect(machine.getState(.s2)!.isActive, isTrue);
+
+      await machine.handle(.resumeDeep);
+      expect(machine.getState(.s112)!.isActive, isTrue);
+
+      // Enter FinalState; completion moves to s2 and clears s1 + s11 history.
+      await machine.handle(.stop);
+      expect(machine.getState(.s2)!.isActive, isTrue);
+
+      // Deep history now falls back to s1 -> s11 -> s111.
+      await machine.handle(.resumeDeep);
+      expect(
+        machine.stateString,
+        equals(
+          'State(_ComplexFinalStates.root)/State(_ComplexFinalStates.s1)/'
+          'State(_ComplexFinalStates.s11)/State(_ComplexFinalStates.s111)',
+        ),
+      );
+
+      // Visit s12, enter FinalState, and confirm shallow history also resets.
+      await machine.handle(.next);
+      await machine.handle(.next);
+      expect(machine.getState(.s12)!.isActive, isTrue);
+
+      await machine.handle(.stop);
+      expect(machine.getState(.s2)!.isActive, isTrue);
+
+      await machine.handle(.resumeShallow);
+      expect(
+        machine.stateString,
+        equals(
+          'State(_ComplexFinalStates.root)/State(_ComplexFinalStates.s1)/'
+          'State(_ComplexFinalStates.s11)/State(_ComplexFinalStates.s111)',
+        ),
+      );
+    });
+  });
+
+  group('ParallelState Completion', () {
+    test('ParallelState completes only when all regions are final', () async {
+      final machineDef =
+          MachineBlueprint<
+            _ParallelCompletionStates,
+            _ParallelCompletionEvents
+          >(
+            root: .composite(
+              id: _ParallelCompletionStates.root,
+              initial: _ParallelCompletionStates.p,
+              children: [
+                .parallel(
+                  id: _ParallelCompletionStates.p,
+                  completion: [.to(target: _ParallelCompletionStates.next)],
+                  children: [
+                    .composite(
+                      id: _ParallelCompletionStates.r1,
+                      initial: _ParallelCompletionStates.r1s1,
+                      children: [
+                        .composite(
+                          id: _ParallelCompletionStates.r1s1,
+                          on: {
+                            _ParallelCompletionEvents.toF1: .to(
+                              target: _ParallelCompletionStates.r1f1,
+                            ),
+                          },
+                        ),
+                        .finish(id: _ParallelCompletionStates.r1f1),
+                      ],
+                    ),
+                    .composite(
+                      id: _ParallelCompletionStates.r2,
+                      initial: _ParallelCompletionStates.r2s1,
+                      children: [
+                        .composite(
+                          id: _ParallelCompletionStates.r2s1,
+                          on: {
+                            _ParallelCompletionEvents.toF2: .to(
+                              target: _ParallelCompletionStates.r2f1,
+                            ),
+                          },
+                        ),
+                        .finish(id: _ParallelCompletionStates.r2f1),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: _ParallelCompletionStates.next),
+              ],
+            ),
+          );
+
+      final (machine, errors) = machineDef.compile();
+      expect(errors, isEmpty);
+      machine!.start();
+
+      // Initial state: p is active, r1s1 and r2s1 are active.
+      expect(
+        machine.stateString,
+        contains('ParallelState(_ParallelCompletionStates.p)'),
+      );
+      expect(
+        machine.stateString,
+        contains('State(_ParallelCompletionStates.r1s1)'),
+      );
+      expect(
+        machine.stateString,
+        contains('State(_ParallelCompletionStates.r2s1)'),
+      );
+
+      // Move R1 to final
+      await machine.handle(_ParallelCompletionEvents.toF1);
+      expect(
+        machine.stateString,
+        contains('FinalState(_ParallelCompletionStates.r1f1)'),
+      );
+      expect(
+        machine.stateString,
+        contains('State(_ParallelCompletionStates.r2s1)'),
+      );
+      expect(
+        machine.stateString,
+        contains('ParallelState(_ParallelCompletionStates.p)'),
+      );
+
+      // Move R2 to final
+      await machine.handle(_ParallelCompletionEvents.toF2);
+
+      // Now both are final. p should complete and transition to next.
+      expect(
+        machine.stateString,
+        contains('State(_ParallelCompletionStates.next)'),
+      );
+    });
+
+    test('Nested ParallelStates complete correctly', () async {
+      final machineDef =
+          MachineBlueprint<
+            _ParallelCompletionStates,
+            _ParallelCompletionEvents
+          >(
+            root: .composite(
+              id: _ParallelCompletionStates.root,
+              initial: _ParallelCompletionStates.p,
+              children: [
+                .parallel(
+                  id: _ParallelCompletionStates.p,
+                  completion: [.to(target: _ParallelCompletionStates.next)],
+                  children: [
+                    .composite(
+                      id: _ParallelCompletionStates.r1,
+                      initial: _ParallelCompletionStates.r1s1,
+                      children: [
+                        .composite(
+                          id: _ParallelCompletionStates.r1s1,
+                          on: {
+                            _ParallelCompletionEvents.toF1: .to(
+                              target: _ParallelCompletionStates.r1f1,
+                            ),
+                          },
+                        ),
+                        .finish(id: _ParallelCompletionStates.r1f1),
+                      ],
+                    ),
+                    .parallel(
+                      id: _ParallelCompletionStates.p2,
+                      children: [
+                        .composite(
+                          id: _ParallelCompletionStates.r3,
+                          initial: _ParallelCompletionStates.r3s1,
+                          children: [
+                            .composite(
+                              id: _ParallelCompletionStates.r3s1,
+                              on: {
+                                _ParallelCompletionEvents.toF3: .to(
+                                  target: _ParallelCompletionStates.r3f1,
+                                ),
+                              },
+                            ),
+                            .finish(id: _ParallelCompletionStates.r3f1),
+                          ],
+                        ),
+                        .composite(
+                          id: _ParallelCompletionStates.r4,
+                          initial: _ParallelCompletionStates.r4s1,
+                          children: [
+                            .composite(
+                              id: _ParallelCompletionStates.r4s1,
+                              on: {
+                                _ParallelCompletionEvents.toF4: .to(
+                                  target: _ParallelCompletionStates.r4f1,
+                                ),
+                              },
+                            ),
+                            .finish(id: _ParallelCompletionStates.r4f1),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: _ParallelCompletionStates.next),
+              ],
+            ),
+          );
+
+      final (machine, errors) = machineDef.compile();
+      expect(errors, isEmpty);
+      machine!.start();
+
+      // All active
+      expect(
+        machine.stateString,
+        contains('State(_ParallelCompletionStates.r1s1)'),
+      );
+      expect(
+        machine.stateString,
+        contains('State(_ParallelCompletionStates.r3s1)'),
+      );
+      expect(
+        machine.stateString,
+        contains('State(_ParallelCompletionStates.r4s1)'),
+      );
+
+      // 1. Move R1 to final. P1 not complete.
+      await machine.handle(_ParallelCompletionEvents.toF1);
+      expect(
+        machine.stateString,
+        contains('FinalState(_ParallelCompletionStates.r1f1)'),
+      );
+      expect(
+        machine.stateString,
+        contains('ParallelState(_ParallelCompletionStates.p)'),
+      );
+
+      // 2. Move R3 to final. P2 not complete, P1 not complete.
+      await machine.handle(_ParallelCompletionEvents.toF3);
+      expect(
+        machine.stateString,
+        contains('FinalState(_ParallelCompletionStates.r3f1)'),
+      );
+      expect(
+        machine.stateString,
+        contains('ParallelState(_ParallelCompletionStates.p2)'),
+      );
+      expect(
+        machine.stateString,
+        contains('ParallelState(_ParallelCompletionStates.p)'),
+      );
+
+      // 3. Move R4 to final. P2 completes! P1 completes!
+      await machine.handle(_ParallelCompletionEvents.toF4);
+
+      // Transition to next should have happened
+      expect(
+        machine.stateString,
+        contains('State(_ParallelCompletionStates.next)'),
+      );
+    });
+  });
+
   group('Completion action ordering and observer events', () {
     test(
       'targeting completion runs action after exit and before entry without onInternalTransition',
