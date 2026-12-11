@@ -7,8 +7,13 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:path/path.dart' as p;
 
 Future<void> main(List<String> args) async {
-  if (args.any((arg) => arg == '--help' || arg == '-h') || args.length > 1) {
-    stderr.writeln('Usage: dart list_api.dart [<path_to_output>]');
+  const usage = 'Usage: dart run tool/list_api.dart [<path_to_output>]';
+  if (args.any((arg) => arg == '--help' || arg == '-h')) {
+    stdout.writeln(usage);
+    return;
+  }
+  if (args.length > 1) {
+    stderr.writeln(usage);
     exitCode = 64;
     return;
   }
