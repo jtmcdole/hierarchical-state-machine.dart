@@ -338,7 +338,7 @@
 ```dart
   List<StateType> values;
 ```
-## Extension: `StateTypeExtension` on `HsmState<dynamic, dynamic>`
+## Extension: `StateTypeExtension` on `HsmState<S, E>`
 ### Fields / Accessors
 ```dart
   StateType get type;

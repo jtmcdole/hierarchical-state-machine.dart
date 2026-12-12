@@ -58,7 +58,7 @@ void main() {
         ],
       );
 
-      expect(state.children.first, isA<ChoiceBlueprint>());
+      expect(state.children.first, isA<ChoiceBlueprint<String, String>>());
     });
 
     test(
@@ -113,7 +113,7 @@ void main() {
 
         expect(machine, isNull);
         expect(errors, isNotEmpty);
-        expect(errors.first, isA<MissingStateError>());
+        expect(errors.first, isA<MissingStateError<String>>());
         expect(
           errors.first.message,
           contains('Missing state "missing" in initial state of state "root"'),

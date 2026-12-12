@@ -39,15 +39,14 @@ enum StateType {
 }
 
 /// Provides access to the [StateType] of an [HsmState].
-extension StateTypeExtension on HsmState {
+extension StateTypeExtension<S, E> on HsmState<S, E> {
   /// The specific type of this state.
   StateType get type => switch (this) {
-    FinalState _ => .finish,
-    ParallelState _ => .parallel,
-    State _ => .composite,
-    ChoiceState _ => .choice,
-    ForkState _ => .fork,
-    TerminateState _ => .terminate,
-    _ => throw StateError('Unknown state type $runtimeType'),
+    FinalState<S, E> _ => .finish,
+    ParallelState<S, E> _ => .parallel,
+    State<S, E> _ => .composite,
+    ChoiceState<S, E> _ => .choice,
+    ForkState<S, E> _ => .fork,
+    TerminateState<S, E> _ => .terminate,
   };
 }

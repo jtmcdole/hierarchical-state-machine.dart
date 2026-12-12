@@ -35,7 +35,7 @@ base class ParallelState<S, E> extends State<S, E> {
 
   @override
   String get stateString {
-    return '$this/(${_children.map((e) => e.stateString).join(',')})';
+    return '$this/(${[for (final child in _children) child.stateString].join(',')})';
   }
 
   @override

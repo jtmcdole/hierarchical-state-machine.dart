@@ -1,13 +1,13 @@
 part of 'machine.dart';
 
-/// Serialize a hierarchial state machine for storage.
+/// Serializes a hierarchical state machine for storage.
 class Serializer<S, E> {
   /// Serializes [hsm] to a string for offline storage.
   ///
   /// This call waits for the machine to be settled.
   ///
-  /// The [S], [E], and [D] data types are not known to this library and require
-  /// "toJson()" functions to serialize.
+  /// State IDs ([S]), events ([E]), and event payload data are not known to
+  /// this library and require "toJson()" functions to serialize.
   Future<String> encode(Machine<S, E> hsm) async {
     // Ensure we're settled
     await hsm.settled;
@@ -142,7 +142,7 @@ class Serializer<S, E> {
   }) async {
     if (hsm.isRunning) throw StateError('The machine is currently running');
 
-    final Map<String, Object?> snapshot = json.decode(source);
+    final snapshot = json.decode(source) as Map<String, Object?>;
 
     // 1. Integrity Check
     final currentFingerprint = await _calculateFingerprint(hsm);
@@ -161,7 +161,7 @@ class Serializer<S, E> {
 
     // 2. Hydrate Event Pool
     final eventPool = <int, EventData<E>>{};
-    if (snapshot['deferred'] case List differed) {
+    if (snapshot['deferred'] case final List<Object?> differed) {
       for (var event in differed) {
         if (event case {
           'id': int id,
@@ -182,7 +182,7 @@ class Serializer<S, E> {
     hsm._nextEventDataId = snapshot['nextEventId'] as int;
 
     // 3. Restore State Data
-    if (snapshot['states'] case List states) {
+    if (snapshot['states'] case final List<Object?> states) {
       for (final entry in states) {
         if (entry is! Map<String, Object?>) continue;
         final stateData = entry.cast<String, Object?>();
@@ -197,11 +197,13 @@ class Serializer<S, E> {
         if (state case State<S, E> composite) {
           composite.isActive = stateData['active'] == true;
           // Restore Deferred Queue
-          if (stateData['deferrals'] case List ids) {
+          if (stateData['deferrals'] case final List<Object?> ids) {
             state.deferredQueue.clear();
-            for (final int eventId in ids) {
-              if (eventPool[eventId] case var event?) {
-                state.deferredQueue.add(event);
+            for (final rawId in ids) {
+              if (rawId is int) {
+                if (eventPool[rawId] case var event?) {
+                  state.deferredQueue.add(event);
+                }
               }
             }
           }
