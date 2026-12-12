@@ -289,7 +289,7 @@ void main() {
         'Machine(ObsTest): queueing event Events.next data: null',
         'Machine(ObsTest): handling event Events.next data: null',
         'State(States.sub): handled event Events.next',
-        'State(States.sub): transition to FinalState(States.ending) (local)',
+        'State(States.sub): transition to FinalState(States.ending) (external)',
         'State(States.sub): exit',
         'FinalState(States.ending): enter',
         'FinalState(States.ending): exit',
