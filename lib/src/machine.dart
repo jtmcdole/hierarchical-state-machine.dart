@@ -202,16 +202,29 @@ final class Machine<S, E> {
   final Queue<_QueuedWork<E>> _eventQueue = Queue<_QueuedWork<E>>();
   StreamController<Machine<S, E>>? _settling;
 
-  /// A stream who's events represent times when the machine's work queue is
-  /// emptied.
+  /// A broadcast stream that emits this machine whenever the work queue empties.
+  ///
+  /// The stream closes once the machine is stopped or terminated and any active
+  /// handler finishes.
   Stream<Machine<S, E>> get onSettled {
+    // Only return an empty stream after a stopped machine has finished
+    // unwinding; while _handlingEvent is true, allocate _settling so callbacks
+    // like onTerminated or onMachineStopped can await settled cleanly.
+    if (_settling == null && _lifecycle == .stopped && !_handlingEvent) {
+      return const Stream.empty();
+    }
     _settling ??= StreamController<Machine<S, E>>.broadcast();
     return _settling!.stream;
   }
 
-  /// A future that completes when all events in the work queue are processed.
+  /// A future that completes when all queued events are processed.
+  ///
+  /// Resolves immediately when no handler is active and the machine is idle or
+  /// has been stopped or terminated.
   Future<void> get settled =>
-      _eventQueue.isEmpty ? Future.value() : onSettled.first;
+      (!_handlingEvent && (_eventQueue.isEmpty || _lifecycle == .stopped))
+      ? Future.value()
+      : onSettled.first;
 
   /// Returns a serializer for this machine.
   Serializer<S, E> get serializer => Serializer<S, E>();
@@ -287,7 +300,14 @@ final class Machine<S, E> {
 
     // Pop and dispatch one event per turn so transitions, deferred replays,
     // and re-entrant events run sequentially without interleaving.
-    _dispatchWork(_eventQueue.removeFirst());
+    try {
+      _dispatchWork(_eventQueue.removeFirst());
+    } catch (_) {
+      // Release the event lock and drain queued futures if an observer
+      // callback throws while reporting an error.
+      _finishEventLoop();
+      rethrow;
+    }
 
     if (!isRunning || _eventQueue.isEmpty) {
       return _finishEventLoop();
@@ -312,8 +332,8 @@ final class Machine<S, E> {
     // regions and replayed later. We can only "handle" the event once.
     if (eventData.handled) return;
 
-    observer.onEventHandling(this, eventData.event, eventData.data);
     try {
+      observer.onEventHandling(this, eventData.event, eventData.data);
       final (status, deferrals) = _root._handle(eventData);
       if (status == HandledStatus.deferred && deferrals != null) {
         completer.complete(true);
@@ -321,14 +341,19 @@ final class Machine<S, E> {
         completer.complete(status == HandledStatus.handled);
       }
     } catch (error, stackTrace) {
-      observer.onEventError(
-        this,
-        eventData.event,
-        eventData.data,
-        error,
-        stackTrace,
-      );
-      completer.completeError(error, stackTrace);
+      try {
+        observer.onEventError(
+          this,
+          eventData.event,
+          eventData.data,
+          error,
+          stackTrace,
+        );
+      } finally {
+        if (!completer.isCompleted) {
+          completer.completeError(error, stackTrace);
+        }
+      }
     }
   }
 

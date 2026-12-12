@@ -285,6 +285,42 @@ void main() {
       );
 
       test(
+        'reading settled right after stop inside an action or onMachineStopped does not throw',
+        () async {
+          Future<void>? settledFromAction;
+          Future<void>? settledFromStopped;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              on: {
+                'halt': .to(
+                  action: (_, _) {
+                    expect(machine.stop(), isTrue);
+                    settledFromAction = machine.settled;
+                  },
+                ),
+              },
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: _StopSettledObserver(
+              onStopped: (m) => settledFromStopped = m.settled,
+            ),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          expect(await machine.handle('halt'), isTrue);
+          await settledFromAction!.timeout(const Duration(seconds: 1));
+          await settledFromStopped!.timeout(const Duration(seconds: 1));
+          await machine.settled.timeout(const Duration(seconds: 1));
+          expect(machine.isRunning, isFalse);
+          expect(machine.isHandlingEvent, isFalse);
+        },
+      );
+
+      test(
         'stop called inside root entry during start skips onMachineStarted and settles',
         () async {
           final log = <String>[];
@@ -496,6 +532,230 @@ void main() {
           expect(() => machine.start(), throwsStateError);
           expect(machine.isHandlingEvent, isFalse);
           expect(await goFuture, isFalse);
+        },
+      );
+
+      test(
+        'settled waits for active event and follow-up events queued by its action',
+        () async {
+          final order = <String>[];
+          late Future<void> settledFuture;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              on: {
+                'e1': .to(
+                  action: (_, _) {
+                    settledFuture = machine.settled.then(
+                      (_) => order.add('settled'),
+                    );
+                    unawaited(machine.handle('e2'));
+                  },
+                ),
+                'e2': .to(action: (_, _) => order.add('e2')),
+              },
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          expect(await machine.handle('e1'), isTrue);
+          await settledFuture.timeout(const Duration(seconds: 1));
+          expect(order, ['e2', 'settled']);
+        },
+      );
+
+      test(
+        'settled grabbed during start completes promptly without queued events',
+        () async {
+          late Future<void> settledFuture;
+          var entered = false;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 's1',
+              children: [
+                .composite(
+                  id: 's1',
+                  entry: () {
+                    expect(machine.isHandlingEvent, isTrue);
+                    settledFuture = machine.settled;
+                    entered = true;
+                  },
+                ),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          expect(entered, isTrue);
+          expect(machine.isHandlingEvent, isFalse);
+          await settledFuture.timeout(const Duration(seconds: 1));
+        },
+      );
+
+      test(
+        'settled grabbed during start waits for follow-up events queued by later entry',
+        () async {
+          final order = <String>[];
+          late Future<void> settledFuture;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 's1',
+              children: [
+                .composite(
+                  id: 's1',
+                  initial: 's1_a',
+                  entry: () {
+                    order.add('s1:enter');
+                    settledFuture = machine.settled.then(
+                      (_) => order.add('settled'),
+                    );
+                  },
+                  on: {
+                    'go1': .to(
+                      action: (_, _) {
+                        order.add('go1');
+                        unawaited(machine.handle('go2'));
+                      },
+                    ),
+                    'go2': .to(action: (_, _) => order.add('go2')),
+                  },
+                  children: [
+                    .composite(
+                      id: 's1_a',
+                      entry: () {
+                        order.add('s1_a:enter');
+                        unawaited(machine.handle('go1'));
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(
+            observer: const TestPrintObserver(),
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          await settledFuture.timeout(const Duration(seconds: 1));
+          expect(order, ['s1:enter', 's1_a:enter', 'go1', 'go2', 'settled']);
+        },
+      );
+
+      test(
+        'throwing observer.onEventHandling completes error and does not wedge event loop',
+        () async {
+          final observer = _ThrowingObserver()..throwOnHandling = true;
+          machineDef = MachineBlueprint(
+            root: .composite(id: 'root', on: {'ping': .to()}),
+          );
+          final (compiled, errors) = machineDef.compile(observer: observer);
+          expect(errors, isEmpty);
+          machine = compiled!..start();
+
+          await expectLater(
+            machine.handle('ping'),
+            throwsA(
+              isA<StateError>().having(
+                (e) => e.message,
+                'message',
+                'onEventHandling boom',
+              ),
+            ),
+          );
+          await machine.settled.timeout(const Duration(seconds: 1));
+          expect(machine.isHandlingEvent, isFalse);
+
+          observer.throwOnHandling = false;
+          expect(
+            await machine.handle('ping').timeout(const Duration(seconds: 1)),
+            isTrue,
+          );
+          expect(machine.isHandlingEvent, isFalse);
+        },
+      );
+
+      test(
+        'throwing observer.onEventError completes handle error and does not wedge event loop',
+        () async {
+          final observer = _ThrowingObserver()..throwOnError = true;
+          late Future<bool> queuedFuture;
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              on: {
+                'boom': .to(
+                  action: (_, _) {
+                    queuedFuture = machine.handle('ping');
+                    throw StateError('action boom');
+                  },
+                ),
+                'ping': .to(),
+              },
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(observer: observer);
+          expect(errors, isEmpty);
+          machine = compiled!..start();
+
+          final zoneErrors = <Object>[];
+          final boomError = Completer<Object>();
+          runZonedGuarded(() {
+            unawaited(
+              machine
+                  .handle('boom')
+                  .then<void>(
+                    (_) {},
+                    onError: (Object error) => boomError.complete(error),
+                  ),
+            );
+          }, (error, _) => zoneErrors.add(error));
+
+          expect(
+            await boomError.future.timeout(const Duration(seconds: 1)),
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'action boom',
+            ),
+          );
+          expect(
+            await queuedFuture.timeout(const Duration(seconds: 1)),
+            isFalse,
+          );
+          await machine.settled.timeout(const Duration(seconds: 1));
+          expect(machine.isHandlingEvent, isFalse);
+          expect(
+            zoneErrors,
+            contains(
+              isA<StateError>().having(
+                (e) => e.message,
+                'message',
+                'onEventError boom',
+              ),
+            ),
+          );
+
+          observer.throwOnError = false;
+          expect(
+            await machine.handle('ping').timeout(const Duration(seconds: 1)),
+            isTrue,
+          );
+          expect(machine.isHandlingEvent, isFalse);
         },
       );
 
@@ -1121,4 +1381,42 @@ final class _LifecycleRecorder extends MachineObserver<String, String> {
   @override
   void onStateExit(HsmState<String, String> state) =>
       events.add('exit:${state.id}');
+}
+
+final class _StopSettledObserver extends MachineObserver<String, String> {
+  final void Function(Machine<String, String>) onStopped;
+
+  const _StopSettledObserver({required this.onStopped});
+
+  @override
+  void onMachineStopped(Machine<String, String> machine) => onStopped(machine);
+}
+
+final class _ThrowingObserver extends MachineObserver<String, String> {
+  bool throwOnHandling = false;
+  bool throwOnError = false;
+
+  @override
+  void onEventHandling(
+    Machine<String, String> machine,
+    String event,
+    Object? data,
+  ) {
+    if (throwOnHandling) {
+      throw StateError('onEventHandling boom');
+    }
+  }
+
+  @override
+  void onEventError(
+    Machine<String, String> machine,
+    String event,
+    Object? data,
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    if (throwOnError) {
+      throw StateError('onEventError boom');
+    }
+  }
 }
