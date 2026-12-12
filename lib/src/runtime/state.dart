@@ -204,34 +204,50 @@ base class State<S, E> extends BaseState<S, E> {
     }
     _completionDispatched = true;
 
-    for (final handler in completionHandlers) {
-      final guardPassed = handler.guard?.call() ?? true;
-      // A completion guard can stop the machine; abort before transitioning.
-      if (!hsm.isRunning || !isActive) return;
-      if (!guardPassed) continue;
-
+    if (_findMatchingCompletion() case (final handler, final resolution)) {
       final target = handler.target;
       final action = handler.action;
       if (target == null) {
         hsm._notifyInternalTransition(this, null, null);
         action?.call();
-        // First matching completion handler wins, but this state stays
-        // completed and must still notify an enclosing ParallelState or halt
-        // root below.
-        break;
+      } else {
+        _executeResolvedTransition(
+          target,
+          resolution!,
+          kind: handler.kind,
+          action: action == null ? null : (_, _) => action(),
+          history: handler.history,
+          lca: handler.lca,
+        );
+        return;
       }
-      _transition(
-        target,
-        kind: handler.kind,
-        action: action == null ? null : (_, _) => action(),
-        history: handler.history,
-        lca: handler.lca,
-      );
-      // First matching completion handler wins.
-      return;
     }
 
     _propagateOrHaltCompletion();
+  }
+
+  (CompletionHandler<S, E>, _JunctionResolution<S, E>?)?
+  _findMatchingCompletion() {
+    for (final handler in completionHandlers) {
+      final guardPassed = handler.guard?.call() ?? true;
+      // A completion guard can stop the machine; abort before transitioning.
+      if (!hsm.isRunning || !isActive) return null;
+      if (!guardPassed) continue;
+
+      final target = handler.target;
+      if (target == null) return (handler, null);
+
+      final resolution = _resolveStaticTransition(
+        this,
+        target,
+        handler.kind,
+        handler.history,
+        null,
+      );
+      if (!hsm.isRunning || !isActive) return null;
+      if (resolution != null) return (handler, resolution);
+    }
+    return null;
   }
 
   void _propagateOrHaltCompletion() {
@@ -304,9 +320,13 @@ base class State<S, E> extends BaseState<S, E> {
 
   _SelectionResult<S, E> _selectOwnTransition(EventData<E> eventData) {
     if (handlers[eventData.event] case final eventHandlers?) {
-      final handler = _findMatchingHandler(eventHandlers, eventData);
-      if (handler != null) {
-        return _TransitionSelection([_SelectedTransition(this, handler)]);
+      if (_findMatchingHandler(eventHandlers, eventData) case (
+        final handler,
+        final resolution,
+      )) {
+        return _TransitionSelection([
+          _SelectedTransition(this, handler, resolution),
+        ]);
       }
       if (!hsm.isRunning) return const _UnhandledSelection();
     }
@@ -317,7 +337,7 @@ base class State<S, E> extends BaseState<S, E> {
     return const _UnhandledSelection();
   }
 
-  EventHandler<S, E>? _findMatchingHandler(
+  (EventHandler<S, E>, _JunctionResolution<S, E>)? _findMatchingHandler(
     List<EventHandler<S, E>> eventHandlers,
     EventData<E> eventData,
   ) {
@@ -326,7 +346,23 @@ base class State<S, E> extends BaseState<S, E> {
           handler.guard?.call(eventData.event, eventData.data) ?? true;
       // Abort if the guard stopped or terminated the machine.
       if (!hsm.isRunning) return null;
-      if (guardPassed) return handler;
+      if (!guardPassed) continue;
+
+      final target = handler.target;
+      if (target == null) {
+        return (handler, const _JunctionResolution());
+      }
+      final resolution = _resolveStaticTransition(
+        this,
+        target,
+        handler.kind,
+        handler.history,
+        eventData,
+      );
+      if (!hsm.isRunning) return null;
+      if (resolution != null) {
+        return (handler, resolution);
+      }
     }
     return null;
   }
@@ -335,13 +371,18 @@ base class State<S, E> extends BaseState<S, E> {
     List<EventHandler<S, E>> eventHandlers,
     EventData<E> eventData,
   ) {
-    final handler = _findMatchingHandler(eventHandlers, eventData);
-    if (handler == null) return false;
-    _fireHandler(handler, eventData);
+    final match = _findMatchingHandler(eventHandlers, eventData);
+    if (match == null) return false;
+    final (handler, resolution) = match;
+    _fireHandler(handler, eventData, resolution);
     return true;
   }
 
-  void _fireHandler(EventHandler<S, E> handler, EventData<E> eventData) {
+  void _fireHandler(
+    EventHandler<S, E> handler,
+    EventData<E> eventData,
+    _JunctionResolution<S, E> resolution,
+  ) {
     eventData.handled = true;
     hsm._notifyEventHandled(this, eventData.event, eventData.data);
 
@@ -353,8 +394,9 @@ base class State<S, E> extends BaseState<S, E> {
       return;
     }
 
-    _transition(
+    _executeResolvedTransition(
       target,
+      resolution,
       kind: handler.kind,
       eventData: eventData,
       action: handler.action,
@@ -476,21 +518,37 @@ base class State<S, E> extends BaseState<S, E> {
       final passed = handler.guard?.call() ?? true;
       if (!_isCurrentGeneration(gen)) return;
       if (!passed) continue;
-      _fireAfterHandler(handler);
+
+      final target = handler.target;
+      if (target == null) {
+        hsm._notifyInternalTransition(this, null, null);
+        handler.action?.call();
+        return;
+      }
+      final resolution = _resolveStaticTransition(
+        this,
+        target,
+        handler.kind,
+        handler.history,
+        null,
+      );
+      if (!_isCurrentGeneration(gen)) return;
+      if (resolution == null) continue;
+
+      _fireAfterHandler(handler, target, resolution);
       return;
     }
   }
 
-  void _fireAfterHandler(AfterHandler<S, E> handler) {
-    final target = handler.target;
-    if (target == null) {
-      hsm._notifyInternalTransition(this, null, null);
-      handler.action?.call();
-      return;
-    }
+  void _fireAfterHandler(
+    AfterHandler<S, E> handler,
+    BaseState<S, E> target,
+    _JunctionResolution<S, E> resolution,
+  ) {
     final action = handler.action;
-    _transition(
+    _executeResolvedTransition(
       target,
+      resolution,
       kind: handler.kind,
       action: action != null ? (_, _) => action() : null,
       history: handler.history,
@@ -620,12 +678,10 @@ base class State<S, E> extends BaseState<S, E> {
       .none => null,
     };
     if (historyDefault case (final target, final action)) {
-      hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
-      _transition(
+      _enterChildTarget(
         target,
         eventData: eventData,
         action: action != null ? (_, _) => action() : null,
-        lca: this,
       );
       return;
     }
@@ -633,12 +689,10 @@ base class State<S, E> extends BaseState<S, E> {
     // Step 4: Fall back to initialState for default entry or when history
     // was requested on a state with no recorded history or matching default.
     if (initialState case final target?) {
-      hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
-      _transition(
+      _enterChildTarget(
         target,
         eventData: eventData,
         action: _handleInitialAction,
-        lca: this,
       );
       return;
     }
@@ -647,6 +701,42 @@ base class State<S, E> extends BaseState<S, E> {
     if (isSimple && isActive) {
       hsm._enqueueCompletion(this);
     }
+  }
+
+  void _enterChildTarget(
+    BaseState<S, E> target, {
+    EventData<E>? eventData,
+    ActionFunction<E?, Object?>? action,
+  }) {
+    if (target is JunctionState<S, E>) {
+      if (hsm._pendingJunctionChains?.remove(target) case final chain?) {
+        hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
+        _executeJunctionChain(
+          this,
+          chain,
+          kind: .local,
+          eventData: eventData,
+          action: action,
+        );
+        return;
+      }
+      final resolution = target._resolveStaticChain(eventData);
+      if (resolution == null || !hsm.isRunning) return;
+      hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
+      _runWithJunctionResolution(
+        resolution,
+        () => _executeJunctionChain(
+          this,
+          resolution.directChain!,
+          kind: .local,
+          eventData: eventData,
+          action: action,
+        ),
+      );
+      return;
+    }
+    hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
+    _transition(target, eventData: eventData, action: action, lca: this);
   }
 
   /// Patches [ActionFunction] to [onInitialState].
@@ -658,8 +748,22 @@ base class State<S, E> extends BaseState<S, E> {
 final class _SelectedTransition<S, E> {
   final State<S, E> source;
   final EventHandler<S, E> handler;
+  final _JunctionResolution<S, E> resolution;
 
-  const _SelectedTransition(this.source, this.handler);
+  const _SelectedTransition(this.source, this.handler, this.resolution);
+
+  BaseState<S, E>? get effectiveTarget =>
+      resolution.directChain?.last.target ?? handler.target;
+
+  HistoryType get effectiveHistory =>
+      resolution.directChain?.last.history ?? handler.history;
+
+  (TransitionKind, BaseState<S, E>?) effectiveGeometry() {
+    if (resolution.directChain case final chain?) {
+      return source._compoundJunctionGeometry(source, chain, handler.kind);
+    }
+    return (handler.kind, handler.lca);
+  }
 }
 
 sealed class _SelectionResult<S, E> {

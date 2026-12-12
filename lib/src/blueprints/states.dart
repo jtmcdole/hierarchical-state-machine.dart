@@ -56,6 +56,14 @@ sealed class BasicBlueprint<S, E> {
     List<TransitionBlueprint<S, E>> options,
   }) = ChoiceBlueprint;
 
+  /// A static conditional pseudostate that chains transition segments and
+  /// evaluates outgoing guards before the source state exits.
+  const factory BasicBlueprint.junction({
+    required S id,
+    List<TransitionBlueprint<S, E>> transitions,
+    DefaultTransitionBlueprint<S, E>? defaultTransition,
+  }) = JunctionBlueprint;
+
   /// A pseudostate that splits a transition into multiple simultaneous paths
   /// targeting different regions of a [ParallelBlueprint].
   ///
@@ -110,6 +118,14 @@ extension BasicBlueprintHelpers<S, E> on BasicBlueprint<S, E> {
   /// Throws a [TypeError] if this blueprint is not a [ChoiceBlueprint].
   ChoiceBlueprint<S, E> get asChoice => this as ChoiceBlueprint<S, E>;
 
+  /// Returns `true` if this blueprint is a [JunctionBlueprint].
+  bool get isJunction => this is JunctionBlueprint<S, E>;
+
+  /// Casts this blueprint to a [JunctionBlueprint].
+  ///
+  /// Throws a [TypeError] if this blueprint is not a [JunctionBlueprint].
+  JunctionBlueprint<S, E> get asJunction => this as JunctionBlueprint<S, E>;
+
   /// Returns `true` if this blueprint is a [ForkBlueprint].
   bool get isFork => this is ForkBlueprint<S, E>;
 
@@ -141,6 +157,7 @@ extension BasicBlueprintHelpers<S, E> on BasicBlueprint<S, E> {
       CompositeBlueprint<S, E>(:final children) => children,
       ParallelBlueprint<S, E>(:final children) => children,
       ChoiceBlueprint<S, E>() ||
+      JunctionBlueprint<S, E>() ||
       ForkBlueprint<S, E>() ||
       FinalBlueprint<S, E>() ||
       TerminateBlueprint<S, E>() => null,
@@ -185,6 +202,7 @@ extension BasicBlueprintHelpers<S, E> on BasicBlueprint<S, E> {
           return parallel.copyWith(children: updated);
         }
       case ChoiceBlueprint<S, E>() ||
+          JunctionBlueprint<S, E>() ||
           ForkBlueprint<S, E>() ||
           FinalBlueprint<S, E>() ||
           TerminateBlueprint<S, E>():
@@ -359,6 +377,30 @@ final class ChoiceBlueprint<S, E> extends BasicBlueprint<S, E> {
   });
 }
 
+/// A static conditional pseudostate that chains transition segments and
+/// evaluates outgoing guards before the source state exits.
+///
+/// Unlike [ChoiceBlueprint], which evaluates guards dynamically after the
+/// source state exits, a junction's outgoing guards are evaluated statically
+/// before any state exits. If no branch leads to a valid target state
+/// configuration, the entire incoming compound transition is disabled.
+final class JunctionBlueprint<S, E> extends BasicBlueprint<S, E> {
+  /// Guarded or unguarded outgoing transition branches evaluated in declaration
+  /// order.
+  final List<TransitionBlueprint<S, E>> transitions;
+
+  /// Optional fallback (`[else]`) transition tried only when all non-default
+  /// branch guards evaluate to `false`.
+  final DefaultTransitionBlueprint<S, E>? defaultTransition;
+
+  /// Creates a new [JunctionBlueprint].
+  const JunctionBlueprint({
+    required super.id,
+    this.transitions = const [],
+    this.defaultTransition,
+  });
+}
+
 /// A pseudostate that splits a transition into multiple simultaneous paths
 /// targeting different regions of a [ParallelBlueprint].
 ///
@@ -489,6 +531,28 @@ extension ChoiceBlueprintX<S, E> on ChoiceBlueprint<S, E> {
       id: id ?? this.id,
       defaultTransition: defaultTransition ?? this.defaultTransition,
       options: options ?? this.options,
+    );
+  }
+}
+
+/// Extension to provide [copyWith] for [JunctionBlueprint].
+extension JunctionBlueprintX<S, E> on JunctionBlueprint<S, E> {
+  /// Creates a copy of this [JunctionBlueprint] with the specified fields
+  /// replaced.
+  ///
+  /// Nullable fields use a Record with a named `to` field to allow setting
+  /// the field to `null`.
+  JunctionBlueprint<S, E> copyWith({
+    S? id,
+    List<TransitionBlueprint<S, E>>? transitions,
+    ({DefaultTransitionBlueprint<S, E>? to})? defaultTransition,
+  }) {
+    return JunctionBlueprint(
+      id: id ?? this.id,
+      transitions: transitions ?? this.transitions,
+      defaultTransition: defaultTransition != null
+          ? defaultTransition.to
+          : this.defaultTransition,
     );
   }
 }

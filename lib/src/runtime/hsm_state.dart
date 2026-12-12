@@ -28,6 +28,9 @@ enum StateType {
   /// A pseudostate that chooses a transition based on guards.
   choice,
 
+  /// A static conditional pseudostate that evaluates guards before source exit.
+  junction,
+
   /// A pseudostate that splits a transition into multiple simultaneous paths.
   fork,
 
@@ -46,6 +49,7 @@ extension StateTypeExtension<S, E> on HsmState<S, E> {
     ParallelState<S, E> _ => .parallel,
     State<S, E> _ => .composite,
     ChoiceState<S, E> _ => .choice,
+    JunctionState<S, E> _ => .junction,
     ForkState<S, E> _ => .fork,
     TerminateState<S, E> _ => .terminate,
   };
