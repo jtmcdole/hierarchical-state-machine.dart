@@ -1,4 +1,5 @@
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
+import 'package:hierarchical_state_machine/src/machine.dart' show State;
 import 'package:test/test.dart';
 
 enum _FinalEvents { next, stop, leave, resumeShallow, resumeDeep }
@@ -994,5 +995,97 @@ void main() {
         expect(machine.getState('done')!.isActive, isTrue);
       },
     );
+
+    test(
+      'FinalState never records itself in parent history and preserves untouched inner composite history',
+      () async {
+        HsmState<String, String>? historyDuringFinalEnter;
+        late Machine<String, String> machine;
+
+        final observer = _FinalEnterObserver(
+          finalId: 'outer_final',
+          onFinalEnter: () {
+            final outer = machine.getState('outer') as State<String, String>;
+            historyDuringFinalEnter = outer.history;
+          },
+        );
+
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'outer',
+            children: [
+              .composite(
+                id: 'outer',
+                initial: 'inner',
+                completion: [.to(target: 'outside')],
+                children: [
+                  .composite(
+                    id: 'inner',
+                    initial: 'inner_a',
+                    children: [
+                      .composite(
+                        id: 'inner_a',
+                        on: {'step': .to(target: 'inner_b')},
+                      ),
+                      .composite(
+                        id: 'inner_b',
+                        on: {'finish': .to(target: 'outer_final')},
+                      ),
+                    ],
+                  ),
+                  .finish(id: 'outer_final'),
+                ],
+              ),
+              .composite(
+                id: 'outside',
+                on: {
+                  'resume_outer': .to(target: 'outer', history: .shallow),
+                  'resume_inner': .to(target: 'inner', history: .shallow),
+                },
+              ),
+            ],
+          ),
+        );
+
+        final (compiled, errors) = blueprint.compile(observer: observer);
+        expect(errors, isEmpty);
+        machine = compiled!;
+        machine.start();
+
+        await machine.handle('step');
+        expect(machine.getState('inner_b')!.isActive, isTrue);
+
+        await machine.handle('finish');
+        expect(machine.getState('outside')!.isActive, isTrue);
+
+        // During FinalState entry, outer.history must not have been overwritten
+        // with outer_final.
+        expect(historyDuringFinalEnter?.id, isNot('outer_final'));
+
+        final outer = machine.getState('outer') as State<String, String>;
+        final inner = machine.getState('inner') as State<String, String>;
+        expect(outer.history, isNull);
+        expect(inner.history?.id, 'inner_b');
+
+        // Re-entering inner directly with shallow history restores inner_b!
+        await machine.handle('resume_inner');
+        expect(machine.getState('inner_b')!.isActive, isTrue);
+      },
+    );
   });
+}
+
+final class _FinalEnterObserver extends MachineObserver<String, String> {
+  final String finalId;
+  final void Function() onFinalEnter;
+
+  _FinalEnterObserver({required this.finalId, required this.onFinalEnter});
+
+  @override
+  void onStateEnter(HsmState<String, String> state) {
+    if (state.id == finalId) {
+      onFinalEnter();
+    }
+  }
 }

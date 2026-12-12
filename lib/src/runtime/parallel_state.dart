@@ -102,26 +102,31 @@ final class ParallelState<S, E> extends State<S, E> {
   }
 
   @override
-  void _exit() {
-    if (!isActive) return;
+  void _exit({Set<EventData<E>>? released}) {
+    if (!isActive || _exiting) return;
     // Increment generation before exiting regions so any in-flight entry or
     // dispatch loop on the call stack sees the interruption immediately.
     _entryGeneration++;
     for (final child in _children) {
       if (child.isActive) {
-        child._exit();
+        child._exit(released: released);
       }
     }
-    // Re-check isActive in case a region's onExit called stop() and already
-    // exited and cleared this parallel state.
-    if (!isActive) return;
+    // Re-check in case a region's onExit called stop() and already exited and
+    // cleared this parallel state.
+    if (!isActive || _exiting) return;
 
-    if (parent?.active == this) {
-      parent?._active = null;
+    _exiting = true;
+    try {
+      hsm._notifyStateExit(this);
+      onExit?.call();
+    } finally {
+      if (parent?.active == this) {
+        parent?._active = null;
+      }
+      isActive = false;
+      _exiting = false;
     }
-    isActive = false;
-    hsm._notifyStateExit(this);
-    onExit?.call();
   }
 
   @override

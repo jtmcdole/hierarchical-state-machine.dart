@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:hierarchical_state_machine/src/machine.dart'; // For internal verification
 import 'package:test/test.dart';
 
@@ -322,5 +324,156 @@ void main() {
       // records should have 11 (from A transition action) then 1 (from B replaying deferred event)
       expect(records, [11, 1]);
     });
+
+    test(
+      'replayed deferred event throwing reports to observer without uncaught Zone error',
+      () async {
+        final observedErrors = <Object>[];
+        final uncaughtErrors = <Object>[];
+
+        await runZonedGuarded(
+          () async {
+            final observer = _ErrorCapturingObserver(observedErrors);
+            final blueprint = MachineBlueprint<String, String>(
+              root: .composite(
+                id: 'root',
+                initial: 'a',
+                children: [
+                  .composite(
+                    id: 'a',
+                    defer: {'boom'},
+                    on: {'leave': .to(target: 'b')},
+                  ),
+                  .composite(
+                    id: 'b',
+                    on: {
+                      'boom': .to(
+                        action: (_, _) => throw StateError('replay boom'),
+                      ),
+                    },
+                  ),
+                ],
+              ),
+            );
+
+            final (machine, errors) = blueprint.compile(observer: observer);
+            expect(errors, isEmpty);
+            machine!.start();
+
+            expect(await machine.handle('boom'), isTrue);
+            expect(await machine.handle('leave'), isTrue);
+            await machine.settled;
+          },
+          (error, _) {
+            uncaughtErrors.add(error);
+          },
+        );
+
+        expect(uncaughtErrors, isEmpty);
+        expect(observedErrors, hasLength(1));
+        expect(observedErrors.single, isA<StateError>());
+      },
+    );
+
+    test(
+      'preserves FIFO order when exiting multiple nested deferring states',
+      () async {
+        final handled = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'parent',
+            children: [
+              .composite(
+                id: 'parent',
+                initial: 'child',
+                defer: {'e2'},
+                on: {'leave': .to(target: 'target')},
+                children: [
+                  .composite(id: 'child', defer: {'e1'}),
+                ],
+              ),
+              .composite(
+                id: 'target',
+                on: {
+                  'e1': .to(action: (_, _) => handled.add('e1')),
+                  'e2': .to(action: (_, _) => handled.add('e2')),
+                },
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        await machine.handle('e1');
+        await machine.handle('e2');
+        await machine.handle('leave');
+        await machine.settled;
+
+        expect(handled, ['e1', 'e2']);
+      },
+    );
+
+    test(
+      'preserves deduplicated FIFO order across exiting parallel regions',
+      () async {
+        final handled = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                on: {'leave': .to(target: 'target')},
+                children: [
+                  .composite(id: 'r1', defer: {'e1', 'shared'}),
+                  .composite(id: 'r2', defer: {'e2', 'shared'}),
+                ],
+              ),
+              .composite(
+                id: 'target',
+                on: {
+                  'e1': .to(action: (_, _) => handled.add('e1')),
+                  'e2': .to(action: (_, _) => handled.add('e2')),
+                  'shared': .to(action: (_, _) => handled.add('shared')),
+                },
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        await machine.handle('e1');
+        await machine.handle('shared');
+        await machine.handle('e2');
+        await machine.handle('leave');
+        await machine.settled;
+
+        expect(handled, ['e1', 'shared', 'e2']);
+      },
+    );
   });
+}
+
+final class _ErrorCapturingObserver extends MachineObserver<String, String> {
+  final List<Object> errors;
+  _ErrorCapturingObserver(this.errors);
+
+  @override
+  void onEventError(
+    Machine<String, String> machine,
+    String event,
+    Object? data,
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    errors.add(error);
+  }
 }

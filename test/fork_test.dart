@@ -1542,5 +1542,64 @@ void main() {
         ]);
       },
     );
+
+    test(
+      'stop() inside observer.onStateEnter for ForkState trips debug assertion',
+      () async {
+        late Machine<String, String> machine;
+        final observer = _ForkStopObserver(
+          forkId: 'f',
+          onStop: () => machine.stop(),
+        );
+
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'idle',
+            children: [
+              .composite(
+                id: 'idle',
+                on: {'go': .to(target: 'f')},
+              ),
+              .fork(
+                id: 'f',
+                transitions: [
+                  .to(target: 'r1'),
+                  .to(target: 'r2'),
+                ],
+              ),
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(id: 'r1'),
+                  .composite(id: 'r2'),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (compiled, errors) = blueprint.compile(observer: observer);
+        expect(errors, isEmpty);
+        machine = compiled!;
+        machine.start();
+
+        await expectLater(machine.handle('go'), throwsA(isA<AssertionError>()));
+      },
+    );
   });
+}
+
+final class _ForkStopObserver extends MachineObserver<String, String> {
+  final String forkId;
+  final void Function() onStop;
+
+  _ForkStopObserver({required this.forkId, required this.onStop});
+
+  @override
+  void onStateEnter(HsmState<String, String> state) {
+    if (state.id == forkId) {
+      onStop();
+    }
+  }
 }
