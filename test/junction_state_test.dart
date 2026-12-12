@@ -1534,5 +1534,90 @@ void main() {
         expect(m2.getState('fallback')!.isActive, isFalse);
       },
     );
+
+    test('local downward reopen into an emptied ParallelState runs static '
+        'lookahead on inactive sibling initial junctions', () async {
+      var allowR2 = true;
+      var j2Checks = 0;
+
+      final bp = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          initial: 'outerP',
+          children: [
+            .parallel(
+              id: 'outerP',
+              children: [
+                .parallel(
+                  id: 'innerP',
+                  on: {'reopen': .to(target: 'r1', kind: .local)},
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'r1a',
+                      children: [
+                        .composite(
+                          id: 'r1a',
+                          on: {
+                            'empty_inner': .to(target: 'outerP', kind: .local),
+                          },
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'j2',
+                      children: [
+                        .junction(
+                          id: 'j2',
+                          transitions: [
+                            .to(
+                              target: 'r2a',
+                              guard: (_, _) {
+                                j2Checks++;
+                                return allowR2;
+                              },
+                            ),
+                          ],
+                        ),
+                        .composite(id: 'r2a'),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: 'outerR2'),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final (machine, errors) = bp.compile();
+      expect(errors, isEmpty);
+      machine!.start();
+
+      // Empty innerP via upward .local to outerP.
+      expect(await machine.handle('empty_inner'), isTrue);
+      expect(machine.getState('innerP')!.isActive, isTrue);
+      expect(machine.getState('r1')!.isActive, isFalse);
+      expect(machine.getState('r2')!.isActive, isFalse);
+
+      // Failing initial junction on inactive sibling r2 disables reopen.
+      allowR2 = false;
+      j2Checks = 0;
+      expect(await machine.handle('reopen'), isFalse);
+      expect(j2Checks, 1);
+      expect(machine.getState('innerP')!.isActive, isTrue);
+      expect(machine.getState('r1')!.isActive, isFalse);
+      expect(machine.getState('r2')!.isActive, isFalse);
+
+      // Passing guard re-enters both r1 and r2 while evaluating j2 once.
+      allowR2 = true;
+      j2Checks = 0;
+      expect(await machine.handle('reopen'), isTrue);
+      expect(j2Checks, 1);
+      expect(machine.getState('r1a')!.isActive, isTrue);
+      expect(machine.getState('r2a')!.isActive, isTrue);
+    });
   });
 }

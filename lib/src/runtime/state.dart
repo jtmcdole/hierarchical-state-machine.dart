@@ -461,17 +461,21 @@ base class State<S, E> extends BaseState<S, E> {
       hsm._notifyStateExit(this);
       onExit?.call();
     } finally {
-      if (parent?.active == this) {
-        parent?._active = null;
-      }
-      isActive = false;
-      _exiting = false;
-      _regionCompleted = false;
-      _completionDispatched = false;
-      _activityCompleted = true;
+      _resetOnExit();
     }
 
     _collectReleasedDeferrals(released);
+  }
+
+  void _resetOnExit() {
+    if (parent?.active == this) {
+      parent?._active = null;
+    }
+    isActive = false;
+    _exiting = false;
+    _regionCompleted = false;
+    _completionDispatched = false;
+    _activityCompleted = true;
   }
 
   void _startActivity() {

@@ -2215,6 +2215,95 @@ void main() {
         });
 
         test(
+          'earlier intra-region transition blocks emptied nested ParallelState '
+          'reopen whose inactive sibling initial junction escapes outer parallel',
+          () async {
+            var escapeOnReopen = false;
+            final bp = MachineBlueprint<String, String>(
+              root: .composite(
+                id: 'root',
+                initial: 'outerP',
+                children: [
+                  .parallel(
+                    id: 'outerP',
+                    children: [
+                      .composite(
+                        id: 'outerR1',
+                        initial: 'a1',
+                        children: [
+                          .composite(
+                            id: 'a1',
+                            on: {'go': .to(target: 'a2')},
+                          ),
+                          .composite(id: 'a2'),
+                        ],
+                      ),
+                      .parallel(
+                        id: 'innerP',
+                        on: {'go': .to(target: 'r1', kind: .local)},
+                        children: [
+                          .composite(
+                            id: 'r1',
+                            initial: 'r1a',
+                            children: [
+                              .composite(
+                                id: 'r1a',
+                                on: {
+                                  'empty_inner': .to(
+                                    target: 'outerP',
+                                    kind: .local,
+                                  ),
+                                },
+                              ),
+                            ],
+                          ),
+                          .composite(
+                            id: 'r2',
+                            initial: 'j_escape',
+                            children: [
+                              .junction(
+                                id: 'j_escape',
+                                transitions: [
+                                  .to(
+                                    target: 'outside',
+                                    guard: (_, _) => escapeOnReopen,
+                                  ),
+                                  .to(target: 'r2a'),
+                                ],
+                              ),
+                              .composite(id: 'r2a'),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  .composite(id: 'outside'),
+                ],
+              ),
+            );
+
+            final (machine, errors) = bp.compile();
+            expect(errors, isEmpty);
+            machine!.start();
+
+            expect(await machine.handle('empty_inner'), isTrue);
+            expect(machine.getState('innerP')!.isActive, isTrue);
+            expect(machine.getState('r1')!.isActive, isFalse);
+            expect(machine.getState('r2')!.isActive, isFalse);
+
+            escapeOnReopen = true;
+            expect(await machine.handle('go'), isTrue);
+            expect(machine.getState('outerP')!.isActive, isTrue);
+            expect(machine.getState('a2')!.isActive, isTrue);
+            expect(machine.getState('innerP')!.isActive, isTrue);
+            expect(machine.getState('r1')!.isActive, isFalse);
+            expect(machine.getState('r2')!.isActive, isFalse);
+            expect(machine.getState('outside')!.isActive, isFalse);
+          },
+        );
+
+        test(
           'stop() isolates throwing onExit so sibling regions and ancestors '
           'exit cleanly, cancels timers and tokens, and notifies stop/settled',
           () {

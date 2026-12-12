@@ -267,18 +267,16 @@ final class ParallelState<S, E> extends State<S, E> {
       hsm._notifyStateExit(this);
       onExit?.call();
     } finally {
-      if (parent?.active == this) {
-        parent?._active = null;
-      }
-      isActive = false;
-      _exiting = false;
-      _regionCompleted = false;
-      _completionDispatched = false;
-      _activityCompleted = true;
-      _clearJoins();
+      _resetOnExit();
     }
 
     _collectReleasedDeferrals(released);
+  }
+
+  @override
+  void _resetOnExit() {
+    super._resetOnExit();
+    _clearJoins();
   }
 
   @override

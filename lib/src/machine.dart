@@ -188,21 +188,7 @@ final class Machine<S, E> {
         runIsolated(onExit);
       }
     } finally {
-      _resetStateOnStop(state);
-    }
-  }
-
-  void _resetStateOnStop(State<S, E> state) {
-    if (state.parent?.active == state) {
-      state.parent?._active = null;
-    }
-    state.isActive = false;
-    state._exiting = false;
-    state._regionCompleted = false;
-    state._completionDispatched = false;
-    state._activityCompleted = true;
-    if (state is ParallelState<S, E>) {
-      state._clearJoins();
+      state._resetOnExit();
     }
   }
 
