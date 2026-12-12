@@ -66,6 +66,10 @@ final class Serializer<S, E> {
       map['deferrals'] = deferrals;
     }
 
+    if (state._regionCompleted && state._active is! FinalState<S, E>) {
+      map['completed'] = true;
+    }
+
     if (state is! ParallelState<S, E>) {
       if (state._active case BaseState<S, E> active) {
         map['activeId'] = active.id;
@@ -270,6 +274,12 @@ final class Serializer<S, E> {
       throw FormatException('Invalid "active" flag for ${state.id}');
     }
     state.isActive = rawActive == true;
+
+    final rawCompleted = stateData['completed'];
+    if (rawCompleted != null && rawCompleted is! bool) {
+      throw FormatException('Invalid "completed" flag for ${state.id}');
+    }
+    state._regionCompleted = rawCompleted == true;
 
     _restoreDeferrals(state, stateData['deferrals'], eventPool);
 

@@ -272,7 +272,9 @@ void main() {
         () async {
           machine!.start();
           await machine.handle(Events.next);
-          machine.stop();
+          // Root FinalState halted automatically via _completeMachine(); stop() is a no-op.
+          expect(machine.isRunning, isFalse);
+          expect(machine.stop(), isFalse);
         },
         zoneSpecification: ZoneSpecification(
           print: (_, _, _, line) => output.add(line),
@@ -292,8 +294,6 @@ void main() {
         'State(States.sub): transition to FinalState(States.ending) (external)',
         'State(States.sub): exit',
         'FinalState(States.ending): enter',
-        'FinalState(States.ending): exit',
-        'State(States.root): exit',
         'Machine(ObsTest): stopped',
       ]);
     });
