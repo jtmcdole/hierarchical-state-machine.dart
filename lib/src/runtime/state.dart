@@ -282,6 +282,9 @@ base class State<S, E> extends BaseState<S, E> {
       onEnter?.call();
     }
 
+    // Halt descent if onEnter stopped or terminated the machine.
+    if (!hsm.isRunning) return;
+
     // Check if we need to transition to our initialState
     if (index < path.length - 1) {
       // Keep walking down the transition path requested.

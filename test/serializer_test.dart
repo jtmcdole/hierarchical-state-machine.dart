@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:test/test.dart';
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 
@@ -107,6 +110,81 @@ void main() {
     expect(m2.isRunning, isTrue);
     expect(m2.stateString, contains('b'));
   });
+
+  test(
+    'decode queues re-entrant events from entry until wake-up completes',
+    () async {
+      final log = <String>[];
+      var triggerOnEnter = false;
+      late Machine<String, String> activeMachine;
+      late Future<bool> goFuture;
+
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'AwakenRtcTest',
+        root: .composite(
+          id: 'root',
+          initial: 's1',
+          children: [
+            .composite(
+              id: 's1',
+              initial: 's1_a',
+              entry: () {
+                log.add('s1:enter');
+                if (triggerOnEnter) {
+                  goFuture = activeMachine.handle('go');
+                }
+              },
+              exit: () => log.add('s1:exit'),
+              on: {'go': .to(target: 's2', action: (_, _) => log.add('s1:go'))},
+              children: [
+                .composite(
+                  id: 's1_a',
+                  entry: () => log.add('s1_a:enter'),
+                  exit: () => log.add('s1_a:exit'),
+                ),
+              ],
+            ),
+            .composite(id: 's2', entry: () => log.add('s2:enter')),
+          ],
+        ),
+      );
+
+      final (m1, errors1) = blueprint.compile();
+      expect(errors1, isEmpty);
+      activeMachine = m1!;
+      m1.start();
+      final json = await serializer.encode(m1);
+
+      log.clear();
+      triggerOnEnter = true;
+      final (m2, errors2) = blueprint.compile();
+      expect(errors2, isEmpty);
+      activeMachine = m2!;
+
+      await serializer.decode(
+        m2,
+        json,
+        stateFactory: (id) => id as String,
+        eventFactory: (e) => e as String,
+        dataFactory: (d) => d,
+      );
+      await m2.settled.timeout(const Duration(seconds: 1));
+
+      expect(await goFuture, isTrue);
+      expect(m2.isHandlingEvent, isFalse);
+      expect(m2.getState('s2')!.isActive, isTrue);
+      expect(m2.getState('s1')!.isActive, isFalse);
+      expect(m2.getState('s1_a')!.isActive, isFalse);
+      expect(log, [
+        's1:enter',
+        's1_a:enter',
+        's1_a:exit',
+        's1:exit',
+        's1:go',
+        's2:enter',
+      ]);
+    },
+  );
 
   test('decode throws StateError on a stopped machine', () async {
     final blueprint = MachineBlueprint<String, String>(
@@ -238,6 +316,306 @@ void main() {
       // Resuming with shallow history returns to 'step2'.
       expect(await m2.handle('resume'), isTrue);
       expect(m2.getState('step2')!.isActive, isTrue);
+    },
+  );
+
+  test(
+    'stop called inside entry during decode skips un-awakened descendants and closes onSettled',
+    () async {
+      final log = <String>[];
+      var stopOnEnter = false;
+      late Machine<String, String> activeMachine;
+
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'DecodeStopInEntryTest',
+        root: .composite(
+          id: 'root',
+          initial: 's1',
+          children: [
+            .composite(
+              id: 's1',
+              initial: 's1_a',
+              entry: () {
+                log.add('s1:enter');
+                if (stopOnEnter) {
+                  expect(activeMachine.stop(), isTrue);
+                }
+              },
+              exit: () => log.add('s1:exit'),
+              children: [
+                .composite(
+                  id: 's1_a',
+                  entry: () => log.add('s1_a:enter'),
+                  exit: () => log.add('s1_a:exit'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final (m1, errors1) = blueprint.compile();
+      expect(errors1, isEmpty);
+      activeMachine = m1!;
+      m1.start();
+      final json = await serializer.encode(m1);
+      m1.stop();
+
+      log.clear();
+      stopOnEnter = true;
+      final (m2, errors2) = blueprint.compile();
+      expect(errors2, isEmpty);
+      activeMachine = m2!;
+
+      var settledCount = 0;
+      final done = Completer<void>();
+      final sub = m2.onSettled.listen(
+        (_) => settledCount++,
+        onDone: done.complete,
+      );
+
+      await serializer.decode(
+        m2,
+        json,
+        stateFactory: (id) => id as String,
+        eventFactory: (e) => e as String,
+        dataFactory: (d) => d,
+      );
+      await done.future.timeout(const Duration(seconds: 1));
+      await sub.cancel();
+
+      expect(settledCount, 1);
+      expect(m2.isRunning, isFalse);
+      expect(m2.isHandlingEvent, isFalse);
+      expect(m2.root.isActive, isFalse);
+      expect(m2.getState('s1')!.isActive, isFalse);
+      expect(m2.getState('s1_a')!.isActive, isFalse);
+      expect(log, ['s1:enter', 's1:exit']);
+      expect(m2.start(), isFalse);
+    },
+  );
+
+  test(
+    'stop called inside parallel region entry during decode skips un-awakened sibling region',
+    () async {
+      final log = <String>[];
+      var stopOnEnter = false;
+      late Machine<String, String> activeMachine;
+
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'DecodeStopParallelTest',
+        root: .composite(
+          id: 'root',
+          initial: 'p',
+          children: [
+            .parallel(
+              id: 'p',
+              entry: () => log.add('p:enter'),
+              exit: () => log.add('p:exit'),
+              children: [
+                .composite(
+                  id: 'r1',
+                  initial: 'r1_a',
+                  entry: () {
+                    log.add('r1:enter');
+                    if (stopOnEnter) {
+                      expect(activeMachine.stop(), isTrue);
+                    }
+                  },
+                  exit: () => log.add('r1:exit'),
+                  children: [
+                    .composite(
+                      id: 'r1_a',
+                      entry: () => log.add('r1_a:enter'),
+                      exit: () => log.add('r1_a:exit'),
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'r2',
+                  initial: 'r2_a',
+                  entry: () => log.add('r2:enter'),
+                  exit: () => log.add('r2:exit'),
+                  children: [
+                    .composite(
+                      id: 'r2_a',
+                      entry: () => log.add('r2_a:enter'),
+                      exit: () => log.add('r2_a:exit'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final (m1, errors1) = blueprint.compile();
+      expect(errors1, isEmpty);
+      activeMachine = m1!;
+      m1.start();
+      final json = await serializer.encode(m1);
+      m1.stop();
+
+      log.clear();
+      stopOnEnter = true;
+      final (m2, errors2) = blueprint.compile();
+      expect(errors2, isEmpty);
+      activeMachine = m2!;
+
+      await serializer.decode(
+        m2,
+        json,
+        stateFactory: (id) => id as String,
+        eventFactory: (e) => e as String,
+        dataFactory: (d) => d,
+      );
+
+      expect(m2.isRunning, isFalse);
+      expect(m2.isHandlingEvent, isFalse);
+      expect(log, ['p:enter', 'r1:enter', 'r1:exit', 'p:exit']);
+    },
+  );
+
+  test(
+    'decode halts machine and drains queued events when entry throws',
+    () async {
+      var throwOnEnter = false;
+      late Machine<String, String> activeMachine;
+      late Future<bool> goFuture;
+
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'DecodeThrowTest',
+        root: .composite(
+          id: 'root',
+          initial: 's1',
+          entry: () {
+            if (throwOnEnter) {
+              goFuture = activeMachine.handle('go');
+            }
+          },
+          on: {'go': .to(target: 's2')},
+          children: [
+            .composite(
+              id: 's1',
+              entry: () {
+                if (throwOnEnter) throw StateError('wake failed');
+              },
+            ),
+            .composite(id: 's2'),
+          ],
+        ),
+      );
+
+      final (m1, errors1) = blueprint.compile();
+      expect(errors1, isEmpty);
+      activeMachine = m1!;
+      m1.start();
+      final json = await serializer.encode(m1);
+      m1.stop();
+
+      throwOnEnter = true;
+      final (m2, errors2) = blueprint.compile();
+      expect(errors2, isEmpty);
+      activeMachine = m2!;
+
+      await expectLater(
+        serializer.decode(
+          m2,
+          json,
+          stateFactory: (id) => id as String,
+          eventFactory: (e) => e as String,
+          dataFactory: (d) => d,
+        ),
+        throwsStateError,
+      );
+
+      expect(m2.isRunning, isFalse);
+      expect(m2.isHandlingEvent, isFalse);
+      expect(m2.root.isActive, isFalse);
+      expect(m2.getState('s1')!.isActive, isFalse);
+      expect(await goFuture, isFalse);
+      expect(await m2.handle('go'), isFalse);
+    },
+  );
+
+  test(
+    'decode stays backwards compatible with v2 snapshots missing active on ParallelState',
+    () async {
+      final log = <String>[];
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'V2ParallelSnapshotCompat',
+        root: .composite(
+          id: 'root',
+          initial: 'p',
+          children: [
+            .parallel(
+              id: 'p',
+              entry: () => log.add('p:enter'),
+              exit: () => log.add('p:exit'),
+              on: {'leave': .to(target: 'done')},
+              children: [
+                .composite(
+                  id: 'r1',
+                  initial: 'r1_a',
+                  children: [
+                    .composite(
+                      id: 'r1_a',
+                      on: {'step': .to(target: 'r1_b')},
+                    ),
+                    .composite(id: 'r1_b', entry: () => log.add('r1_b:enter')),
+                  ],
+                ),
+                .composite(
+                  id: 'r2',
+                  initial: 'r2_a',
+                  children: [.composite(id: 'r2_a')],
+                ),
+              ],
+            ),
+            .composite(id: 'done', entry: () => log.add('done:enter')),
+          ],
+        ),
+      );
+
+      final (m1, errors1) = blueprint.compile();
+      expect(errors1, isEmpty);
+      m1!.start();
+      final encoded = await serializer.encode(m1);
+      m1.stop();
+
+      // Simulate a v2.x snapshot where ParallelState._enter omitted isActive.
+      final snapshot = json.decode(encoded) as Map<String, Object?>;
+      final states = snapshot['states'] as List<Object?>;
+      for (final entry in states) {
+        final stateMap = entry as Map<String, Object?>;
+        if (stateMap['id'] == 'p') {
+          stateMap.remove('active');
+        }
+      }
+
+      log.clear();
+      final (m2, errors2) = blueprint.compile();
+      expect(errors2, isEmpty);
+      await serializer.decode(
+        m2!,
+        json.encode(snapshot),
+        stateFactory: (id) => id as String,
+        eventFactory: (e) => e as String,
+        dataFactory: (d) => d,
+      );
+
+      expect(m2.getState('p')!.isActive, isTrue);
+      expect(m2.getState('r1_a')!.isActive, isTrue);
+      expect(m2.getState('r2_a')!.isActive, isTrue);
+
+      // Events still route into regions and transitions out of p exit cleanly.
+      expect(await m2.handle('step'), isTrue);
+      expect(m2.getState('r1_b')!.isActive, isTrue);
+      expect(await m2.handle('leave'), isTrue);
+      expect(m2.getState('p')!.isActive, isFalse);
+      expect(m2.getState('done')!.isActive, isTrue);
+      expect(log, ['p:enter', 'r1_b:enter', 'p:exit', 'done:enter']);
     },
   );
 }

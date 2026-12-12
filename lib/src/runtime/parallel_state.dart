@@ -70,13 +70,17 @@ base class ParallelState<S, E> extends State<S, E> {
 
   @override
   void _exit(List<BaseState<S, E>> to) {
-    for (var child in _children) {
-      child._exit(to);
+    for (final child in _children) {
+      // Only exit regions that have actually been entered or awakened.
+      if (child.isActive) {
+        child._exit(to);
+      }
     }
 
     if (parent?.active == this) {
       parent?._active = null;
     }
+    isActive = false;
     hsm.observer.onStateExit(this);
     onExit?.call();
   }
@@ -88,12 +92,23 @@ base class ParallelState<S, E> extends State<S, E> {
     EventData<E>? eventData,
     HistoryType history = HistoryType.none,
   }) {
-    onEnter?.call();
+    if (!isActive) {
+      isActive = true;
+      if (!isRoot) {
+        parent?._active = this;
+        parent?._history = this;
+      }
+      hsm.observer.onStateEnter(this);
+      onEnter?.call();
+    }
+
+    // Halt descent if onEnter stopped or terminated the machine.
+    if (!hsm.isRunning) return;
 
     var activeChild = this == path.last ? null : path[index + 1];
-    hsm.observer.onStateEnter(this);
 
     for (var child in _children) {
+      if (!hsm.isRunning) return;
       // The child is being entered either as part of the target path
       // or as a default entry (index 0 of its own path).
       if (child == activeChild) {
@@ -120,6 +135,7 @@ base class ParallelState<S, E> extends State<S, E> {
         );
       }
     }
+    if (!hsm.isRunning) return;
     if (!isRoot) parent?._active = this;
     if (activeChild == null && initialState != null) {
       hsm.observer.onInternalTransition(

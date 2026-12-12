@@ -106,6 +106,10 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     // Handle any action
     action?.call(eventData?.event, eventData?.data);
 
+    // Abort entering target states if the action stopped or terminated the
+    // machine (for example, stop() called from an initialAction).
+    if (!hsm.isRunning) return;
+
     // Then enter with the given path.
     if (lcaIndex < nextPath.length) {
       nextPath[lcaIndex]._enter(
