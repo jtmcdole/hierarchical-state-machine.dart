@@ -6,9 +6,9 @@ part of '../machine.dart';
 /// exits, resets, or stops the parallel state, later regions do not run for
 /// that event or entry pass.
 ///
-/// States can handle events by registering [EventHandler] via the [addHandler]
-/// and [addHandlers] methods. See [EventHandler] for more information.
-base class ParallelState<S, E> extends State<S, E> {
+/// States can handle events by registering [EventHandler] via [addHandler].
+/// See [EventHandler] for more information.
+final class ParallelState<S, E> extends State<S, E> {
   // Monotonic counter incremented on every exit and entry of this parallel
   // state. Checking isActive alone cannot detect when an earlier region exits
   // and re-enters (resets or forks back into) this same parallel state, since
@@ -17,8 +17,8 @@ base class ParallelState<S, E> extends State<S, E> {
 
   /// A state in which all direct descendants are active at the same time.
   ///
-  /// States can handle events by registering [EventHandler] via the [addHandler]
-  /// and [addHandlers] methods. See EventHandler for more information.
+  /// States can handle events by registering [EventHandler] via [addHandler].
+  /// See [EventHandler] for more information.
   ParallelState(
     super.id,
     super.hsm, {
@@ -68,7 +68,7 @@ base class ParallelState<S, E> extends State<S, E> {
     for (final child in _children) {
       if (_isEntryInterrupted(generation)) break;
       final (status, childDeferrals) = child._handle(eventData);
-      if (status == HandledStatus.deferred && childDeferrals != null) {
+      if (status == .deferred && childDeferrals != null) {
         (allDeferrals ??= []).add(childDeferrals);
       }
     }
@@ -83,18 +83,18 @@ base class ParallelState<S, E> extends State<S, E> {
         }
       }
 
-      return (HandledStatus.handled, null);
+      return (.handled, null);
     }
 
     // Skip deferrals and this parallel state's own handlers if a region
     // callback exited, reset, or stopped the machine without handling the
     // event.
     if (_isEntryInterrupted(generation)) {
-      return (HandledStatus.unhandled, null);
+      return (.unhandled, null);
     }
 
-    if (allDeferrals?.isNotEmpty ?? false) {
-      return (HandledStatus.deferred, allDeferrals!.first);
+    if (allDeferrals case [final first, ...]) {
+      return (.deferred, first);
     }
 
     // No region handled or deferred the event; fall through to this parallel
@@ -103,14 +103,14 @@ base class ParallelState<S, E> extends State<S, E> {
   }
 
   @override
-  void _exit(List<BaseState<S, E>> to) {
+  void _exit() {
     if (!isActive) return;
     // Increment generation before exiting regions so any in-flight entry or
     // dispatch loop on the call stack sees the interruption immediately.
     _entryGeneration++;
     for (final child in _children) {
       if (child.isActive) {
-        child._exit(to);
+        child._exit();
       }
     }
     // Re-check isActive in case a region's onExit called stop() and already
@@ -162,7 +162,7 @@ base class ParallelState<S, E> extends State<S, E> {
     List<BaseState<S, E>> path,
     int index, {
     EventData<E>? eventData,
-    HistoryType history = HistoryType.none,
+    HistoryType history = .none,
   }) {
     // Capture a fresh generation so we can halt if onEnter or any region
     // exits, resets, or stops this parallel state mid-entry.
@@ -185,16 +185,6 @@ base class ParallelState<S, E> extends State<S, E> {
         index,
         eventData: eventData,
         history: history,
-      );
-    }
-    if (_isEntryInterrupted(generation)) return;
-    if (activeChild == null && initialState != null) {
-      hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
-      _transition(
-        initialState!,
-        eventData: eventData,
-        action: _handleInitialAction,
-        lca: this,
       );
     }
   }

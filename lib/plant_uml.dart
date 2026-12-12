@@ -29,7 +29,7 @@ class PlantUmlEncoder<S, E> {
   PlantUmlEncoder({
     this.direction,
     this.skinparams = const [],
-    this.parallelSeparator = ParallelSeparator.horizontal,
+    this.parallelSeparator = .horizontal,
   });
 
   /// Encodes the given [blueprint] into a PlantUML string.
@@ -388,7 +388,7 @@ extension PlantUmlExtension<S, E> on MachineBlueprint<S, E> {
   String toPlantUml({
     String? direction,
     List<String> skinparams = const [],
-    ParallelSeparator parallelSeparator = ParallelSeparator.horizontal,
+    ParallelSeparator parallelSeparator = .horizontal,
   }) {
     return PlantUmlEncoder<S, E>(
       direction: direction,

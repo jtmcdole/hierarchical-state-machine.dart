@@ -27,38 +27,21 @@ enum HandledStatus {
 /// Defines whether a transition is local or external.
 enum TransitionKind {
   /// Implies that the Transition exits its source Vertex.
-  /// This is the default kind.
   external,
 
   /// Implies that the Transition does not exit its containing State.
   /// The target Vertex must be different from its source Vertex.
+  /// This is the default kind.
   local,
 }
 
 /// Handler associated with a state's event table.
 ///
-/// Handlers can trigger a transition when an event is received:
-///
-///    state.addHandler('event', EventHandler(target: 'foo'));
-///
-/// They can have guards that prevent the event processing if certain
-/// conditions are not met:
-///
-///    state.addHandler('event', EventHandler(target: 'foo',
-///        guard: (_, data) => data == false));
-///
-/// The state can have multiple handlers, in which case the first handler that
-/// doesn't implement a guard or guard function returns true gets processed:
-///
-///    state.addHandler('event', EventHandler(target: 'foo',
-///        guard: (_, data) => data == false));
-///    state.addHandler('event', EventHandler(target: 'bar',
-///        guard: (_, data) => data == true));
-///
-/// The handler doesn't need to transition to another state to process the
-/// event, in which case the transition is internal.
-///
-///    state.addHandler('event', EventHandler(action: () => print('sup')));
+/// Handlers are compiled from [TransitionBlueprint] definitions and can trigger
+/// a transition to [target], guard execution with [guard], or run as an
+/// internal transition when [target] is `null`. When a state has multiple
+/// handlers for the same event (for example via [TransitionBlueprint.any]), the
+/// first handler whose [guard] returns `true` (or has no guard) is processed.
 ///
 /// The handler can define the transition [kind] as external or local. Local
 /// transitions do not generate exit() and re-entry() events on the LCA state.
@@ -115,13 +98,13 @@ final class EventHandler<S, E> {
     this.guard,
     this.action,
     this.kind = .local,
-    this.history = HistoryType.none,
+    this.history = .none,
   });
 
   @override
   String toString() {
     _lazy ??=
-        'EventTarget${(target: isInternal ? 'internal' : target, guard: guard != null, action: action != null, kind: kind, history: history)}}';
+        'EventHandler${(target: isInternal ? 'internal' : target, guard: guard != null, action: action != null, kind: kind, history: history)}';
     return _lazy!;
   }
 }

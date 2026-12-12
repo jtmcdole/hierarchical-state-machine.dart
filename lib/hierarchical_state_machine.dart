@@ -45,6 +45,7 @@ export 'src/machine.dart'
         ForkBlueprint,
         ForkBlueprintX,
         FinalBlueprint,
+        TerminateBlueprint,
         // Blueprint Handlers
         TransitionBlueprint,
         TransitionBlueprintX,
@@ -54,7 +55,6 @@ export 'src/machine.dart'
         CompletionBlueprintX,
         ForkTransitionBlueprint,
         ForkTransitionBlueprintX,
-        TerminateBlueprint,
         // Blueprint validation errors
         ValidationError,
         DuplicateStateIdError,

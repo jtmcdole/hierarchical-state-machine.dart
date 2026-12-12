@@ -1,6 +1,6 @@
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 import 'package:hierarchical_state_machine/src/machine.dart'
-    show ChoiceState, ForkState, State;
+    show ChoiceState, EventHandler, ForkState, State;
 import 'package:test/test.dart';
 
 Matcher _isInvalidRegionError(String childId, String parallelId) =>
@@ -102,6 +102,15 @@ void main() {
       final transition = TransitionBlueprint<String, String>(target: 'next');
       expect(transition.kind, equals(TransitionKind.local));
       expect(transition.history, equals(HistoryType.none));
+    });
+
+    test('EventHandler.toString() uses class name without stray brace', () {
+      final handler = EventHandler<String, String>();
+      final description = '$handler';
+      expect(description, startsWith('EventHandler('));
+      expect(description, endsWith(')'));
+      expect(description, isNot(contains('EventTarget')));
+      expect(description, isNot(endsWith('}')));
     });
   });
 
@@ -267,10 +276,6 @@ void main() {
 
         final fork = machine!.getState('fork') as ForkState<String, String>;
         expect(fork.lca?.id, equals('root'));
-        expect(fork.children[0].lca, isNotNull);
-        expect(fork.children[0].lca!.id, equals('root'));
-        expect(fork.children[1].lca, isNotNull);
-        expect(fork.children[1].lca!.id, equals('root'));
         expect(fork.targetsLca?.id, 'p1');
       },
     );

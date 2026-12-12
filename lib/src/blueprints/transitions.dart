@@ -24,8 +24,8 @@ final class TransitionBlueprint<S, E> {
     this.target,
     this.guard,
     this.action,
-    this.kind = TransitionKind.local,
-    this.history = HistoryType.none,
+    this.kind = .local,
+    this.history = .none,
   });
 
   /// Defines a transition to a target state.
@@ -33,8 +33,8 @@ final class TransitionBlueprint<S, E> {
     S? target,
     GuardFunction<E?, Object?>? guard,
     ActionFunction<E?, Object?>? action,
-    TransitionKind kind = TransitionKind.local,
-    HistoryType history = HistoryType.none,
+    TransitionKind kind = .local,
+    HistoryType history = .none,
   }) : this(
          target: target,
          guard: guard,
@@ -87,8 +87,8 @@ final class DefaultTransitionBlueprint<S, E> {
   DefaultTransitionBlueprint({
     required this.target,
     this.action,
-    this.kind = TransitionKind.local,
-    this.history = HistoryType.none,
+    this.kind = .local,
+    this.history = .none,
   });
 
   /// Specialized transition for choice states (no guard).
@@ -97,8 +97,8 @@ final class DefaultTransitionBlueprint<S, E> {
   DefaultTransitionBlueprint.to({
     required S target,
     ActionFunction<E?, Object?>? action,
-    TransitionKind kind = TransitionKind.local,
-    HistoryType history = HistoryType.none,
+    TransitionKind kind = .local,
+    HistoryType history = .none,
   }) : this(target: target, action: action, kind: kind, history: history);
 }
 
@@ -117,7 +117,7 @@ final class ForkTransitionBlueprint<S, E> {
   ForkTransitionBlueprint({
     required this.target,
     this.action,
-    this.history = HistoryType.none,
+    this.history = .none,
   });
 
   /// Specialized transition for fork states.
@@ -126,7 +126,7 @@ final class ForkTransitionBlueprint<S, E> {
   ForkTransitionBlueprint.to({
     required S target,
     ActionFunction<E?, Object?>? action,
-    HistoryType history = HistoryType.none,
+    HistoryType history = .none,
   }) : this(target: target, action: action, history: history);
 }
 
@@ -164,8 +164,8 @@ final class CompletionBlueprint<S, E> {
     this.target,
     this.guard,
     this.action,
-    this.kind = TransitionKind.local,
-    this.history = HistoryType.none,
+    this.kind = .local,
+    this.history = .none,
   });
 
   /// Defines a completion transition (no event).
@@ -180,8 +180,8 @@ final class CompletionBlueprint<S, E> {
     S? target,
     bool Function()? guard,
     void Function()? action,
-    TransitionKind kind = TransitionKind.local,
-    HistoryType history = HistoryType.none,
+    TransitionKind kind = .local,
+    HistoryType history = .none,
   }) : this(
          target: target,
          guard: guard,

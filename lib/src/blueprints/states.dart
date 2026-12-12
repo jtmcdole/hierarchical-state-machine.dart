@@ -67,9 +67,10 @@ abstract class BasicBlueprint<S, E> {
     required List<ForkTransitionBlueprint<S, E>> transitions,
   }) = ForkBlueprint;
 
-  /// A state representing a final node in a region.
+  /// A state representing a UML `FinalState` in a region.
   ///
-  /// grumble: .final cannot be used?
+  /// Named `finish` instead of `final` because `final` is a reserved keyword
+  /// in Dart (so `.final(...)` cannot be used as a factory constructor name).
   factory BasicBlueprint.finish({required S id}) = FinalBlueprint;
 
   /// A state representing a terminate node for the whole machine.
@@ -169,7 +170,7 @@ extension BasicBlueprintHelpers<S, E> on BasicBlueprint<S, E> {
         final child = children[i];
         final updated = child.replaceState(id, transform);
         if (!identical(updated, child)) {
-          final newChildren = List<BasicBlueprint<S, E>>.from(children);
+          final newChildren = [...children];
           newChildren[i] = updated;
           return switch (current) {
             ParallelBlueprint<S, E> parallel => parallel.copyWith(
