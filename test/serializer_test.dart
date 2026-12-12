@@ -270,7 +270,15 @@ void main() {
           eventFactory: (e) => e as String,
           dataFactory: (d) => d,
         ),
-        throwsStateError,
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Cannot decode into a stopped machine "DecodeStoppedTest"; '
+                'compile a fresh Machine from the blueprint to restore a '
+                'snapshot.',
+          ),
+        ),
       );
     });
 
@@ -305,7 +313,15 @@ void main() {
           eventFactory: (e) => e as String,
           dataFactory: (d) => d,
         ),
-        throwsStateError,
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Cannot decode into a stopped machine "DecodeTerminatedTest"; '
+                'compile a fresh Machine from the blueprint to restore a '
+                'snapshot.',
+          ),
+        ),
       );
     });
 
@@ -890,7 +906,18 @@ void main() {
           eventFactory: (e) => e as String,
           dataFactory: (d) => d,
         );
-        final secondExpectation = expectLater(second, throwsStateError);
+        final secondExpectation = expectLater(
+          second,
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'Cannot decode into a running machine "SyncDecodeTest"; '
+                  'compile a fresh, unstarted Machine from the blueprint to '
+                  'restore a snapshot.',
+            ),
+          ),
+        );
         await first;
         await secondExpectation;
         expect(enterCount, 1);
@@ -1125,11 +1152,13 @@ void main() {
               .having(
                 (e) => '$e',
                 'toString',
-                contains(
-                  'fingerprint(d8f3794a04937eff15193dadab5743dc05b5bb14) '
-                  'does not match the machine '
-                  'fingerprint(08c98356401db855475939e2a2dc2bd0f4cf7b2d)',
-                ),
+                'FingerprintException: stored fingerprint '
+                    '(d8f3794a04937eff15193dadab5743dc05b5bb14) does not match '
+                    'machine fingerprint '
+                    '(08c98356401db855475939e2a2dc2bd0f4cf7b2d). The blueprint '
+                    'structure (name, states, parents, types, or deferrals) '
+                    'changed since encoding; pass ignoreFingerPrint: true to '
+                    'migrate if compatible.',
               ),
         ),
       );
@@ -1488,7 +1517,10 @@ void main() {
             children: [
               .composite(
                 id: 'a',
-                on: {'halt': .to(action: (_, _) => m3.stop())},
+                on: {
+                  'step': .to(action: (_, _) => unawaited(m3.handle('halt'))),
+                  'halt': .to(action: (_, _) => m3.stop()),
+                },
               ),
             ],
           ),
@@ -1496,21 +1528,54 @@ void main() {
 
         final (unstarted, e1) = blueprint.compile();
         expect(e1, isEmpty);
-        await expectLater(serializer.encode(unstarted!), throwsStateError);
+        await expectLater(
+          serializer.encode(unstarted!),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'Cannot encode machine "EncodeStateError" before start() or '
+                  'Serializer.decode() has been called.',
+            ),
+          ),
+        );
 
         final (stopped, e2) = blueprint.compile();
         expect(e2, isEmpty);
         stopped!.start();
         stopped.stop();
-        await expectLater(serializer.encode(stopped), throwsStateError);
+        await expectLater(
+          serializer.encode(stopped),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'Cannot encode machine "EncodeStateError" after it has stopped '
+                  'or terminated.',
+            ),
+          ),
+        );
 
         final (stopping, e3) = blueprint.compile();
         expect(e3, isEmpty);
         m3 = stopping!;
         m3.start();
-        final handleFuture = m3.handle('halt');
+        // 'step' runs synchronously and queues 'halt' for the next microtask,
+        // so m3 is still running when encode() begins waiting on m3.settled.
+        final handleFuture = m3.handle('step');
+        expect(m3.isRunning, isTrue);
         final encodeFuture = serializer.encode(m3);
-        await expectLater(encodeFuture, throwsStateError);
+        await expectLater(
+          encodeFuture,
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'Cannot encode machine "EncodeStateError" because it stopped or '
+                  'terminated while waiting to settle.',
+            ),
+          ),
+        );
         await handleFuture;
       },
     );
@@ -1659,5 +1724,346 @@ void main() {
         expect(entered, regionIds);
       },
     );
+
+    test(
+      'decodes checked-in v2.4.0 composite and parallel snapshots under '
+      'default fingerprint verification and re-encodes with 3.0.0 fingerprint',
+      () async {
+        // 1. Authentic v2.4.0 composite snapshot (SHA-1 without parent IDs or
+        // 0x01 per-state terminators).
+        const legacyCompositeFingerprint =
+            '12a4abec9f7bf2a8807d8a986d92585679565a23';
+        const legacyCompositeJson =
+            '{"name":"LegacyComposite","nextEventId":1,"states":['
+            '{"id":"a"},'
+            '{"id":"b","active":true,"deferrals":[0]},'
+            '{"id":"root","active":true,"activeId":"b","historyId":"b"}'
+            '],"deferred":['
+            '{"id":0,"event":"hold","data":"payload","handled":false}'
+            '],"fingerprint":"$legacyCompositeFingerprint"}';
+
+        final handledData = <Object?>[];
+        final compositeBp = MachineBlueprint<String, String>(
+          name: 'LegacyComposite',
+          root: .composite(
+            id: 'root',
+            initial: 'a',
+            children: [
+              .composite(
+                id: 'a',
+                defer: {'hold'},
+                on: {
+                  'go': .to(target: 'b'),
+                  'hold': .to(action: (_, d) => handledData.add(d)),
+                },
+              ),
+              .composite(
+                id: 'b',
+                defer: {'hold'},
+                on: {'leave': .to(target: 'a')},
+              ),
+            ],
+          ),
+        );
+
+        final (mComp, eComp) = compositeBp.compile();
+        expect(eComp, isEmpty);
+        await serializer.decode(
+          mComp!,
+          legacyCompositeJson,
+          stateFactory: (id) => id as String,
+          eventFactory: (e) => e as String,
+          dataFactory: (d) => d,
+        );
+        expect(mComp.getState('b')!.isActive, isTrue);
+
+        final upgradedCompJson = await serializer.encode(mComp);
+        final upgradedCompMap =
+            json.decode(upgradedCompJson) as Map<String, Object?>;
+        expect(
+          upgradedCompMap['fingerprint'],
+          isNot(equals(legacyCompositeFingerprint)),
+        );
+
+        // Leaving b replays the restored v2.4.0 deferred event into a.
+        expect(await mComp.handle('leave'), isTrue);
+        await mComp.settled;
+        expect(mComp.getState('a')!.isActive, isTrue);
+        expect(handledData, ['payload']);
+        mComp.stop();
+
+        // 2. Authentic v2.4.0 ParallelState snapshot: omits "active": true on
+        // "p" and carries legacy "activeId"/"historyId" fields from v2.4.0.
+        const legacyParallelFingerprint =
+            'ce982d01c61de35ed78b10816c3816ce3e1257ba';
+        const legacyParallelJson =
+            '{"name":"LegacyParallel","nextEventId":0,"states":['
+            '{"id":"done"},'
+            '{"id":"p","activeId":"r2","historyId":"r2"},'
+            '{"id":"r1","active":true,"activeId":"r1_a","historyId":"r1_a"},'
+            '{"id":"r1_a","active":true},'
+            '{"id":"r1_b"},'
+            '{"id":"r2","active":true,"activeId":"r2_a","historyId":"r2_a"},'
+            '{"id":"r2_a","active":true},'
+            '{"id":"root","active":true,"activeId":"p","historyId":"p"}'
+            '],"deferred":[],"fingerprint":"$legacyParallelFingerprint"}';
+
+        final log = <String>[];
+        final parallelBp = MachineBlueprint<String, String>(
+          name: 'LegacyParallel',
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                entry: () => log.add('p:enter'),
+                exit: () => log.add('p:exit'),
+                on: {'leave': .to(target: 'done')},
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'r1_a',
+                    children: [
+                      .composite(
+                        id: 'r1_a',
+                        on: {'step': .to(target: 'r1_b')},
+                      ),
+                      .composite(
+                        id: 'r1_b',
+                        entry: () => log.add('r1_b:enter'),
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'r2_a',
+                    children: [.composite(id: 'r2_a')],
+                  ),
+                ],
+              ),
+              .composite(id: 'done', entry: () => log.add('done:enter')),
+            ],
+          ),
+        );
+
+        final (mPar, ePar) = parallelBp.compile();
+        expect(ePar, isEmpty);
+        await serializer.decode(
+          mPar!,
+          legacyParallelJson,
+          stateFactory: (id) => id as String,
+          eventFactory: (e) => e as String,
+          dataFactory: (d) => d,
+        );
+        expect(mPar.getState('p')!.isActive, isTrue);
+        expect(mPar.getState('r1_a')!.isActive, isTrue);
+        expect(mPar.getState('r2_a')!.isActive, isTrue);
+
+        final upgradedParJson = await serializer.encode(mPar);
+        final upgradedParMap =
+            json.decode(upgradedParJson) as Map<String, Object?>;
+        expect(
+          upgradedParMap['fingerprint'],
+          isNot(equals(legacyParallelFingerprint)),
+        );
+
+        expect(await mPar.handle('step'), isTrue);
+        expect(mPar.getState('r1_b')!.isActive, isTrue);
+        expect(await mPar.handle('leave'), isTrue);
+        expect(mPar.getState('p')!.isActive, isFalse);
+        expect(mPar.getState('done')!.isActive, isTrue);
+        expect(log, ['p:enter', 'r1_b:enter', 'p:exit', 'done:enter']);
+      },
+    );
+
+    test('decode rejects invalid event counters, duplicate IDs, FinalState '
+        'historyId, inactive state flags/deferrals, inconsistent completed '
+        'composites, and active join arrivals with FormatException', () async {
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'StrictDecodeValidation',
+        root: .composite(
+          id: 'root',
+          initial: 'a',
+          children: [
+            .composite(
+              id: 'a',
+              initial: 'a1',
+              defer: {'e1'},
+              children: [
+                .composite(id: 'a1'),
+                .finish(id: 'a_fin'),
+              ],
+            ),
+            .composite(id: 'b', defer: {'e1'}),
+          ],
+        ),
+      );
+
+      final (m1, e1) = blueprint.compile();
+      expect(e1, isEmpty);
+      m1!.start();
+      await m1.handle('e1');
+      final baseSnapshot = await serializer.encode(m1);
+      m1.stop();
+
+      Future<void> expectRejected(
+        void Function(Map<String, Object?> map) mutate,
+      ) async {
+        final map = json.decode(baseSnapshot) as Map<String, Object?>;
+        mutate(map);
+        final (m2, e2) = blueprint.compile();
+        expect(e2, isEmpty);
+        await expectLater(
+          serializer.decode(
+            m2!,
+            json.encode(map),
+            stateFactory: (v) => v as String,
+            eventFactory: (v) => v as String,
+            dataFactory: (v) => v,
+          ),
+          throwsFormatException,
+        );
+        expect(m2.isRunning, isFalse);
+        expect(m2.root.isActive, isFalse);
+        expect(m2.start(), isTrue);
+      }
+
+      Map<String, Object?> stateEntry(Map<String, Object?> map, String id) {
+        final states = map['states'] as List<Object?>;
+        for (final entry in states) {
+          final stateMap = entry as Map<String, Object?>;
+          if (stateMap['id'] == id) return stateMap;
+        }
+        throw StateError('Missing state $id');
+      }
+
+      // Negative nextEventId.
+      await expectRejected((map) => map['nextEventId'] = -1);
+
+      // nextEventId not strictly greater than deferred event ID (0).
+      await expectRejected((map) => map['nextEventId'] = 0);
+
+      // Duplicate id in deferred event pool.
+      await expectRejected((map) {
+        map['nextEventId'] = 2;
+        map['deferred'] = [
+          {'id': 0, 'event': 'e1', 'data': null, 'handled': false},
+          {'id': 0, 'event': 'e1', 'data': null, 'handled': false},
+        ];
+      });
+
+      // Duplicate id in states list.
+      await expectRejected((map) {
+        (map['states'] as List<Object?>).add({'id': 'b'});
+      });
+
+      // FinalState recorded as historyId.
+      await expectRejected((map) {
+        stateEntry(map, 'a')['historyId'] = 'a_fin';
+      });
+
+      // completed: true on inactive state.
+      await expectRejected((map) {
+        stateEntry(map, 'b')['completed'] = true;
+      });
+
+      // Non-empty deferrals on inactive state.
+      await expectRejected((map) {
+        stateEntry(map, 'b')['deferrals'] = [0];
+      });
+
+      // completed: true on active composite with non-final active child.
+      await expectRejected((map) {
+        stateEntry(map, 'a')['completed'] = true;
+      });
+
+      // Join arrival invariants: arrived source active, or owning region has
+      // active non-null child.
+      final joinBp = MachineBlueprint<String, String>(
+        name: 'JoinDecodeValidation',
+        root: .composite(
+          id: 'root',
+          initial: 'P',
+          children: [
+            .parallel(
+              id: 'P',
+              children: [
+                .composite(
+                  id: 'R1',
+                  initial: 's11',
+                  children: [
+                    .composite(
+                      id: 's11',
+                      completion: [.to(target: 'J')],
+                    ),
+                    .composite(id: 's12'),
+                  ],
+                ),
+                .composite(
+                  id: 'R2',
+                  initial: 's21',
+                  children: [
+                    .composite(
+                      id: 's21',
+                      on: {'go': .to(target: 's22')},
+                    ),
+                    .composite(
+                      id: 's22',
+                      completion: [.to(target: 'J')],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            .join(
+              id: 'J',
+              transitions: [.to(target: 'done')],
+            ),
+            .composite(id: 'done'),
+          ],
+        ),
+      );
+
+      final (jm1, je1) = joinBp.compile();
+      expect(je1, isEmpty);
+      jm1!.start();
+      final joinSnapshot = await serializer.encode(jm1);
+      jm1.stop();
+
+      Future<void> expectJoinRejected(
+        void Function(Map<String, Object?> map) mutate,
+      ) async {
+        final map = json.decode(joinSnapshot) as Map<String, Object?>;
+        mutate(map);
+        final (jm2, je2) = joinBp.compile();
+        expect(je2, isEmpty);
+        await expectLater(
+          serializer.decode(
+            jm2!,
+            json.encode(map),
+            stateFactory: (v) => v as String,
+            eventFactory: (v) => v as String,
+            dataFactory: (v) => v,
+          ),
+          throwsFormatException,
+        );
+        expect(jm2.isRunning, isFalse);
+        expect(jm2.start(), isTrue);
+      }
+
+      // Arrived source s11 marked active (along with R1.activeId = s11).
+      await expectJoinRejected((map) {
+        stateEntry(map, 's11')['active'] = true;
+        stateEntry(map, 'R1')['activeId'] = 's11';
+      });
+
+      // Arrived source s11 inactive, but its owning region R1 has another
+      // active child s12.
+      await expectJoinRejected((map) {
+        stateEntry(map, 's12')['active'] = true;
+        stateEntry(map, 'R1')['activeId'] = 's12';
+      });
+    });
   });
 }
