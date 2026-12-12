@@ -1,10 +1,10 @@
 # Advanced states
 
-Once you know composite states and transitions, you can model concurrent behaviors, pause and resume workflows, and branch at runtime. This guide covers parallel states, history, pseudostates, and event deferral.
+Once you know composite states and transitions, you can model concurrent behaviors, ongoing activities, relative timers, pause-and-resume history, and static or dynamic branching. This guide covers parallel states, completion transitions, `doActivity`, `after` time events, history, pseudostates, and event deferral.
 
 ## Parallel states (orthogonal regions)
 
-A `ParallelBlueprint` (created with `.parallel(...)`) activates all of its direct children at the same time. Each direct child is an independent region.
+Use a `ParallelBlueprint` (`.parallel(...)`) when independent subsystems run side by side, such as a media player and its connection indicator. It activates all direct children at once, and each child is an independent region.
 
 Think of a keyboard where Caps Lock and Num Lock change independently. Without parallel states, you would need four combined states (`lower_num`, `upper_num`, `lower_arrows`, `upper_arrows`). With a parallel state, you model two regions with two states each.
 
@@ -29,20 +29,20 @@ Key rules for parallel states:
 
 - Every direct child of a `ParallelBlueprint` must be a `CompositeBlueprint` or nested `ParallelBlueprint` (otherwise `compile()` reports `InvalidRegionError`).
 - Direct transitions between sibling orthogonal regions are rejected at compile time with `TransitionError`.
-- All regions enter in declaration order when the parallel state enters.
-- Every event goes to regions in declaration order. If an earlier region exits, resets, or stops the parallel state, later regions do not receive that event.
-- Regions exit in declaration order when an external transition leaves the parallel state.
+- All regions enter in declaration order when the parallel state enters, and exit in declaration order when an external transition leaves the parallel state.
+- Orthogonal dispatch runs in two phases. Phase 1 evaluates guards and static junction chains across all active regions before any state exits, so cross-region guards observe the pre-step configuration.
+- If any active region defers an event, deferral wins across the parallel state (matching PSSM `Deferred 004-A/B`), even if a sibling region could handle the event.
+- If multiple regions select transitions for the same event, independent intra-region transitions run in declaration order. When an earlier region selects an escaping transition, declaration order resolves the conflict and later conflicting regions do not run.
+- `ParallelBlueprint` also accepts `defer`, evaluated when no active region handles or defers the event.
 - `machine.stateString` formats active parallel regions in parentheses, such as `ParallelState(keyboard)/(State(main_keypad)/State(main_default),State(numeric_keypad)/State(numbers))`.
 
 See [example/keyboard.dart](../example/keyboard.dart) for the full Caps Lock and Num Lock implementation.
 
 ## Final states and completion transitions
 
-A `FinalBlueprint` (`.finish(id: ...)`) marks a region or composite state as finished. Once active, a final state ignores external events.
+Use final states and `completion` transitions when a workflow should advance as soon as its sub-steps finish. Common examples include shipping an order after payment and inventory finish, or exiting an onboarding wizard after the last step.
 
-When a composite state enters a direct `FinalBlueprint` child, the composite state becomes complete and evaluates its `completion` list (`CompletionBlueprint`).
-
-For a parallel state, completion waits until every region reaches a final state. When the last region finishes, the parallel state evaluates its `completion` list.
+A `FinalBlueprint` (`.finish(id: ...)`) marks a region or composite state as finished. Once active, a final state ignores external events. When a composite state enters a direct `FinalBlueprint` child, it evaluates its `completion` list (`CompletionBlueprint`). A parallel state waits until every region reaches a final state before evaluating its `completion` list.
 
 ```mermaid
 stateDiagram-v2
@@ -89,15 +89,96 @@ stateDiagram-v2
 
 Completion transitions take no event parameter because they fire automatically when work completes. You can still attach a `guard` and an `action` to each `CompletionBlueprint`.
 
+Three completion rules keep complex hierarchies predictable:
+
+- Simple (leaf) states with no children generate a completion event once `entry` and any `doActivity` finish. If the state has no `completion` transitions (or every guard returns `false`), that event is discarded and the state stays active waiting for events without completing its parent.
+- Completion events queue and drain iteratively at the end of `start()` and each Run-to-Completion step, ahead of queued external events (PSSM completion priority).
+- When the root composite or parallel state finishes without taking an outgoing completion transition, the machine halts without running `root.exit`, clears runtime state, and invokes `observer.onMachineStopped`.
+
+## Cancelable `doActivity`
+
+Use `doActivity` (`ActivityFunction = Future<void> Function(CancellationToken token)`) on a `CompositeBlueprint` or `ParallelBlueprint` to tie ongoing async work to a state's lifetime. Examples include an HTTP request tied to `loading`, a WebSocket or sensor stream open in `connected`, or a polling loop that stops on exit.
+
+Dart cannot forcibly kill a running `Future`. On state exit, the machine cancels `token` and ignores late results or errors from the activity. Cooperative checks stop wasted work and free open handles. `CancellationToken` gives you three ways to respond:
+
+- **`token.isCancelled` (synchronous):** Poll inside loops or after `await` checkpoints before starting more work or mutating state.
+- **`token.cancelled` (async `Future<void>`):** Race uncancelable async calls with `await Future.any([fetchPage(client), token.cancelled])`, then check `if (token.isCancelled) return;` so the activity unblocks right away on exit.
+- **`token.whenCancelled(callback)` (synchronous callback):** Register immediate cleanup for external resources (closing an `http.Client`, cancelling a `StreamSubscription`, or closing a socket) before `exit` runs.
+
+```dart
+.composite(
+  id: .loading,
+  doActivity: (token) async {
+    final client = http.Client();
+    token.whenCancelled(client.close);
+
+    try {
+      while (!token.isCancelled) {
+        await Future.any([fetchPage(client), token.cancelled]);
+        if (token.isCancelled) return;
+
+        if (hasAllPages) break;
+        await Future.any([
+          Future<void>.delayed(const Duration(seconds: 2)),
+          token.cancelled,
+        ]);
+      }
+    } finally {
+      client.close();
+    }
+  },
+  completion: [.to(target: .ready)],
+)
+```
+
+Key rules for `doActivity`:
+
+- The activity starts right after `entry` finishes.
+- A state with a `doActivity` waits for the returned `Future` to complete (and for its regions to complete, if composite or parallel) before evaluating `completion` transitions.
+- Exiting the state, calling `machine.stop()`, or entering a `TerminateBlueprint` cancels `token` synchronously before `exit` runs. Internal transitions (`target: null`) leave `doActivity` running.
+- Uncaught errors from `doActivity` or `token.whenCancelled` callbacks route to `MachineObserver.onActivityError` instead of crashing the zone.
+
+## Relative time events (`after`)
+
+Use `after` when a state should react after staying active for a fixed duration. Common uses include request or splash timeouts, retry backoff, inactivity auto-lock, or a "still loading" notice fired in place.
+
+Attach relative timers to any `CompositeBlueprint` or `ParallelBlueprint` with `List<AfterBlueprint<S, E>>? after`. Each entry accepts a non-negative `Duration`, an optional `target`, and zero-argument `guard` and `action` callbacks.
+
+```dart
+.composite(
+  id: .waiting,
+  after: [
+    .to(const Duration(seconds: 10), action: () => print('Still loading...')),
+    // Same duration shares one Timer; guards run in declaration order.
+    .to(
+      const Duration(seconds: 30),
+      guard: () => retriesLeft > 0,
+      target: .retrying,
+    ),
+    .to(const Duration(seconds: 30), target: .timedOut),
+  ],
+)
+```
+
+Key rules for `after` timers:
+
+- Timers start after `entry` and cancel synchronously before `exit`, `machine.stop()`, or termination.
+- Entries with the same `Duration` share a single `Timer` and evaluate their guards in declaration order.
+- Timers use Dart's `Timer` directly, so `package:fake_async` tests run deterministically with no custom clock wiring.
+- When a timer expires, it joins the FIFO event queue alongside `handle()` calls, counts toward `machine.settled`, and routes uncaught guard or action errors to `MachineObserver.onActivityError`.
+- Internal `after` transitions (`target: null`) run in place without cancelling other active timers or `doActivity`. Negative durations are rejected at compile time with `TransitionError`.
+
 ## History restoration
 
-Composite states automatically remember their most recently active direct child. You do not need to turn history on. Instead, the incoming transition chooses how to enter the target by setting `history` to a `HistoryType` value.
+Use history when a user can leave a nested workflow and return where they left off. Examples include closing a help modal, leaving settings, or recovering from a brief network drop.
 
-| `HistoryType` | Behavior when target was visited before | Behavior on first visit |
+Composite states automatically remember their most recently active direct child, so you do not need to turn history on. Instead, the incoming transition chooses how to enter the target by setting `history` to a `HistoryType` value.
+
+| `HistoryType` | Behavior when target was visited before | Behavior on first visit or after `FinalBlueprint` |
 | --- | --- | --- |
 | `HistoryType.none` | Uses the target's `initial` child (default). | Uses the target's `initial` child. |
-| `HistoryType.shallow` | Restores only the target's last active direct child, then uses normal `initial` entry below it. | Falls back to `initial`. |
-| `HistoryType.deep` | Restores the full remembered chain down to the deepest previously active leaf. | Falls back to `initial`. |
+| `HistoryType.shallow` | Restores only the target's last active direct child, then uses normal `initial` entry below it. | Uses `shallowHistoryDefault` if set, otherwise `initial`. |
+| `HistoryType.deep` | Restores the full remembered chain down to the deepest previously active leaf. | Uses `deepHistoryDefault` if set, otherwise `initial`. |
 
 Suppose a user is in `work / editor / review` and opens `help`. Look at the difference when they leave `help` back to `work`:
 
@@ -128,11 +209,41 @@ stateDiagram-v2
 
 With `HistoryType.shallow`, `work` remembers `editor`, and `editor` starts fresh at its `initial` state `draft`. With `HistoryType.deep`, `work` restores `editor` and `editor` restores `review`.
 
-## Choice pseudostates
+### Default history transitions
 
-A `ChoiceBlueprint` (`.choice(...)`) splits a transition at runtime based on guards. Unlike a composite state, a choice pseudostate is transient: the machine never stops inside it.
+Use default history transitions when a first-time or post-completion resume needs a different target than normal entry. For example, a resume transition might jump straight to an editor or onboarding step.
 
-Every choice state has a list of guarded `options` and a required `defaultTransition` that runs when no option guard returns `true`.
+Set `shallowHistoryDefault` or `deepHistoryDefault` (`HistoryDefaultBlueprint.to(target: ..., action: ...)`) on a `CompositeBlueprint` to pick that fallback target and optional action. Entering a `FinalBlueprint` clears only its immediate parent composite's history, so the next history transition into that parent runs the history default again (matching PSSM `History 001-B` and `History 002-D`).
+
+```dart
+.composite(
+  id: .work,
+  initial: .dashboard,
+  shallowHistoryDefault: .to(target: .editor, action: () => log('first shallow')),
+  deepHistoryDefault: .to(target: .review, action: () => log('first deep')),
+  children: [...],
+)
+```
+
+Targets for `shallowHistoryDefault` and `deepHistoryDefault` must be proper descendants of the composite state.
+
+## Choice and Junction pseudostates
+
+Both `ChoiceBlueprint` (`.choice(...)`) and `JunctionBlueprint` (`.junction(...)`) are transient conditional pseudostates that work inside any composite state hierarchy (not just parallel regions). The machine never stops inside either one, but they differ in when guards run:
+
+| Aspect | `ChoiceBlueprint` (`.choice`) | `JunctionBlueprint` (`.junction`) |
+| --- | --- | --- |
+| Evaluation model | Dynamic ("leap, then decide") | Static ("look before you leap") |
+| When outgoing guards run | After source state exits and incoming `action` runs | Before source state exits or any `action` runs |
+| Sees incoming `action` side effects | Yes | No |
+| When all guards return `false` | Runs required `defaultTransition` | Disables the whole transition (unless `defaultTransition` is set); source stays active and external events can bubble up |
+| `defaultTransition` | Required | Optional (`[else]` fallback) |
+| Chained routing | Commits one hop at a time | Backtracks across chained junctions and target `initial` junctions before committing |
+| Best fit | Incoming action computes the value you branch on | Reusable fan-in routers shared by multiple states, guarded composite `initial` entry, all-or-nothing chained checks |
+
+### Dynamic branching with `ChoiceBlueprint`
+
+Use `ChoiceBlueprint` when the incoming transition's `action` computes or mutates the value you want to branch on:
 
 ```mermaid
 stateDiagram-v2
@@ -155,11 +266,33 @@ stateDiagram-v2
 )
 ```
 
-Because `defaultTransition` is required, a choice state can never leave the machine stuck without a target.
+### Static lookahead and fan-in with `JunctionBlueprint`
+
+Think of a `JunctionBlueprint` as a reusable router shared by multiple states so you do not have to copy-paste the same guarded transitions on every source state. Use it for fan-in merges, static guard lookahead, or guarded composite initial entry:
+
+```mermaid
+flowchart LR
+    draft["draft"] -->|submit| J(("validateOrder"))
+    retrying["retrying"] -->|retry| J
+    J -->|"[hasStock]"| approved["approved"]
+    J -->|"[else]"| rejected["rejected"]
+```
+
+```dart
+.junction(
+  id: .validateOrder,
+  transitions: [
+    .to(target: .approved, guard: (_, _) => hasStock),
+  ],
+  defaultTransition: .to(target: .rejected),
+)
+```
+
+Static lookahead works across event transitions, completion transitions, `after` timers, and composite or parallel `initial` targets. On a `JunctionBlueprint`, `defaultTransition` is optional and runs only when every non-default guard returns `false` (UML `[else]`). Compound exits run below the LCA of the source state and final target before incoming and junction actions run. The compiler rejects empty junctions and pseudostate cycles at compile time.
 
 ## Fork pseudostates
 
-A `ForkBlueprint` (`.fork(...)`) splits one incoming transition into two or more targets inside different orthogonal regions of a `ParallelBlueprint`. Use a fork when you want to enter a parallel state at specific sub-states instead of each region's default `initial` state.
+Use a `ForkBlueprint` (`.fork(...)`) to enter a `ParallelBlueprint` at specific sub-states across regions instead of each region's default `initial` state. For example, deep-link into multiple active panels or restore a saved game directly into mid-combat states. It splits one incoming transition into two or more targets in distinct orthogonal regions.
 
 ```mermaid
 stateDiagram-v2
@@ -214,9 +347,80 @@ flowchart LR
     ForkB --> B2["Nested Region B2"]
 ```
 
+## Join pseudostates
+
+A `JoinBlueprint` (`.join(...)`) is the mirror image of a `ForkBlueprint`: it acts as a synchronization barrier out of specific states across orthogonal regions of a `ParallelBlueprint` (UML §14.2.3.7 / PSSM `Join 001` through `Join 003`).
+
+Reach for a join instead of `ParallelBlueprint.completion` when you need more than "wait for every region to hit a `FinalBlueprint`":
+
+- **Synchronize specific named states** without adding dummy final states.
+- **Synchronize a subset of regions** (for example, 2 of 3 regions finishing while the 3rd keeps running until the barrier fires and exits the parallel state).
+- **Wire multiple distinct joins** out of the same parallel state for different outcome combinations (for example, `(compiled, tested) -> deploy` alongside `(compileFailed, testFailed) -> rollback`).
+
+```mermaid
+flowchart LR
+    subgraph build["Parallel: build"]
+        compiled["Region 1: compiled"]
+        compileFailed["Region 1: compileFailed"]
+        tested["Region 2: tested"]
+        testFailed["Region 2: testFailed"]
+    end
+    compiled --> J1["Join: deployJoin"]
+    tested --> J1
+    J1 --> deploy["deploy"]
+    compileFailed --> J2["Join: rollbackJoin"]
+    testFailed --> J2
+    J2 --> rollback["rollback"]
+```
+
+```dart
+.parallel(
+  id: .build,
+  children: [
+    .composite(
+      id: .compile,
+      initial: .compiling,
+      children: [
+        .composite(id: .compiling, on: {.ok: .to(target: .compiled)}),
+        .composite(id: .compiled, completion: [.to(target: .sync)]),
+      ],
+    ),
+    .composite(
+      id: .test,
+      initial: .testing,
+      children: [
+        .composite(id: .testing, on: {.pass: .to(target: .tested)}),
+        .composite(id: .tested, completion: [.to(target: .sync)]),
+      ],
+    ),
+  ],
+),
+.join(
+  id: .sync,
+  transitions: [.to(target: .deploy, guard: () => canDeploy)],
+),
+```
+
+Runtime rules for joins:
+
+- When a non-final region arrives, the machine exits that branch (including any nested composites up to the owning direct region), runs the incoming action, and records the arrival while keeping the parallel state and sibling regions active.
+- When the final remaining region completes, the join statically checks its outgoing guards (including any chained `JunctionBlueprint`). If no outgoing path is enabled, the final region stays active without exiting (`Join 003`).
+- When an outgoing path is enabled, the machine exits all remaining active regions and the source parallel state up to the LCA of `(sourceParallel, outgoingTarget)`, runs incoming then outgoing actions, clears arrived branches, and enters the target.
+- Exiting the source parallel state early clears any partial join arrivals.
+
+### Compile-time join validation
+
+The compiler enforces UML §14.2.3.7 and reports violations as `JoinValidationError`:
+
+1. Incoming edges must be unguarded `completion` transitions (events, `after` timers, `initial`, history defaults, and pseudostate transitions cannot target a join).
+2. A join must receive at least two incoming completion transitions.
+3. The lowest common ancestor of all incoming sources must be a `ParallelBlueprint`, and each source must belong to a distinct orthogonal region.
+4. The join itself must reside outside its source `ParallelBlueprint`.
+5. The join must define at least one outgoing transition (or `defaultTransition`) with a non-null target.
+
 ## Terminate pseudostates
 
-A `TerminateBlueprint` (`.terminate(id: ...)`) halts the machine immediately.
+Use a `TerminateBlueprint` (`.terminate(id: ...)`) for an unrecoverable fault, revoked session, or emergency shutdown where the machine must stop immediately without running ancestor cleanup.
 
 A transition to a terminate state exits active states below its lowest common ancestor (LCA). Ancestor states at or above the LCA do not run `exit` callbacks. By contrast, `machine.stop()` exits the full active hierarchy up through the root.
 
@@ -231,9 +435,9 @@ When the transition enters the terminate state:
 
 ## Event deferral
 
-Sometimes an event arrives while the machine is busy in a state that cannot process it yet. Instead of dropping the event, list it in `defer` on that `CompositeBlueprint`.
+Use `defer` on a `CompositeBlueprint` or `ParallelBlueprint` when valid events arrive before the machine is ready for them, instead of dropping them. For example, queue outgoing messages or API calls that arrive while reconnecting or authenticating.
 
-When the deferred event arrives, the state stores it in its deferred queue. When the machine exits that state, it moves those deferred events to the front of the main queue. The next active state processes them before later events.
+When a deferred event arrives, the state stores it in its deferred queue. When the machine exits that state, it moves those deferred events to the front of the main queue. The next active state processes them before later events.
 
 ```mermaid
 sequenceDiagram
@@ -261,10 +465,10 @@ sequenceDiagram
 )
 ```
 
-Two rules prevent duplicate work with deferred events:
+Two rules keep deferred events consistent across nested and parallel states:
 
-- If the new state also defers the event, it goes back into that state's deferred queue.
-- Inside a parallel state, one region may handle an event while another defers it. The handling region wins, and the parallel state drops the deferral.
+- If the next active state also defers the event, it goes back into that state's deferred queue.
+- Inside a parallel state, if any active region defers an event while a sibling region has a matching handler, the deferral takes priority and the sibling transition does not run (matching PSSM `Deferred 004-A/B`).
 
 ## Next steps
 
