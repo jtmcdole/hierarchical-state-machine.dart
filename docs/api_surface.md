@@ -270,7 +270,6 @@
 ### Methods
 ```dart
   void onEventDeferred(HsmState<S, E> state, E event, Object? data);
-  void onEventDropped(HsmState<S, E> state, E event, Object? data);
   void onEventError(Machine<S, E> machine, E event, Object? data, Object error, StackTrace stackTrace);
   void onEventHandled(HsmState<S, E> state, E event, Object? data);
   void onEventHandling(Machine<S, E> machine, E event, Object? data);
@@ -301,6 +300,14 @@
 ```dart
   ParallelBlueprint({required S id, List<BasicBlueprint<S, E>> children, void Function()? entry, void Function()? exit, Map<E, TransitionBlueprint<S, E>>? on, List<CompletionBlueprint<S, E>>? completion});
 ```
+### Fields
+```dart
+  List<BasicBlueprint<S, E>> children;
+  List<CompletionBlueprint<S, E>>? completion;
+  void Function()? entry;
+  void Function()? exit;
+  Map<E, TransitionBlueprint<S, E>>? on;
+```
 ## Extension: `ParallelBlueprintX` on `ParallelBlueprint<S, E>`
 ### Methods
 ```dart
@@ -318,7 +325,6 @@
 ### Methods
 ```dart
   void onEventDeferred(HsmState<S, E> state, E event, Object? data);
-  void onEventDropped(HsmState<S, E> state, E event, Object? data);
   void onEventError(Machine<S, E> machine, E event, Object? data, Object error, StackTrace stackTrace);
   void onEventHandled(HsmState<S, E> state, E event, Object? data);
   void onEventHandling(Machine<S, E> machine, E event, Object? data);
@@ -399,16 +405,6 @@
 ### Fields
 ```dart
   List<TransitionKind> values;
-```
-## Class: `UnknownDefinitionTypeError`
-### Constructors
-```dart
-  UnknownDefinitionTypeError(Type type, S id);
-```
-### Fields
-```dart
-  S id;
-  Type type;
 ```
 ## Class: `ValidationError`
 ### Constructors
