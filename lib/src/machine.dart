@@ -21,6 +21,7 @@ part 'runtime/parallel_state.dart';
 part 'runtime/choice_state.dart';
 part 'runtime/junction_state.dart';
 part 'runtime/fork_state.dart';
+part 'runtime/join_state.dart';
 part 'runtime/final_state.dart';
 part 'runtime/terminate_state.dart';
 
@@ -208,7 +209,9 @@ final class Machine<S, E> {
     _queuedCompletions.clear();
     _pendingJunctionChains = null;
     for (final state in _states.values) {
-      if (state is State<S, E>) {
+      if (state is JoinState<S, E>) {
+        state._arrived.clear();
+      } else if (state is State<S, E>) {
         state._cancelTimers();
         state._cancelActivity();
         state._stateGeneration++;
