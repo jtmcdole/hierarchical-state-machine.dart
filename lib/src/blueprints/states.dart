@@ -36,6 +36,7 @@ sealed class BasicBlueprint<S, E> {
   const factory BasicBlueprint.parallel({
     required S id,
     Map<E, TransitionBlueprint<S, E>>? on,
+    Set<E> defer,
     List<CompletionBlueprint<S, E>>? completion,
     StateFunction? entry,
     StateFunction? exit,
@@ -276,6 +277,11 @@ final class ParallelBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// The map of event handlers for this state.
   final Map<E, TransitionBlueprint<S, E>>? on;
 
+  /// The set of events that this parallel state defers for later processing.
+  ///
+  /// Evaluated when no active region or [on] handler processes the event.
+  final Set<E> defer;
+
   /// Completion handlers evaluated when all orthogonal regions have completed.
   final List<CompletionBlueprint<S, E>>? completion;
 
@@ -299,6 +305,7 @@ final class ParallelBlueprint<S, E> extends BasicBlueprint<S, E> {
     this.entry,
     this.exit,
     this.on,
+    this.defer = const {},
     this.completion,
   });
 }
@@ -401,6 +408,7 @@ extension ParallelBlueprintX<S, E> on ParallelBlueprint<S, E> {
   /// replaced.
   ParallelBlueprint<S, E> copyWith({
     S? id,
+    Set<E>? defer,
     List<BasicBlueprint<S, E>>? children,
     ({Map<E, TransitionBlueprint<S, E>>? to})? on,
     ({List<CompletionBlueprint<S, E>>? to})? completion,
@@ -409,6 +417,7 @@ extension ParallelBlueprintX<S, E> on ParallelBlueprint<S, E> {
   }) {
     return ParallelBlueprint(
       id: id ?? this.id,
+      defer: defer ?? this.defer,
       children: children ?? this.children,
       on: on != null ? on.to : this.on,
       completion: completion != null ? completion.to : this.completion,
