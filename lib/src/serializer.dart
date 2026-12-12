@@ -106,7 +106,19 @@ final class Serializer<S, E> {
   // IDs, parent IDs, types, and each state's sorted deferred event set,
   // separated by NUL bytes and terminated per state with 0x01 so structural
   // changes (including reparenting) are caught during decode.
-  String _calculateFingerprint(Machine<S, E> hsm) {
+  String _calculateFingerprint(Machine<S, E> hsm) =>
+      _computeFingerprint(hsm, includeStructure: true);
+
+  // Reproduces the legacy v2.4.0 SHA-1 digest (omitting parent IDs and the
+  // 0x01 per-state terminator) so snapshots created before 3.0.0 still decode
+  // with ignoreFingerPrint: false.
+  String _calculateLegacyFingerprint(Machine<S, E> hsm) =>
+      _computeFingerprint(hsm, includeStructure: false);
+
+  String _computeFingerprint(
+    Machine<S, E> hsm, {
+    required bool includeStructure,
+  }) {
     final output = AccumulatorSink<Digest>();
     final fingerprint = sha1.startChunkedConversion(output);
 
@@ -116,26 +128,33 @@ final class Serializer<S, E> {
     for (final child in _sortedStates(hsm)) {
       fingerprint.add(utf8.encode('${child.id}'));
       fingerprint.add(const [0x0]);
-      fingerprint.add(utf8.encode('${child.parent?.id ?? ''}'));
-      fingerprint.add(const [0x0]);
+      if (includeStructure) {
+        fingerprint.add(utf8.encode('${child.parent?.id ?? ''}'));
+        fingerprint.add(const [0x0]);
+      }
       fingerprint.add(utf8.encode('${child.type}'));
       fingerprint.add(const [0x0]);
       if (child case State<S, E> composite) {
-        final deferredSet = [
-          for (final event in composite.deferEvents) '$event',
-        ]..sort();
-        // Include deferred events because changing deferrals can leave
-        // serialized events stuck in queues.
-        for (final event in deferredSet) {
-          fingerprint.add(utf8.encode(event));
-          fingerprint.add(const [0x0]);
-        }
+        _hashDeferredEvents(composite, fingerprint);
       }
-      fingerprint.add(const [0x1]);
+      if (includeStructure) {
+        fingerprint.add(const [0x1]);
+      }
     }
 
     fingerprint.close();
     return '${output.events.first}';
+  }
+
+  void _hashDeferredEvents(State<S, E> state, ByteConversionSink fingerprint) {
+    final deferredSet = [for (final event in state.deferEvents) '$event']
+      ..sort();
+    // Include deferred events because changing deferrals can leave serialized
+    // events stuck in queues.
+    for (final event in deferredSet) {
+      fingerprint.add(utf8.encode(event));
+      fingerprint.add(const [0x0]);
+    }
   }
 
   /// Hydrates [source] into an unstarted [hsm] and starts it running.
@@ -183,7 +202,8 @@ final class Serializer<S, E> {
       final currentFingerprint = _calculateFingerprint(hsm);
       final storedFingerprint = snapshot['fingerprint'];
       if (storedFingerprint is! String ||
-          storedFingerprint != currentFingerprint) {
+          (storedFingerprint != currentFingerprint &&
+              storedFingerprint != _calculateLegacyFingerprint(hsm))) {
         throw FingerprintException('$storedFingerprint', currentFingerprint);
       }
     }
@@ -195,10 +215,10 @@ final class Serializer<S, E> {
       eventFactory,
       dataFactory,
     );
-    final nextEventId = snapshot['nextEventId'];
-    if (nextEventId is! int) {
-      throw const FormatException('Snapshot "nextEventId" must be an int');
-    }
+    final nextEventId = _validateNextEventId(
+      snapshot['nextEventId'],
+      eventPool,
+    );
 
     // 3. Restore active flags, child/history pointers, and deferred queues,
     // backfill v2.x ParallelState flags, and validate active-tree consistency.
@@ -220,6 +240,26 @@ final class Serializer<S, E> {
     _awaken(hsm);
   }
 
+  int _validateNextEventId(
+    Object? rawNextEventId,
+    Map<int, EventData<E>> eventPool,
+  ) {
+    if (rawNextEventId is! int || rawNextEventId < 0) {
+      throw const FormatException(
+        'Snapshot "nextEventId" must be a non-negative int',
+      );
+    }
+    for (final eventId in eventPool.keys) {
+      if (eventId >= rawNextEventId) {
+        throw FormatException(
+          'Deferred event id "$eventId" must be less than nextEventId '
+          '"$rawNextEventId"',
+        );
+      }
+    }
+    return rawNextEventId;
+  }
+
   Map<int, EventData<E>> _hydrateEventPool(
     Object? deferred,
     E Function(Object) eventFactory,
@@ -238,6 +278,9 @@ final class Serializer<S, E> {
         'data': final Object? data,
         'handled': final bool handled,
       }) {
+        if (eventPool.containsKey(id)) {
+          throw FormatException('Duplicate deferred event id "$id"');
+        }
         final hydrated = EventData<E>(
           eventFactory(rawEvent),
           data != null ? dataFactory(data) : null,
@@ -262,11 +305,12 @@ final class Serializer<S, E> {
       throw const FormatException('Snapshot "states" must be a List');
     }
 
+    final seenStateIds = <S>{};
     for (final entry in states) {
       if (entry is! Map<String, Object?>) {
         throw const FormatException('Snapshot state entry must be an object');
       }
-      _restoreState(hsm, entry, eventPool, stateFactory);
+      _restoreState(hsm, entry, eventPool, stateFactory, seenStateIds);
     }
   }
 
@@ -275,12 +319,16 @@ final class Serializer<S, E> {
     Map<String, Object?> stateData,
     Map<int, EventData<E>> eventPool,
     S Function(Object) stateFactory,
+    Set<S> seenStateIds,
   ) {
     final rawId = stateData['id'];
     if (rawId == null) {
       throw const FormatException('Snapshot state entry is missing "id"');
     }
     final id = stateFactory(rawId);
+    if (!seenStateIds.add(id)) {
+      throw FormatException('Duplicate state entry for "$id"');
+    }
     final state = hsm._states[id];
     if (state == null) {
       // This should never happen if the fingerprints matched.
@@ -320,12 +368,19 @@ final class Serializer<S, E> {
     }
 
     if (stateData['historyId'] case final Object rawHistoryId) {
-      state._history = _resolveDirectChild(
+      final historyState = _resolveDirectChild(
         hsm,
         state,
         stateFactory(rawHistoryId),
         'historyId',
       );
+      if (historyState is FinalState<S, E>) {
+        throw FormatException(
+          'Invalid historyId "${historyState.id}" for ${state.id}: '
+          'FinalState cannot be recorded as history',
+        );
+      }
+      state._history = historyState;
     }
   }
 
@@ -415,18 +470,25 @@ final class Serializer<S, E> {
     for (final state in hsm._states.values) {
       if (state is State<S, E>) {
         _validateRestoredState(state);
-      } else if (state is JoinState<S, E> &&
-          state._arrived.isNotEmpty &&
-          !state.sourceParallel.isActive) {
-        throw FormatException(
-          'Join "${state.id}" has arrived branches while source parallel '
-          '"${state.sourceParallel.id}" is inactive',
-        );
+      } else if (state is JoinState<S, E>) {
+        _validateRestoredJoin(state);
       }
     }
   }
 
   void _validateRestoredState(State<S, E> state) {
+    if (!state.isActive) {
+      if (state._regionCompleted) {
+        throw FormatException(
+          'Inactive state "${state.id}" cannot be marked completed',
+        );
+      }
+      if (state.deferredQueue.isNotEmpty) {
+        throw FormatException(
+          'Inactive state "${state.id}" cannot have deferred events',
+        );
+      }
+    }
     if (state.isActive && state.parent != null && !state.parent!.isActive) {
       throw FormatException(
         'Active state "${state.id}" has inactive parent "${state.parent!.id}"',
@@ -434,6 +496,24 @@ final class Serializer<S, E> {
     }
     if (state is ParallelState<S, E>) return;
 
+    final activeChild = _findSoleActiveChild(state);
+    if (!identical(state._active, activeChild)) {
+      throw FormatException(
+        'State "${state.id}" has inconsistent activeId "${state._active?.id}"',
+      );
+    }
+    if (state.isActive &&
+        state._regionCompleted &&
+        activeChild != null &&
+        activeChild is! FinalState<S, E>) {
+      throw FormatException(
+        'Active composite state "${state.id}" cannot be completed while '
+        'non-final child "${activeChild.id}" is active',
+      );
+    }
+  }
+
+  State<S, E>? _findSoleActiveChild(State<S, E> state) {
     State<S, E>? activeChild;
     for (final child in state._children) {
       if (!child.isActive) continue;
@@ -444,10 +524,35 @@ final class Serializer<S, E> {
       }
       activeChild = child;
     }
-    if (!identical(state._active, activeChild)) {
+    return activeChild;
+  }
+
+  void _validateRestoredJoin(JoinState<S, E> join) {
+    if (join._arrived.isEmpty) return;
+    final sourceParallel = join.sourceParallel;
+    if (!sourceParallel.isActive) {
       throw FormatException(
-        'State "${state.id}" has inconsistent activeId "${state._active?.id}"',
+        'Join "${join.id}" has arrived branches while source parallel '
+        '"${sourceParallel.id}" is inactive',
       );
+    }
+    final regionIndex = sourceParallel.path.length;
+    for (final source in join._arrived) {
+      if (source.isActive) {
+        throw FormatException(
+          'Arrived source "${source.id}" of join "${join.id}" cannot be active',
+        );
+      }
+      final region = source.path[regionIndex] as State<S, E>;
+      if (identical(source, region)) continue;
+      if (!region.isActive ||
+          region._active != null ||
+          region._children.any((child) => child.isActive)) {
+        throw FormatException(
+          'Region "${region.id}" for arrived source "${source.id}" of join '
+          '"${join.id}" cannot have active children',
+        );
+      }
     }
   }
 

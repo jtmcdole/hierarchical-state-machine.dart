@@ -52,6 +52,7 @@ final class ParallelState<S, E> extends State<S, E> {
     if (!isActive || !_activityCompleted || _children.isEmpty) return false;
     if (_regionCompleted) return true;
     for (final child in _children) {
+      if (!child.isActive) return false;
       final done = child is ParallelState<S, E>
           ? child.isCompleted
           : (child.isRegionCompleted && child._activityCompleted);
