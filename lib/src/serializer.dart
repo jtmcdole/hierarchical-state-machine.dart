@@ -240,23 +240,27 @@ class Serializer<S, E> {
     // initial transitions and overwrite the restored active tree.
     hsm._lifecycle = .running;
 
-    // Identify all active states and sort them by depth
+    // Sort active states shallowest-first so onEnter runs top-down across both
+    // composite paths and parallel regions.
     final activeStates = [
       for (final state in hsm._states.values)
         if (state.isActive && state is State<S, E>) state,
     ]..sort((a, b) => a.path.length.compareTo(b.path.length));
 
-    // Trigger onEnter side-effects in top-down order
-    // This handles both simple composite paths and parallel regions naturally
-    for (final state in activeStates) {
-      // call the observer.
-      hsm.observer.onStateEnter(state);
-      // call developer to handle any state initialization/
-      state.onEnter?.call();
-    }
+    // Hold the event lock during awakening so re-entrant handle() calls from
+    // onEnter wait until all restored states finish awakening, then drain FIFO.
+    hsm._runWithEventLock(() {
+      for (final state in activeStates) {
+        // Stop awakening deeper states if an onEnter callback called stop().
+        if (!hsm.isRunning) break;
+        hsm.observer.onStateEnter(state);
+        state.onEnter?.call();
+      }
 
-    // we're not started.
-    hsm.observer.onMachineStarted(hsm);
+      if (hsm.isRunning) {
+        hsm.observer.onMachineStarted(hsm);
+      }
+    });
   }
 }
 

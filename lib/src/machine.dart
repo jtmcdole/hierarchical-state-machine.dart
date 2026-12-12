@@ -93,8 +93,17 @@ final class Machine<S, E> {
     observer.onMachineStarting(this);
     _lifecycle = .running;
     final rootState = root as State<S, E>;
-    rootState._enter([rootState], 0);
-    observer.onMachineStarted(this);
+    // Hold the event lock during startup so re-entrant handle() calls from
+    // onEnter or initial actions queue until the initial tree finishes
+    // entering, then drain in FIFO order.
+    _runWithEventLock(() {
+      rootState._enter([rootState], 0);
+      // Skip onMachineStarted if an entry callback stopped or terminated the
+      // machine during startup.
+      if (isRunning) {
+        observer.onMachineStarted(this);
+      }
+    });
     return true;
   }
 
@@ -243,6 +252,32 @@ final class Machine<S, E> {
     _handlingEvent = true;
     Future.doWhile(_processEventLoop);
     return work.completer.future;
+  }
+
+  /// Runs [body] with the event lock held so re-entrant events wait until
+  /// [body] finishes before being processed.
+  void _runWithEventLock(void Function() body) {
+    // Keep _handlingEvent true across start() and decode() so re-entrant
+    // handle() calls append to _eventQueue instead of starting a nested loop.
+    _handlingEvent = true;
+    var threw = false;
+    try {
+      body();
+    } catch (_) {
+      threw = true;
+      rethrow;
+    } finally {
+      if (!threw && isRunning && _eventQueue.isNotEmpty) {
+        // Hand the lock to the async loop to drain queued events in FIFO order.
+        Future.doWhile(_processEventLoop);
+      } else {
+        // Release leftover work if body() stopped the machine or threw, then
+        // clear the lock and notify settled waiters.
+        _drainQueueAsUnhandled();
+        _handlingEvent = false;
+        _notifySettled();
+      }
+    }
   }
 
   Future<bool> _processEventLoop() {

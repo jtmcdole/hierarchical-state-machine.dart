@@ -108,6 +108,81 @@ void main() {
     expect(m2.stateString, contains('b'));
   });
 
+  test(
+    'decode queues re-entrant events from entry until wake-up completes',
+    () async {
+      final log = <String>[];
+      var triggerOnEnter = false;
+      late Machine<String, String> activeMachine;
+      late Future<bool> goFuture;
+
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'AwakenRtcTest',
+        root: .composite(
+          id: 'root',
+          initial: 's1',
+          children: [
+            .composite(
+              id: 's1',
+              initial: 's1_a',
+              entry: () {
+                log.add('s1:enter');
+                if (triggerOnEnter) {
+                  goFuture = activeMachine.handle('go');
+                }
+              },
+              exit: () => log.add('s1:exit'),
+              on: {'go': .to(target: 's2', action: (_, _) => log.add('s1:go'))},
+              children: [
+                .composite(
+                  id: 's1_a',
+                  entry: () => log.add('s1_a:enter'),
+                  exit: () => log.add('s1_a:exit'),
+                ),
+              ],
+            ),
+            .composite(id: 's2', entry: () => log.add('s2:enter')),
+          ],
+        ),
+      );
+
+      final (m1, errors1) = blueprint.compile();
+      expect(errors1, isEmpty);
+      activeMachine = m1!;
+      m1.start();
+      final json = await serializer.encode(m1);
+
+      log.clear();
+      triggerOnEnter = true;
+      final (m2, errors2) = blueprint.compile();
+      expect(errors2, isEmpty);
+      activeMachine = m2!;
+
+      await serializer.decode(
+        m2,
+        json,
+        stateFactory: (id) => id as String,
+        eventFactory: (e) => e as String,
+        dataFactory: (d) => d,
+      );
+      await m2.settled.timeout(const Duration(seconds: 1));
+
+      expect(await goFuture, isTrue);
+      expect(m2.isHandlingEvent, isFalse);
+      expect(m2.getState('s2')!.isActive, isTrue);
+      expect(m2.getState('s1')!.isActive, isFalse);
+      expect(m2.getState('s1_a')!.isActive, isFalse);
+      expect(log, [
+        's1:enter',
+        's1_a:enter',
+        's1_a:exit',
+        's1:exit',
+        's1:go',
+        's2:enter',
+      ]);
+    },
+  );
+
   test('decode throws StateError on a stopped machine', () async {
     final blueprint = MachineBlueprint<String, String>(
       name: 'DecodeStoppedTest',
@@ -238,6 +313,76 @@ void main() {
       // Resuming with shallow history returns to 'step2'.
       expect(await m2.handle('resume'), isTrue);
       expect(m2.getState('step2')!.isActive, isTrue);
+    },
+  );
+
+  test(
+    'stop called inside entry during decode skips remaining entries and settles',
+    () async {
+      final log = <String>[];
+      var stopOnEnter = false;
+      late Machine<String, String> activeMachine;
+      late Future<void> settledFuture;
+
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'DecodeStopInEntryTest',
+        root: .composite(
+          id: 'root',
+          initial: 's1',
+          children: [
+            .composite(
+              id: 's1',
+              initial: 's1_a',
+              entry: () {
+                log.add('s1:enter');
+                if (stopOnEnter) {
+                  settledFuture = activeMachine.settled;
+                  expect(activeMachine.stop(), isTrue);
+                }
+              },
+              exit: () => log.add('s1:exit'),
+              children: [
+                .composite(
+                  id: 's1_a',
+                  entry: () => log.add('s1_a:enter'),
+                  exit: () => log.add('s1_a:exit'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final (m1, errors1) = blueprint.compile();
+      expect(errors1, isEmpty);
+      activeMachine = m1!;
+      m1.start();
+      final json = await serializer.encode(m1);
+      m1.stop();
+
+      log.clear();
+      stopOnEnter = true;
+      final (m2, errors2) = blueprint.compile();
+      expect(errors2, isEmpty);
+      activeMachine = m2!;
+
+      await serializer.decode(
+        m2,
+        json,
+        stateFactory: (id) => id as String,
+        eventFactory: (e) => e as String,
+        dataFactory: (d) => d,
+      );
+      await settledFuture.timeout(const Duration(seconds: 1));
+      await m2.settled.timeout(const Duration(seconds: 1));
+
+      expect(m2.isRunning, isFalse);
+      expect(m2.isHandlingEvent, isFalse);
+      expect(m2.root.isActive, isFalse);
+      expect(m2.getState('s1')!.isActive, isFalse);
+      expect(m2.getState('s1_a')!.isActive, isFalse);
+      expect(log, ['s1:enter', 's1_a:exit', 's1:exit']);
+      expect(m2.start(), isFalse);
     },
   );
 }
