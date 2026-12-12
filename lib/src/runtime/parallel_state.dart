@@ -143,17 +143,16 @@ final class ParallelState<S, E> extends State<S, E> {
   }
 
   bool _conflictsWithSiblings(_SelectedTransition<S, E> selected) {
-    final handler = selected.handler;
-    final target = handler.target;
+    final target = selected.effectiveTarget;
     if (target == null) return false;
+    final (kind, lca) = selected.effectiveGeometry();
     // Hybrid A3: upward local transition to this ParallelState without history
     // completes only the source region and leaves sibling regions untouched.
     if (identical(target, this) &&
-        handler.kind == .local &&
-        handler.history == .none) {
+        kind == .local &&
+        selected.effectiveHistory == .none) {
       return false;
     }
-    final lca = handler.lca;
     if (lca == null || lca.path.length < path.length) return true;
     return identical(lca, this) && target.path.length <= path.length;
   }
@@ -178,7 +177,11 @@ final class ParallelState<S, E> extends State<S, E> {
     for (final selected in transitions) {
       if (_isEntryInterrupted(generation)) break;
       if (!selected.source.isActive) continue;
-      selected.source._fireHandler(selected.handler, eventData);
+      selected.source._fireHandler(
+        selected.handler,
+        eventData,
+        selected.resolution,
+      );
     }
     return (.handled, null);
   }

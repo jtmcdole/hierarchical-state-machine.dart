@@ -160,6 +160,155 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     hsm._enqueueCompletion(completingState);
   }
 
+  void _runWithJunctionResolution(
+    _JunctionResolution<S, E> resolution,
+    void Function() body,
+  ) {
+    if (resolution.initialChains.isEmpty) {
+      body();
+      return;
+    }
+    final previous = hsm._pendingJunctionChains;
+    hsm._pendingJunctionChains = Map.of(resolution.initialChains);
+    try {
+      body();
+    } finally {
+      hsm._pendingJunctionChains = previous;
+    }
+  }
+
+  void _executeResolvedTransition(
+    BaseState<S, E> target,
+    _JunctionResolution<S, E> resolution, {
+    required TransitionKind kind,
+    required HistoryType history,
+    required BaseState<S, E>? lca,
+    EventData<E>? eventData,
+    ActionFunction<E?, Object?>? action,
+  }) {
+    _runWithJunctionResolution(resolution, () {
+      if (resolution.directChain case final chain?) {
+        _executeJunctionChain(
+          this,
+          chain,
+          kind: kind,
+          eventData: eventData,
+          action: action,
+        );
+      } else {
+        _transition(
+          target,
+          kind: kind,
+          eventData: eventData,
+          action: action,
+          history: history,
+          lca: lca,
+        );
+      }
+    });
+  }
+
+  (TransitionKind, BaseState<S, E>?) _compoundJunctionGeometry(
+    BaseState<S, E> source,
+    List<EventHandler<S, E>> chain,
+    TransitionKind incomingKind,
+  ) {
+    final finalTarget = chain.last.target!;
+    final TransitionKind compoundKind;
+    if (identical(source, finalTarget) || !finalTarget.hasLineage(source)) {
+      compoundKind = .external;
+    } else if (source.isAncestorOf(finalTarget)) {
+      compoundKind = incomingKind;
+    } else {
+      compoundKind = chain.last.kind;
+    }
+    var compoundLca = compoundKind == .local
+        ? (source.isAncestorOf(finalTarget) ? source : finalTarget)
+        : lowestCommonAncestor(source, finalTarget);
+    // An external fan-in junction outside a ParallelState can connect sibling
+    // regions (R1 -> J -> R2); step above any enclosing ParallelState LCA so
+    // the entire ParallelState exits and re-enters cleanly (and orthogonal
+    // conflict detection sees the escape).
+    while (compoundLca is ParallelState<S, E> &&
+        !source.hasLineage(finalTarget)) {
+      compoundLca = compoundLca.parent;
+    }
+    return (compoundKind, compoundLca);
+  }
+
+  /// Executes a pre-resolved static junction [chain] originating from [source]
+  /// as a single UML compound transition (UML 2.5.1 §14.2.3.9.6).
+  void _executeJunctionChain(
+    BaseState<S, E> source,
+    List<EventHandler<S, E>> chain, {
+    TransitionKind kind = .local,
+    EventData<E>? eventData,
+    ActionFunction<E?, Object?>? action,
+  }) {
+    final finalHandler = chain.last;
+    final finalTarget = finalHandler.target!;
+    final (compoundKind, compoundLca) = _compoundJunctionGeometry(
+      source,
+      chain,
+      kind,
+    );
+
+    hsm._notifyTransition(
+      source,
+      finalTarget,
+      eventData?.event,
+      eventData?.data,
+      compoundKind,
+    );
+
+    void runCompoundActions(E? event, Object? data) {
+      action?.call(event, data);
+      if (!hsm.isRunning) return;
+      for (final segment in chain) {
+        segment.action?.call(event, data);
+        if (!hsm.isRunning) return;
+      }
+    }
+
+    // Hybrid A3 upward local transition through a junction (e.g. s12 -> J -> s1).
+    if (compoundKind == .local &&
+        finalHandler.history == .none &&
+        finalTarget is State<S, E> &&
+        finalTarget.isAncestorOf(source)) {
+      source._transitionUpwardLocal(
+        finalTarget,
+        eventData: eventData,
+        action: runCompoundActions,
+      );
+      return;
+    }
+
+    final nextPath = finalTarget.path;
+    final lcaIndex = compoundLca == null ? 0 : compoundLca.path.length;
+
+    source._exitToLca(compoundLca, nextPath);
+    if (!hsm.isRunning) return;
+
+    runCompoundActions(eventData?.event, eventData?.data);
+    if (!hsm.isRunning) return;
+
+    if (lcaIndex < nextPath.length) {
+      nextPath[lcaIndex]._enter(
+        nextPath,
+        lcaIndex,
+        eventData: eventData,
+        history: finalHandler.history,
+      );
+    } else {
+      finalTarget._enter(
+        nextPath,
+        lcaIndex,
+        eventData: eventData,
+        history: finalHandler.history,
+      );
+    }
+  }
+
   void _exitToLca(BaseState<S, E>? lca, List<BaseState<S, E>> nextPath) {
     final released = <EventData<E>>{};
     switch (lca) {
@@ -193,7 +342,10 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
         lca._regionCompleted = false;
         lca._completionDispatched = false;
         lca.active?._exit(released: released);
-      case ChoiceState<S, E>() || ForkState<S, E>() || TerminateState<S, E>():
+      case ChoiceState<S, E>() ||
+          JunctionState<S, E>() ||
+          ForkState<S, E>() ||
+          TerminateState<S, E>():
         break;
     }
     hsm._flushDeferredReplays(released);

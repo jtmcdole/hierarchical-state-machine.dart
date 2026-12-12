@@ -76,6 +76,7 @@ final class PlantUmlEncoder<S, E> {
     CompositeBlueprint<S, E>(:final children) ||
     ParallelBlueprint<S, E>(:final children) => children.any(_containsFork),
     ChoiceBlueprint<S, E>() ||
+    JunctionBlueprint<S, E>() ||
     FinalBlueprint<S, E>() ||
     TerminateBlueprint<S, E>() => false,
   };
@@ -93,6 +94,10 @@ final class PlantUmlEncoder<S, E> {
       case ChoiceBlueprint<S, E>():
         buffer.writeln(
           '${spaces}state ${_stateHeader(definition.id, aliases)} <<choice>>',
+        );
+      case JunctionBlueprint<S, E>():
+        buffer.writeln(
+          '${spaces}state ${_stateHeader(definition.id, aliases)} <<junction>>',
         );
       case ForkBlueprint<S, E>():
         buffer.writeln(
@@ -385,6 +390,8 @@ final class PlantUmlEncoder<S, E> {
     switch (definition) {
       case ChoiceBlueprint<S, E>():
         _encodeChoiceTransitions(definition, buffer, aliases);
+      case JunctionBlueprint<S, E>():
+        _encodeJunctionTransitions(definition, buffer, aliases);
       case ForkBlueprint<S, E>():
         for (final trans in definition.transitions) {
           _writeTransition(
@@ -451,6 +458,37 @@ final class PlantUmlEncoder<S, E> {
           hasAction: branch.action != null,
         );
       }
+    }
+  }
+
+  void _encodeJunctionTransitions(
+    JunctionBlueprint<S, E> definition,
+    StringBuffer buffer,
+    _StateAliases<S> aliases,
+  ) {
+    for (final trans in definition.transitions) {
+      for (final branch in trans.transitions) {
+        _writeTransition(
+          buffer,
+          definition.id,
+          aliases,
+          target: branch.target,
+          history: branch.history,
+          hasGuard: branch.guard != null,
+          hasAction: branch.action != null,
+        );
+      }
+    }
+    if (definition.defaultTransition case final def?) {
+      _writeTransition(
+        buffer,
+        definition.id,
+        aliases,
+        target: def.target,
+        history: def.history,
+        hasAction: def.action != null,
+        isDefault: true,
+      );
     }
   }
 
@@ -614,6 +652,7 @@ final class _StateAliases<S> {
       CompositeBlueprint<S, Object?>(:final children) ||
       ParallelBlueprint<S, Object?>(:final children) => children,
       ChoiceBlueprint<S, Object?>() ||
+      JunctionBlueprint<S, Object?>() ||
       ForkBlueprint<S, Object?>() ||
       FinalBlueprint<S, Object?>() ||
       TerminateBlueprint<S, Object?>() => null,
