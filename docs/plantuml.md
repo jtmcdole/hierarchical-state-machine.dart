@@ -82,9 +82,9 @@ The encoder walks the blueprint tree in two passes: first it declares the state 
 
 ```mermaid
 flowchart LR
-    BP["MachineBlueprint"] --> Scan["Scan for ForkBlueprint"]
-    Scan --> States["Pass 1: Declare states, initials, entry/exit, deferrals"]
-    States --> Transitions["Pass 2: Emit arrows for events, choices, and forks"]
+    BP["MachineBlueprint"] --> Scan["Scan for Fork/Join and build ID aliases"]
+    Scan --> States["Pass 1: Declare states, details, children, and initials"]
+    States --> Transitions["Pass 2: Emit arrows for events, completions, timers, and pseudostates"]
     Transitions --> Output["PlantUML text (@startuml ... @enduml)"]
 ```
 
@@ -92,12 +92,16 @@ The table below shows how each blueprint element appears in the output:
 
 | Blueprint element | PlantUML output |
 | --- | --- |
-| `CompositeBlueprint` | `state id { ... }` with `[*] --> initial` if `initial` is set |
+| `CompositeBlueprint` | `state id { ... }` with `[*] --> initial` emitted after child blocks if `initial` is set |
 | `ParallelBlueprint` | `state id { ... }` with children separated by `--` or `||` |
 | `ChoiceBlueprint` | `state id <<choice>>` with `[else]` on `defaultTransition` |
+| `JunctionBlueprint` | `state id <<junction>>` with outgoing arrows and `[else]` on optional `defaultTransition` |
 | `ForkBlueprint` | `state id <<fork>>` with outgoing arrows to each target |
+| `JoinBlueprint` | `state id <<join>>` with outgoing arrows and `[else]` on optional `defaultTransition` |
 | `FinalBlueprint` / `TerminateBlueprint` | `state id <<end>>` |
-| `entry` / `exit` callbacks | `id : onEnter: Action()` / `id : onExit: Action()` |
+| `entry` / `doActivity` / `exit` | `id : onEnter: Action()`, `id : do / Activity()`, `id : onExit: Action()` |
+| `after` time events | `source --> target : after(5s)` for external timers, or `id : after(5s): [Guard()] / Action()` inside the state body |
+| `shallowHistoryDefault` / `deepHistoryDefault` | `[H] --> target` and `[H*] --> target` inside the composite body (with `: / Action()` if an action is set) |
 | Internal transition (`target: null`) | `id : event: [Guard()] / Action()` inside the state body |
 | `defer` set | `id : defer:\l  event,` inside the state body |
 | `HistoryType.shallow` / `HistoryType.deep` | Target suffixed with `[H]` or `[H*]` |
@@ -105,7 +109,9 @@ The table below shows how each blueprint element appears in the output:
 
 Dart closures do not expose their source code at runtime. Whenever a guard or action exists, the encoder prints `[Guard()]` or `/ Action()`.
 
-If a blueprint contains a `ForkBlueprint`, the encoder omits `--` and `||` separators inside parallel states. PlantUML rejects fork arrows that cross separator lines.
+State IDs with characters outside bare PlantUML identifiers (such as spaces or hyphens) are quoted and mapped to collision-safe aliases, such as `state "parent state" as parent_state { ... }`.
+
+When a blueprint contains a `ForkBlueprint` or `JoinBlueprint`, the encoder omits `--` and `||` separators inside parallel states. PlantUML rejects arrows that cross separator lines.
 
 ## Rendering the output
 

@@ -1,6 +1,6 @@
 # Core concepts
 
-This guide explains how `hierarchical_state_machine` organizes states, routes events, and runs transitions. Every rule follows the UML 2.5.1 and Precise Semantics of UML State Machines (PSSM) specifications.
+This guide explains how `hierarchical_state_machine` organizes states, routes events, and runs transitions. It follows UML 2.5.1 and PSSM v1.0, with Dart adaptations listed at the end.
 
 ## Blueprints and machines
 
@@ -19,7 +19,7 @@ flowchart LR
 Separating the blueprint from the runtime machine gives you three benefits:
 
 - You can compile one blueprint into many independent `Machine` instances.
-- The compiler checks for duplicate IDs, missing targets, invalid initial states, and invalid forks before your code runs.
+- The compiler checks for duplicate IDs, missing targets, invalid initial states, pseudostate cycles, invalid forks, invalid joins, and negative timer durations before your code runs.
 - The compiler precomputes state paths and lowest common ancestors (LCAs), so transitions do not search the tree at runtime.
 
 ```dart
@@ -65,7 +65,9 @@ A transition in the `on` map can behave in three ways depending on its `target` 
 | `kind: .local` (default) | Only descendants below LCA | Descendants below LCA | Transition between a parent and its own child without restarting the parent. |
 | `kind: .external` | Yes, including parent/self | Yes, including parent/self | Force a state to run its `exit` and `entry` callbacks again. |
 
-The difference between `TransitionKind.local` and `TransitionKind.external` only matters when the source and target share a parent-child lineage (or are the same state).
+The difference between `TransitionKind.local` and `TransitionKind.external` only applies when the source and target share a proper ancestor-descendant lineage. Non-lineage transitions and self-transitions always normalize to `TransitionKind.external`.
+
+An upward `TransitionKind.local` transition without history exits the active child subtree, runs the action, and marks the enclosing region completed without re-entering its `initial` child (PSSM `Transition 011-C`). Use `TransitionKind.external` to exit and re-enter the enclosing state instead.
 
 ```mermaid
 flowchart TB
@@ -184,7 +186,7 @@ final (machine, errors) = blueprint.compile(
 );
 ```
 
-`MachineObserver` provides hooks for every lifecycle point: `onMachineStarting`, `onMachineStarted`, `onMachineStopped`, `onMachineTerminated`, `onEventQueued`, `onEventHandling`, `onEventHandled`, `onEventDeferred`, `onEventDropped`, `onEventUnhandled`, `onEventError`, `onStateEnter`, `onStateExit`, `onTransition`, and `onInternalTransition`.
+`MachineObserver` provides hooks for every lifecycle point: `onMachineStarting`, `onMachineStarted`, `onMachineStopped`, `onMachineTerminated`, `onEventQueued`, `onEventHandling`, `onEventHandled`, `onEventDeferred`, `onEventUnhandled`, `onEventError`, `onActivityError`, `onStateEnter`, `onStateExit`, `onTransition`, and `onInternalTransition`.
 
 ## Reusing and modifying blueprints
 
@@ -209,6 +211,25 @@ final extended = baseBlueprint
 
 Nullable fields in `copyWith` accept a named record `(to: value)` so you can distinguish between leaving a field unchanged and setting it to `null` with `(to: null)`. See [example/copy_with.dart](../example/copy_with.dart) for a complete runnable program.
 
+## UML 2.5.1 and PSSM v1.0 deviations
+
+The engine follows UML 2.5.1 and PSSM v1.0 closely. It implements pooled completion priority, 2-phase orthogonal conflict resolution, PSSM deferral priority, cancelable `doActivity`, static `Junction` lookahead, and orthogonal `Join` synchronization. The table below lists each Dart adaptation where this library differs from the raw specs.
+
+| Area | Library behavior | UML 2.5.1 / PSSM v1.0 spec |
+| --- | --- | --- |
+| Callbacks vs. fUML activities | Synchronous `StateFunction`, `GuardFunction`, and `ActionFunction` closures; `entry` and `exit` take no event or data. | fUML `Activity` executions with `EventTriggeredExecution` parameter passing. |
+| Default transition kind and internal transitions | Transitions default to `TransitionKind.local`; `target: null` marks an internal transition instead of a third enum value. | UML Fig. 14.1 defaults to `external` and uses a three-value `TransitionKind` enum (`external`, `local`, `internal`). |
+| Upward local transitions | An upward `TransitionKind.local` transition without history exits the active substate and marks the enclosing region completed without re-entering its `initial` child. | PSSM `Transition 011-C` completes the enclosing state on local upward exit; UML also permits re-entry via external transitions. |
+| Inline `initial` and resting composites | `initial` and `initialAction` live on `CompositeBlueprint`; omitting `initial` creates a resting composite state. | Explicit `InitialPseudostate` vertex; PSSM completes an empty composite immediately. |
+| History on transitions and parallel deep history | Transitions specify `history: .shallow` or `.deep`, and `CompositeBlueprint` holds optional default history transitions; targeting a `ParallelBlueprint` with `.deep` restores all regions deeply. | History pseudostates belong to a single `Region`; restoring all regions in UML requires a `fork` to each region's `H*`. |
+| Implicit `Region` model | Direct children of `ParallelBlueprint` act as its orthogonal regions without a separate `Region` class. | Separate `Region` metaclass without `entry` or `exit` behaviors. |
+| Deterministic declaration order | `TransitionBlueprint.any`, `ChoiceBlueprint.options`, `JunctionBlueprint.transitions`, and orthogonal regions evaluate in declaration order, short-circuiting on the first passing guard. | UML and PSSM leave equal-priority tie-breaking and region ordering non-deterministic. |
+| Required `defaultTransition` on `ChoiceBlueprint` | Compile-time required fallback prevents ill-formed deadlocked choices at runtime. | UML §14.2.3.7 recommends an `[else]` branch but leaves omission as a runtime fault. |
+| Graceful `Machine.stop()` | `stop()` exits active states bottom-up through `root`, completes pending `handle()` futures with `false`, and closes `onSettled`. | UML and PSSM define only abrupt `Terminate` without a graceful exit-running stop. |
+| JSON `Serializer` and wake-up | Snapshots active states, history, deferrals, completion flags, and partial join arrivals with a SHA-1 fingerprint; `decode()` runs `entry` top-down without running `initial` transitions. | Outside UML and PSSM. |
+| Blueprint transforms and `MachineObserver` | Immutable `copyWith` and `replaceState` replace UML behavioral inheritance, and `MachineObserver` provides passive tracing hooks. | UML §14.3 Redefinition and PSSM harness tracing. |
+| Deferred `handle()` resolution | `handle()` resolves to `true` as soon as a state defers the event, avoiding deadlocks for single-threaded Dart callers (without guaranteeing eventual handling on replay). | PSSM `Deferred 007` blocks synchronous `CallEvent` callers until replay; async `SignalEvent` is fire-and-forget. |
+
 ## Next steps
 
-Read [Advanced states](advanced-states.md) to learn about parallel regions, history restoration, forks, choices, completion transitions, and event deferral.
+Read [Advanced states](advanced-states.md) to learn about parallel regions, completion transitions, `doActivity`, `after` timers, history restoration, `Choice`, `Junction`, `Fork`, `Join`, `Terminate`, and event deferral.
