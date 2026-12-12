@@ -2,8 +2,8 @@ part of '../machine.dart';
 
 /// A simple state, which can have at most one active child.
 ///
-/// States can handle events by registering [EventHandler] via the [addHandler]
-/// and [addHandlers] methods. See EventHandler for more information.
+/// States can handle events by registering [EventHandler] via [addHandler].
+/// See [EventHandler] for more information.
 base class State<S, E> extends BaseState<S, E> {
   /// Direct descendants of this state.
   final _children = <State<S, E>>[];
@@ -77,29 +77,23 @@ base class State<S, E> extends BaseState<S, E> {
     parent?._children.add(this);
   }
 
-  /// Create a new child state for this state.
-  State<S, E> newChild(S id, {bool historyEnabled = false}) =>
-      State(id, hsm, parent: this);
-
   /// Adds a handler for [event] to this state's [handlers].
   ///
   /// Events are handled in the order they are installed. See [EventHandler] for
   /// a deeper explanation of the parameters.
-  List<EventHandler<S, E>> addHandler<D extends Object?>(
+  List<EventHandler<S, E>> addHandler(
     E event, {
     BaseState<S, E>? target,
-    GuardFunction<E?, D>? guard,
-    ActionFunction<E?, D>? action,
+    GuardFunction<E?, Object?>? guard,
+    ActionFunction<E?, Object?>? action,
     TransitionKind kind = .local,
-    HistoryType history = HistoryType.none,
+    HistoryType history = .none,
   }) => (handlers[event] ??= [])
     ..add(
       EventHandler(
         target: target,
-        guard: guard == null ? null : (event, data) => guard(event, data as D),
-        action: action == null
-            ? null
-            : (event, data) => action(event, data as D),
+        guard: guard,
+        action: action,
         kind: kind,
         history: history,
       ),
@@ -115,7 +109,7 @@ base class State<S, E> extends BaseState<S, E> {
     bool Function()? guard,
     void Function()? action,
     TransitionKind kind = .local,
-    HistoryType history = HistoryType.none,
+    HistoryType history = .none,
   }) {
     completionHandlers.add(
       CompletionHandler(
@@ -129,7 +123,7 @@ base class State<S, E> extends BaseState<S, E> {
   }
 
   /// Called by a child state when it has reached a FinalState.
-  void onChildFinal(BaseState<S, E> child) {
+  void onChildFinal() {
     _checkCompletion();
   }
 
@@ -178,16 +172,10 @@ base class State<S, E> extends BaseState<S, E> {
     // when its own direct active child is a FinalState.
     if (hsm.isRunning && isCompleted) {
       if (parent case final ParallelState<S, E> parallel) {
-        parallel.onChildFinal(this);
+        parallel.onChildFinal();
       }
     }
   }
-
-  /// Adds multiple handlers for [event] to this state's [handlers].
-  List<EventHandler<S, E>> addHandlers(
-    E event,
-    List<EventHandler<S, E>> handlers,
-  ) => this.handlers.putIfAbsent(event, () => [])..addAll(handlers);
 
   /// Registers [event] as deferred by this state.
   ///
@@ -202,32 +190,32 @@ base class State<S, E> extends BaseState<S, E> {
   // 3. This state's deferrals.
   // 4. Return unhandled so the event bubbles to the parent.
   (HandledStatus, Set<EventData<E>>?) _handle(EventData<E> eventData) {
-    if (active?._handle(eventData) case (var status, var deferrals)) {
-      if (status != HandledStatus.unhandled) {
+    if (active?._handle(eventData) case (final status, final deferrals)) {
+      if (status != .unhandled) {
         return (status, deferrals);
       }
     }
     // A descendant's guard or callback may have stopped the machine without
     // handling the event; stop bubbling before checking this state's handlers.
-    if (!hsm.isRunning) return (HandledStatus.unhandled, null);
+    if (!hsm.isRunning) return (.unhandled, null);
 
     if (handlers[eventData.event] case final eventHandlers?) {
       if (_dispatchHandlers(eventHandlers, eventData)) {
-        return (HandledStatus.handled, null);
+        return (.handled, null);
       }
       // Stop before checking deferrals if a handler guard stopped the machine.
-      if (!hsm.isRunning) return (HandledStatus.unhandled, null);
+      if (!hsm.isRunning) return (.unhandled, null);
     }
 
     // Check for deferral
     if (deferEvents.contains(eventData.event)) {
       hsm.observer.onEventDeferred(this, eventData.event, eventData.data);
       deferredQueue.add(eventData);
-      return (HandledStatus.deferred, deferredQueue);
+      return (.deferred, deferredQueue);
     }
 
     hsm.observer.onEventUnhandled(this, eventData.event, eventData.data);
-    return (HandledStatus.unhandled, null);
+    return (.unhandled, null);
   }
 
   bool _dispatchHandlers(
@@ -270,10 +258,10 @@ base class State<S, E> extends BaseState<S, E> {
   }
 
   /// Performs the exit logic for this state and any active child.
-  void _exit(List<BaseState<S, E>> to) {
+  void _exit() {
     // Exit bottom-up: skip if already inactive, then exit active child first.
     if (!isActive) return;
-    active?._exit(to);
+    active?._exit();
     // Re-check isActive after child exit to avoid double-exiting if a
     // descendant's onExit called stop() and already exited this state.
     if (!isActive) return;
@@ -288,7 +276,7 @@ base class State<S, E> extends BaseState<S, E> {
     // Replay deferred events to the front of the queue in original order
     // (prepending in reverse). Skip replay if onExit stopped the machine.
     if (hsm.isRunning && deferredQueue.isNotEmpty) {
-      for (var deferral in [...deferredQueue].reversed) {
+      for (final deferral in [...deferredQueue].reversed) {
         // Skip events already handled during an earlier replay (for example,
         // when deferred in multiple regions of a parallel state).
         if (!deferral.handled) {
@@ -344,7 +332,7 @@ base class State<S, E> extends BaseState<S, E> {
     List<BaseState<S, E>> path,
     int index, {
     EventData<E>? eventData,
-    HistoryType history = HistoryType.none,
+    HistoryType history = .none,
   }) {
     // Step 1: Activate this state if not already active.
     _activateOnEnter();
@@ -364,15 +352,12 @@ base class State<S, E> extends BaseState<S, E> {
       // Step 3: At the end of the explicit path, restore shallow or deep
       // history if requested and previously recorded. Shallow history stops at
       // this child (passing HistoryType.none); deep history propagates down.
-      if (history != HistoryType.none && _history != null) {
+      if (_history case final target? when history != .none) {
         hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
         _transition(
-          _history!,
+          target,
           eventData: eventData,
-          history: switch (history) {
-            HistoryType.deep => HistoryType.deep,
-            _ => HistoryType.none,
-          },
+          history: history == .deep ? .deep : .none,
           lca: this,
         );
         return;
@@ -380,10 +365,10 @@ base class State<S, E> extends BaseState<S, E> {
 
       // Step 4: Fall back to initialState for default entry or when history
       // was requested on a state with no recorded history yet.
-      if (initialState != null) {
+      if (initialState case final target?) {
         hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
         _transition(
-          initialState!,
+          target,
           eventData: eventData,
           action: _handleInitialAction,
           lca: this,

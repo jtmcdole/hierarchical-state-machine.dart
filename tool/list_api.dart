@@ -232,6 +232,14 @@ void handleLibrary(ResolvedLibraryResult libraryResult, StringBuffer buffer) {
       buffer.writeln(
         '## Global Variable: `${getter.returnType.getDisplayString()} $name`',
       );
+    } else if (element.kind == ElementKind.TYPE_ALIAS) {
+      final alias = element as TypeAliasElement;
+      final typeParams = alias.typeParameters.isEmpty
+          ? ''
+          : '<${[for (final tp in alias.typeParameters) tp.bound == null ? '${tp.name}' : '${tp.name} extends ${tp.bound!.getDisplayString()}'].join(', ')}>';
+      buffer.writeln(
+        '## Typedef: `$name$typeParams = ${alias.aliasedType.getDisplayString()}`',
+      );
     }
   }
 }

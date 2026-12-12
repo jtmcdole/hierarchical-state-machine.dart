@@ -5,13 +5,9 @@ part of '../machine.dart';
 /// A [ForkTransition] specifies a [target] state within an orthogonal region
 /// of a [ParallelState], along with an optional [action] to execute during
 /// the transition and a [history] type for entry.
-class ForkTransition<S, E> {
+final class ForkTransition<S, E> {
   /// The destination state for this branch of the fork.
   final BaseState<S, E> target;
-
-  /// The lowest common ancestor between the source state and the target state.
-  /// Pre-calculated during compilation for performance.
-  BaseState<S, E>? lca;
 
   /// An optional effect behavior executed when this branch is taken.
   final ActionFunction<E?, Object?>? action;
@@ -22,11 +18,7 @@ class ForkTransition<S, E> {
   /// A [ForkTransition] specifies a [target] state within an orthogonal region
   /// of a [ParallelState], along with an optional [action] to execute during
   /// the transition and a [history] type for entry.
-  ForkTransition({
-    required this.target,
-    this.action,
-    this.history = HistoryType.none,
-  });
+  ForkTransition({required this.target, this.action, this.history = .none});
 
   @override
   String toString() => 'ForkTransition(target: $target, history: $history)';
@@ -43,7 +35,7 @@ class ForkTransition<S, E> {
 /// 2. Have a [ParallelState] as the Lowest Common Ancestor (LCA) of all targets.
 /// 3. Have no more targets than there are regions in that [ParallelState].
 /// 4. Target each orthogonal region at most once.
-base class ForkState<S, E> extends BaseState<S, E> {
+final class ForkState<S, E> extends BaseState<S, E> {
   /// The set of simultaneous transitions outgoing from this fork.
   final List<ForkTransition<S, E>> children;
   ParallelState<S, E>? _targetsLca;
@@ -77,7 +69,7 @@ base class ForkState<S, E> extends BaseState<S, E> {
     int index, {
     EventData<E>? eventData,
     // ignore: unused_element_parameter
-    HistoryType history = HistoryType.none,
+    HistoryType history = .none,
   }) {
     hsm.observer.onStateEnter(this);
 
