@@ -38,20 +38,17 @@ base class State<S, E> extends BaseState<S, E> {
   @visibleForTesting
   State<S, E>? get history => _history;
 
-  /// Recursively clears history for this state and all its descendants.
-  void _clearHistory() {
-    _history = null;
-    for (final child in _children) {
-      child._clearHistory();
-    }
-  }
-
   /// Whether this state is currently in the active chain of states from root.
   ///
   /// Note: the direct children of [ParallelState]s are all considered active if
   /// the parallel state is active.
   @override
   bool isActive = false;
+
+  // Re-entrancy guard set immediately before notifying observers and invoking
+  // onExit so isActive remains true during onExit while preventing double-exit
+  // if onExit calls Machine.stop().
+  bool _exiting = false;
 
   /// Called when the state is exiting.
   final StateFunction? onExit;
@@ -210,6 +207,7 @@ base class State<S, E> extends BaseState<S, E> {
     // Check for deferral
     if (deferEvents.contains(eventData.event)) {
       hsm.observer.onEventDeferred(this, eventData.event, eventData.data);
+      if (!hsm.isRunning) return (.unhandled, null);
       deferredQueue.add(eventData);
       return (.deferred, deferredQueue);
     }
@@ -258,29 +256,33 @@ base class State<S, E> extends BaseState<S, E> {
   }
 
   /// Performs the exit logic for this state and any active child.
-  void _exit() {
-    // Exit bottom-up: skip if already inactive, then exit active child first.
-    if (!isActive) return;
-    active?._exit();
-    // Re-check isActive after child exit to avoid double-exiting if a
-    // descendant's onExit called stop() and already exited this state.
-    if (!isActive) return;
+  void _exit({Set<EventData<E>>? released}) {
+    // Exit bottom-up: skip if already inactive or already exiting (guards
+    // against re-entrant stop() from this state's own onExit).
+    if (!isActive || _exiting) return;
+    active?._exit(released: released);
+    // Re-check after child exit in case a descendant's onExit called stop()
+    // and already exited this state.
+    if (!isActive || _exiting) return;
 
-    if (parent?.active == this) {
-      parent?._active = null;
+    _exiting = true;
+    try {
+      hsm._notifyStateExit(this);
+      onExit?.call();
+    } finally {
+      if (parent?.active == this) {
+        parent?._active = null;
+      }
+      isActive = false;
+      _exiting = false;
     }
-    isActive = false;
-    hsm._notifyStateExit(this);
-    onExit?.call();
 
-    // Replay deferred events to the front of the queue in original order
-    // (prepending in reverse). Skip replay if onExit stopped the machine.
-    if (hsm.isRunning && deferredQueue.isNotEmpty) {
-      for (final deferral in [...deferredQueue].reversed) {
-        // Skip events already handled during an earlier replay (for example,
-        // when deferred in multiple regions of a parallel state).
+    // Collect deferred events for FIFO replay once the full exit pass below
+    // the LCA finishes. Skip collection if onExit stopped the machine.
+    if (hsm.isRunning && released != null && deferredQueue.isNotEmpty) {
+      for (final deferral in deferredQueue) {
         if (!deferral.handled) {
-          hsm._prependWork(deferral);
+          released.add(deferral);
         }
       }
       deferredQueue.clear();
@@ -295,7 +297,9 @@ base class State<S, E> extends BaseState<S, E> {
     isActive = true;
     if (!isRoot) {
       parent?._active = this;
-      parent?._history = this;
+      if (this is! FinalState<S, E>) {
+        parent?._history = this;
+      }
     }
     hsm._notifyStateEnter(this);
     onEnter?.call();

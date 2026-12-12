@@ -29,9 +29,10 @@ final class FinalState<S, E> extends State<S, E> {
     // Abort if entry stopped the machine before clearing history or notifying
     // the parent.
     if (!hsm.isRunning) return;
-    // Clear parent history once a region reaches a FinalState, then notify the
-    // direct parent so it can run its completion transitions.
-    parent?._clearHistory();
+    // Clear only the immediate parent's history once its region reaches a
+    // FinalState, leaving untouched inner composite histories intact, then
+    // notify the direct parent so it can run its completion transitions.
+    parent?._history = null;
     parent?.onChildFinal();
   }
 }

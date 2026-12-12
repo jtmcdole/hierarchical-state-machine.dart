@@ -129,11 +129,12 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
   }
 
   void _exitToLca(BaseState<S, E>? lca, List<BaseState<S, E>> nextPath) {
+    final released = <EventData<E>>{};
     switch (lca) {
       case null:
         // External transition on root: no ancestor stays active, so exit the
         // entire active tree bottom-up including root.
-        hsm._root._exit();
+        hsm._root._exit(released: released);
       case ParallelState<S, E>():
         // ParallelState.active is always null because all regions are active
         // concurrently. For a local transition into one region, exit only that
@@ -142,23 +143,24 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
         final regionIndex = lca.path.length;
         if (regionIndex < nextPath.length) {
           if (nextPath[regionIndex] case final State<S, E> region) {
-            region._exit();
+            region._exit(released: released);
           }
         } else {
           for (final region in lca._children) {
             // Stop exiting further regions if an onExit callback stopped the
             // machine.
             if (!hsm.isRunning) return;
-            region._exit();
+            region._exit(released: released);
           }
         }
       case State<S, E>():
         // Composite LCA: exit its single active child subtree bottom-up while
         // keeping the LCA itself active.
-        lca.active?._exit();
+        lca.active?._exit(released: released);
       case ChoiceState<S, E>() || ForkState<S, E>() || TerminateState<S, E>():
         break;
     }
+    hsm._flushDeferredReplays(released);
   }
 
   @override
