@@ -136,6 +136,7 @@ final class MachineBlueprint<S, E> {
           errors,
         );
       case JunctionBlueprint<S, E>():
+        hsm._hasJunctions = true;
         return _recordState(
           def,
           JunctionState<S, E>(def.id, hsm, parent: parent),
@@ -282,98 +283,46 @@ final class MachineBlueprint<S, E> {
     Map<S, BaseState<S, E>> statesMap,
     List<ValidationError> errors,
   ) {
-    final defaultTransDef = def.defaultTransition;
-    final defaultTarget = statesMap[defaultTransDef.target];
-    if (defaultTarget == null) {
-      errors.add(
-        MissingStateError(defaultTransDef.target, def.id, 'default transition'),
-      );
-    } else {
-      _rejectNonCompletionJoinTarget(
-        defaultTarget,
-        def.id,
-        'choice default',
-        errors,
-      );
-      final effectiveKind = _effectiveKind(
-        choice,
-        defaultTarget,
-        defaultTransDef.kind,
-      );
-      choice.defaultChoice = EventHandler<S, E>(
-        target: defaultTarget,
-        action: defaultTransDef.action,
-        kind: effectiveKind,
-        history: defaultTransDef.history,
-      );
-      _validateParallelHistory(
-        choice,
-        defaultTarget,
-        defaultTransDef.history,
-        errors,
-        prefix: 'choice default transition',
-      );
-
-      final lca = _resolveLca(choice, defaultTarget, effectiveKind);
-      choice.defaultChoice.lca = lca;
-      _validateOrthogonalTransition(choice, defaultTarget, lca, errors);
+    final defaultDef = def.defaultTransition;
+    final defaultHandler = _resolveBranch(
+      choice,
+      targetId: defaultDef.target,
+      guard: null,
+      action: defaultDef.action,
+      kind: defaultDef.kind,
+      history: defaultDef.history,
+      statesMap: statesMap,
+      errors: errors,
+      missingContext: 'default transition',
+      joinContext: 'choice default',
+      historyPrefix: 'choice default transition',
+    );
+    if (defaultHandler != null) {
+      choice.defaultChoice = defaultHandler;
     }
 
     // Recursively expand TransitionBlueprint.any branches in declaration order
     // so each leaf branch becomes a guarded choice transition.
     for (final trans in def.transitions) {
       for (final branch in trans.transitions) {
-        _resolveChoiceOption(branch, def, choice, statesMap, errors);
+        final handler = _resolveBranch(
+          choice,
+          targetId: branch.target,
+          guard: branch.guard,
+          action: branch.action,
+          kind: branch.kind,
+          history: branch.history,
+          statesMap: statesMap,
+          errors: errors,
+          missingContext: 'choice option',
+          joinContext: 'choice option',
+          historyPrefix: 'choice optional transition',
+        );
+        if (handler != null) {
+          choice.choiceOptions.add(handler);
+        }
       }
     }
-  }
-
-  void _resolveChoiceOption(
-    TransitionBlueprint<S, E> optionDef,
-    ChoiceBlueprint<S, E> def,
-    ChoiceState<S, E> choice,
-    Map<S, BaseState<S, E>> statesMap,
-    List<ValidationError> errors,
-  ) {
-    final targetId = optionDef.target;
-    if (targetId == null) {
-      errors.add(
-        TransitionError<S>(
-          choice.id,
-          null,
-          'choice option must specify a target state',
-        ),
-      );
-      return;
-    }
-
-    final target = statesMap[targetId];
-    if (target == null) {
-      errors.add(MissingStateError<S>(targetId, def.id, 'choice option'));
-      return;
-    }
-    _rejectNonCompletionJoinTarget(target, def.id, 'choice option', errors);
-
-    final effectiveKind = _effectiveKind(choice, target, optionDef.kind);
-    final handler = EventHandler<S, E>(
-      target: target,
-      guard: optionDef.guard,
-      action: optionDef.action,
-      kind: effectiveKind,
-      history: optionDef.history,
-    );
-    _validateParallelHistory(
-      choice,
-      target,
-      optionDef.history,
-      errors,
-      prefix: 'choice optional transition',
-    );
-
-    final lca = _resolveLca(choice, target, effectiveKind);
-    handler.lca = lca;
-    _validateOrthogonalTransition(choice, target, lca, errors);
-    choice.choiceOptions.add(handler);
   }
 
   void _resolveJunction(
@@ -398,98 +347,91 @@ final class MachineBlueprint<S, E> {
     }
 
     for (final branchDef in flatBranches) {
-      _resolveJunctionBranch(branchDef, def, junction, statesMap, errors);
+      final handler = _resolveBranch(
+        junction,
+        targetId: branchDef.target,
+        guard: branchDef.guard,
+        action: branchDef.action,
+        kind: branchDef.kind,
+        history: branchDef.history,
+        statesMap: statesMap,
+        errors: errors,
+        missingContext: 'junction transition',
+        joinContext: 'junction',
+        historyPrefix: 'junction transition',
+      );
+      if (handler != null) {
+        junction.branches.add(handler);
+      }
     }
 
     if (def.defaultTransition case final defaultDef?) {
-      _resolveJunctionDefault(defaultDef, def, junction, statesMap, errors);
+      junction.defaultBranch = _resolveBranch(
+        junction,
+        targetId: defaultDef.target,
+        guard: null,
+        action: defaultDef.action,
+        kind: defaultDef.kind,
+        history: defaultDef.history,
+        statesMap: statesMap,
+        errors: errors,
+        missingContext: 'junction default transition',
+        joinContext: 'junction default',
+        historyPrefix: 'junction default transition',
+      );
     }
   }
 
-  void _resolveJunctionBranch(
-    TransitionBlueprint<S, E> branchDef,
-    JunctionBlueprint<S, E> def,
-    JunctionState<S, E> junction,
-    Map<S, BaseState<S, E>> statesMap,
-    List<ValidationError> errors,
-  ) {
-    final targetId = branchDef.target;
+  EventHandler<S, E>? _resolveBranch(
+    BaseState<S, E> source, {
+    required S? targetId,
+    required GuardFunction<E?, Object?>? guard,
+    required ActionFunction<E?, Object?>? action,
+    required TransitionKind kind,
+    required HistoryType history,
+    required Map<S, BaseState<S, E>> statesMap,
+    required List<ValidationError> errors,
+    required String missingContext,
+    required String joinContext,
+    required String historyPrefix,
+  }) {
     if (targetId == null) {
       errors.add(
         TransitionError<S>(
-          junction.id,
+          source.id,
           null,
-          'junction transition must specify a target state',
+          '$missingContext must specify a target state',
         ),
       );
-      return;
+      return null;
     }
 
     final target = statesMap[targetId];
     if (target == null) {
-      errors.add(MissingStateError<S>(targetId, def.id, 'junction transition'));
-      return;
+      errors.add(MissingStateError<S>(targetId, source.id, missingContext));
+      return null;
     }
-    _rejectNonCompletionJoinTarget(target, def.id, 'junction', errors);
+    _rejectNonCompletionJoinTarget(target, source.id, joinContext, errors);
 
-    final effectiveKind = _effectiveKind(junction, target, branchDef.kind);
+    final effectiveKind = _effectiveKind(source, target, kind);
     final handler = EventHandler<S, E>(
       target: target,
-      guard: branchDef.guard,
-      action: branchDef.action,
+      guard: guard,
+      action: action,
       kind: effectiveKind,
-      history: branchDef.history,
+      history: history,
     );
     _validateParallelHistory(
-      junction,
+      source,
       target,
-      branchDef.history,
+      history,
       errors,
-      prefix: 'junction transition',
+      prefix: historyPrefix,
     );
-    final lca = _resolveLca(junction, target, effectiveKind);
+    final lca = _resolveLca(source, target, effectiveKind);
     handler.lca = lca;
-    _validateOrthogonalTransition(junction, target, lca, errors);
-    junction.branches.add(handler);
-  }
-
-  void _resolveJunctionDefault(
-    DefaultTransitionBlueprint<S, E> defaultDef,
-    JunctionBlueprint<S, E> def,
-    JunctionState<S, E> junction,
-    Map<S, BaseState<S, E>> statesMap,
-    List<ValidationError> errors,
-  ) {
-    final target = statesMap[defaultDef.target];
-    if (target == null) {
-      errors.add(
-        MissingStateError(
-          defaultDef.target,
-          def.id,
-          'junction default transition',
-        ),
-      );
-      return;
-    }
-    _rejectNonCompletionJoinTarget(target, def.id, 'junction default', errors);
-    final effectiveKind = _effectiveKind(junction, target, defaultDef.kind);
-    final handler = EventHandler<S, E>(
-      target: target,
-      action: defaultDef.action,
-      kind: effectiveKind,
-      history: defaultDef.history,
-    );
-    _validateParallelHistory(
-      junction,
-      target,
-      defaultDef.history,
-      errors,
-      prefix: 'junction default transition',
-    );
-    final lca = _resolveLca(junction, target, effectiveKind);
-    handler.lca = lca;
-    _validateOrthogonalTransition(junction, target, lca, errors);
-    junction.defaultBranch = handler;
+    _validateOrthogonalTransition(source, target, lca, errors);
+    return handler;
   }
 
   void _resolveFork(

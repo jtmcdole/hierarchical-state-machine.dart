@@ -689,7 +689,7 @@ final class _StateAliases<S> {
 
   void _collectIds(BasicBlueprint<S, Object?> node, List<S> nonIdentifiers) {
     final raw = '${node.id}';
-    if (_identifierPattern.hasMatch(raw)) {
+    if (_identifierPattern.hasMatch(raw) && !_usedAliases.contains(raw)) {
       _aliases.putIfAbsent(node.id, () {
         _usedAliases.add(raw);
         return raw;

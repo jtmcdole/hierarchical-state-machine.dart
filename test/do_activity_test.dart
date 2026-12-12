@@ -317,117 +317,118 @@ void main() {
 
     test(
       'sync/async activity errors, cancellation callback errors, and async completion throws route to onAsyncError with no uncaught Zone error',
-      () async {
+      () {
         final uncaught = <Object>[];
 
-        await runZonedGuarded(() async {
-          final observer = _AsyncErrorObserver();
+        runZonedGuarded(() {
+          fakeAsync((async) {
+            final observer = _AsyncErrorObserver();
 
-          // 1. Synchronous throw inside doActivity.
-          final bpSync = MachineBlueprint<String, String>(
-            root: .composite(
-              id: 'root',
-              initial: 'bad_sync',
-              children: [
-                .composite(
-                  id: 'bad_sync',
-                  doActivity: (_) => throw StateError('sync fail'),
-                  completion: [.to(target: 'done')],
-                ),
-                .composite(id: 'done'),
-              ],
-            ),
-          );
-          final (m1, e1) = bpSync.compile(observer: observer);
-          expect(e1, isEmpty);
-          m1!.start();
-          await Future<void>.delayed(Duration.zero);
-          expect(m1.getState('bad_sync')!.isActive, isTrue);
-          expect(m1.getState('done')!.isActive, isFalse);
+            // 1. Synchronous throw inside doActivity.
+            final bpSync = MachineBlueprint<String, String>(
+              root: .composite(
+                id: 'root',
+                initial: 'bad_sync',
+                children: [
+                  .composite(
+                    id: 'bad_sync',
+                    doActivity: (_) => throw StateError('sync fail'),
+                    completion: [.to(target: 'done')],
+                  ),
+                  .composite(id: 'done'),
+                ],
+              ),
+            );
+            final (m1, e1) = bpSync.compile(observer: observer);
+            expect(e1, isEmpty);
+            m1!.start();
+            async.flushMicrotasks();
+            expect(m1.getState('bad_sync')!.isActive, isTrue);
+            expect(m1.getState('done')!.isActive, isFalse);
 
-          // 2. Asynchronous throw inside doActivity.
-          final bpAsync = MachineBlueprint<String, String>(
-            root: .composite(
-              id: 'root',
-              initial: 'bad_async',
-              children: [
-                .composite(
-                  id: 'bad_async',
-                  doActivity: (_) async {
-                    await Future<void>.delayed(Duration.zero);
-                    throw StateError('async fail');
-                  },
-                  completion: [.to(target: 'done')],
-                ),
-                .composite(id: 'done'),
-              ],
-            ),
-          );
-          final (m2, e2) = bpAsync.compile(observer: observer);
-          expect(e2, isEmpty);
-          m2!.start();
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-          expect(m2.getState('bad_async')!.isActive, isTrue);
+            // 2. Asynchronous throw inside doActivity.
+            final bpAsync = MachineBlueprint<String, String>(
+              root: .composite(
+                id: 'root',
+                initial: 'bad_async',
+                children: [
+                  .composite(
+                    id: 'bad_async',
+                    doActivity: (_) async {
+                      await Future<void>.delayed(Duration.zero);
+                      throw StateError('async fail');
+                    },
+                    completion: [.to(target: 'done')],
+                  ),
+                  .composite(id: 'done'),
+                ],
+              ),
+            );
+            final (m2, e2) = bpAsync.compile(observer: observer);
+            expect(e2, isEmpty);
+            m2!.start();
+            async.elapse(Duration.zero);
+            expect(m2.getState('bad_async')!.isActive, isTrue);
 
-          // 3. Throwing whenCancelled callback still runs remaining callbacks.
-          var secondCallbackRan = false;
-          final bpCancelErr = MachineBlueprint<String, String>(
-            root: .composite(
-              id: 'root',
-              initial: 'cancel_err',
-              children: [
-                .composite(
-                  id: 'cancel_err',
-                  doActivity: (token) {
-                    token.whenCancelled(() => throw StateError('cb fail'));
-                    token.whenCancelled(() => secondCallbackRan = true);
-                    return Completer<void>().future;
-                  },
-                  on: {'leave': .to(target: 'done')},
-                ),
-                .composite(id: 'done'),
-              ],
-            ),
-          );
-          final (m3, e3) = bpCancelErr.compile(observer: observer);
-          expect(e3, isEmpty);
-          m3!.start();
-          await m3.handle('leave');
-          expect(secondCallbackRan, isTrue);
+            // 3. Throwing whenCancelled callback still runs remaining callbacks.
+            var secondCallbackRan = false;
+            final bpCancelErr = MachineBlueprint<String, String>(
+              root: .composite(
+                id: 'root',
+                initial: 'cancel_err',
+                children: [
+                  .composite(
+                    id: 'cancel_err',
+                    doActivity: (token) {
+                      token.whenCancelled(() => throw StateError('cb fail'));
+                      token.whenCancelled(() => secondCallbackRan = true);
+                      return Completer<void>().future;
+                    },
+                    on: {'leave': .to(target: 'done')},
+                  ),
+                  .composite(id: 'done'),
+                ],
+              ),
+            );
+            final (m3, e3) = bpCancelErr.compile(observer: observer);
+            expect(e3, isEmpty);
+            m3!.start();
+            async.resolve(m3.handle('leave'));
+            expect(secondCallbackRan, isTrue);
 
-          // 4. Async completion transition action throwing routes to onAsyncError.
-          final gate = Completer<void>();
-          final bpCompErr = MachineBlueprint<String, String>(
-            root: .composite(
-              id: 'root',
-              initial: 'comp_err',
-              children: [
-                .composite(
-                  id: 'comp_err',
-                  doActivity: (_) => gate.future,
-                  completion: [
-                    .to(
-                      target: 'done',
-                      action: () => throw StateError('comp action fail'),
-                    ),
-                  ],
-                ),
-                .composite(id: 'done'),
-              ],
-            ),
-          );
-          final (m4, e4) = bpCompErr.compile(observer: observer);
-          expect(e4, isEmpty);
-          m4!.start();
-          gate.complete();
-          await Future<void>.delayed(const Duration(milliseconds: 5));
+            // 4. Async completion transition action throwing routes to onAsyncError.
+            final gate = Completer<void>();
+            final bpCompErr = MachineBlueprint<String, String>(
+              root: .composite(
+                id: 'root',
+                initial: 'comp_err',
+                children: [
+                  .composite(
+                    id: 'comp_err',
+                    doActivity: (_) => gate.future,
+                    completion: [
+                      .to(
+                        target: 'done',
+                        action: () => throw StateError('comp action fail'),
+                      ),
+                    ],
+                  ),
+                  .composite(id: 'done'),
+                ],
+              ),
+            );
+            final (m4, e4) = bpCompErr.compile(observer: observer);
+            expect(e4, isEmpty);
+            m4!.start();
+            gate.complete();
+            async.flushMicrotasks();
+            async.resolve(m4.settled);
 
-          expect(observer.errors.map((e) => e.$1).toList(), [
-            'bad_sync',
-            'bad_async',
-            'cancel_err',
-            'comp_err',
-          ]);
+            expect(
+              [for (final e in observer.errors) e.$1],
+              ['bad_sync', 'bad_async', 'cancel_err', 'comp_err'],
+            );
+          });
         }, (error, _) => uncaught.add(error));
 
         expect(uncaught, isEmpty);
@@ -838,6 +839,145 @@ void main() {
         });
       },
     );
+
+    test('whenCancelled still fires on state exit and stop() after doActivity '
+        'throws sync or async', () {
+      fakeAsync((async) {
+        final observer = _AsyncErrorObserver();
+        var exitCleanupRan = false;
+        var stopCleanupRan = false;
+
+        final bpExit = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'busy',
+            children: [
+              .composite(
+                id: 'busy',
+                doActivity: (token) async {
+                  token.whenCancelled(() => exitCleanupRan = true);
+                  await Future<void>.delayed(Duration.zero);
+                  throw StateError('async boom');
+                },
+                on: {'leave': .to(target: 'done')},
+              ),
+              .composite(id: 'done'),
+            ],
+          ),
+        );
+        final (m1, e1) = bpExit.compile(observer: observer);
+        expect(e1, isEmpty);
+        m1!.start();
+        async.elapse(Duration.zero);
+        expect(observer.errors, hasLength(1));
+        expect(exitCleanupRan, isFalse);
+
+        async.resolve(m1.handle('leave'));
+        expect(exitCleanupRan, isTrue);
+
+        final bpStop = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'busy',
+            children: [
+              .composite(
+                id: 'busy',
+                doActivity: (token) {
+                  token.whenCancelled(() => stopCleanupRan = true);
+                  throw StateError('sync boom');
+                },
+              ),
+            ],
+          ),
+        );
+        final (m2, e2) = bpStop.compile(observer: observer);
+        expect(e2, isEmpty);
+        m2!.start();
+        async.flushMicrotasks();
+        expect(observer.errors, hasLength(2));
+        expect(stopCleanupRan, isFalse);
+
+        m2.stop();
+        expect(stopCleanupRan, isTrue);
+      });
+    });
+
+    test('throwing whenCancelled + rethrowing onAsyncError during Terminate '
+        'completes full teardown, cancels sibling tokens/timers, calls '
+        'onTerminated, and closes onSettled', () {
+      fakeAsync((async) {
+        var secondRootCleanup = false;
+        var siblingTokenCancelled = false;
+        var siblingTimerFired = false;
+        var onTerminatedCalled = false;
+        var settledClosed = false;
+
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            doActivity: (token) {
+              token.whenCancelled(() => throw StateError('root cb fail'));
+              token.whenCancelled(() => secondRootCleanup = true);
+              return Completer<void>().future;
+            },
+            children: [
+              .parallel(
+                id: 'p',
+                doActivity: (token) {
+                  token.whenCancelled(() => siblingTokenCancelled = true);
+                  return Completer<void>().future;
+                },
+                after: [
+                  .to(
+                    duration: const Duration(seconds: 5),
+                    action: () => siblingTimerFired = true,
+                  ),
+                ],
+                children: [
+                  .composite(
+                    id: 'r1',
+                    on: {'kill': .to(target: 'term')},
+                  ),
+                  .composite(id: 'r2'),
+                ],
+              ),
+              .terminate(id: 'term'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile(
+          observer: _ThrowingAsyncErrorObserver(),
+          onTerminated: () => onTerminatedCalled = true,
+        );
+        expect(errors, isEmpty);
+
+        machine!.onSettled.listen(null, onDone: () => settledClosed = true);
+        machine.start();
+
+        Object? handleError;
+        machine.handle('kill').catchError((Object e) {
+          handleError = e;
+          return false;
+        });
+        async.flushMicrotasks();
+
+        expect(handleError, isA<StateError>());
+        expect(machine.isRunning, isFalse);
+        expect(machine.isHandlingEvent, isFalse);
+        expect(machine.getState('root')!.isActive, isFalse);
+        expect(machine.getState('p')!.isActive, isFalse);
+        expect(secondRootCleanup, isTrue);
+        expect(siblingTokenCancelled, isTrue);
+        expect(onTerminatedCalled, isTrue);
+        expect(settledClosed, isTrue);
+        expect(async.pendingTimers, isEmpty);
+
+        async.elapse(const Duration(seconds: 10));
+        expect(siblingTimerFired, isFalse);
+      });
+    });
   });
 }
 

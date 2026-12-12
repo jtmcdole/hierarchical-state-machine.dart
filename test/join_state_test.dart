@@ -1124,5 +1124,207 @@ void main() {
         expect(machine.getState('done')!.isActive, isTrue);
       },
     );
+
+    test('prunes stale JoinState._arrived on downward local reset, region '
+        'event reopen, and nested ParallelState upward-local exit', () async {
+      // 1. Downward local reset P -> s1_start (.local) clears R1 arrival.
+      final bpLocalReset = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          initial: 'P',
+          children: [
+            .parallel(
+              id: 'P',
+              on: {'reset_r1': .to(target: 's1_start', kind: .local)},
+              children: [
+                .composite(
+                  id: 'R1',
+                  initial: 's1_start',
+                  children: [
+                    .composite(
+                      id: 's1_start',
+                      on: {'done1': .to(target: 's1_done')},
+                    ),
+                    .composite(
+                      id: 's1_done',
+                      completion: [.to(target: 'J')],
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'R2',
+                  initial: 's2_start',
+                  children: [
+                    .composite(
+                      id: 's2_start',
+                      on: {'done2': .to(target: 's2_done')},
+                    ),
+                    .composite(
+                      id: 's2_done',
+                      completion: [.to(target: 'J')],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            .join(
+              id: 'J',
+              transitions: [.to(target: 'deployed')],
+            ),
+            .composite(id: 'deployed'),
+          ],
+        ),
+      );
+      final (m1, e1) = bpLocalReset.compile();
+      expect(e1, isEmpty);
+      m1!.start();
+      await m1.handle('done1');
+      await m1.handle('reset_r1');
+      expect(m1.getState('s1_start')!.isActive, isTrue);
+      // Completing R2 must NOT fire J because R1 was reset back to s1_start!
+      await m1.handle('done2');
+      expect(m1.getState('deployed')!.isActive, isFalse);
+      expect(m1.getState('P')!.isActive, isTrue);
+      // Now completing R1 fires J.
+      await m1.handle('done1');
+      expect(m1.getState('deployed')!.isActive, isTrue);
+
+      // 2. Region-level event R1 -> compileFailed clears R1 arrival.
+      final bpRegionEvent = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          initial: 'P',
+          children: [
+            .parallel(
+              id: 'P',
+              children: [
+                .composite(
+                  id: 'R1',
+                  initial: 'compiling',
+                  on: {'fail1': .to(target: 'compileFailed', kind: .local)},
+                  children: [
+                    .composite(
+                      id: 'compiling',
+                      on: {'ok1': .to(target: 'compiled')},
+                    ),
+                    .composite(
+                      id: 'compiled',
+                      completion: [.to(target: 'J')],
+                    ),
+                    .composite(
+                      id: 'compileFailed',
+                      on: {'retry1': .to(target: 'compiled')},
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'R2',
+                  initial: 'testing',
+                  children: [
+                    .composite(
+                      id: 'testing',
+                      on: {'ok2': .to(target: 'tested')},
+                    ),
+                    .composite(
+                      id: 'tested',
+                      completion: [.to(target: 'J')],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            .join(
+              id: 'J',
+              transitions: [.to(target: 'deployed')],
+            ),
+            .composite(id: 'deployed'),
+          ],
+        ),
+      );
+      final (m2, e2) = bpRegionEvent.compile();
+      expect(e2, isEmpty);
+      m2!.start();
+      await m2.handle('ok1');
+      await m2.handle('fail1');
+      expect(m2.getState('compileFailed')!.isActive, isTrue);
+      await m2.handle('ok2');
+      expect(m2.getState('deployed')!.isActive, isFalse);
+      await m2.handle('retry1');
+      expect(m2.getState('deployed')!.isActive, isTrue);
+
+      // 3. Nested ParallelState upward-local exit clears innerJ._arrived.
+      final bpNestedUpLocal = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          initial: 'OuterP',
+          children: [
+            .parallel(
+              id: 'OuterP',
+              on: {'reopenInner': .to(target: 'InnerP', kind: .local)},
+              children: [
+                .parallel(
+                  id: 'InnerP',
+                  children: [
+                    .composite(
+                      id: 'IR1',
+                      initial: 'ir1_wait',
+                      children: [
+                        .composite(
+                          id: 'ir1_wait',
+                          on: {'ir1_go': .to(target: 'ir1_done')},
+                        ),
+                        .composite(
+                          id: 'ir1_done',
+                          completion: [.to(target: 'innerJ')],
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'IR2',
+                      initial: 'ir2_wait',
+                      children: [
+                        .composite(
+                          id: 'ir2_wait',
+                          on: {
+                            'up_outer': .to(target: 'OuterP', kind: .local),
+                            'ir2_go': .to(target: 'ir2_done'),
+                          },
+                        ),
+                        .composite(
+                          id: 'ir2_done',
+                          completion: [.to(target: 'innerJ')],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: 'OuterR2'),
+              ],
+            ),
+            .join(
+              id: 'innerJ',
+              transitions: [.to(target: 'joined')],
+            ),
+            .composite(id: 'joined'),
+          ],
+        ),
+      );
+      final (m3, e3) = bpNestedUpLocal.compile();
+      expect(e3, isEmpty);
+      m3!.start();
+      // IR1 arrives at innerJ, then ir2_wait takes upward-local to OuterP,
+      // exiting InnerP's regions without exiting InnerP itself.
+      await m3.handle('ir1_go');
+      await m3.handle('up_outer');
+      // Re-enter InnerP locally: innerJ._arrived MUST be empty, so completing
+      // only IR2 must not fire innerJ.
+      await m3.handle('reopenInner');
+      await m3.handle('ir2_go');
+      expect(m3.getState('joined')!.isActive, isFalse);
+      expect(m3.getState('ir1_wait')!.isActive, isTrue);
+      // Completing IR1 now fires innerJ.
+      await m3.handle('ir1_go');
+      expect(m3.getState('joined')!.isActive, isTrue);
+    });
   });
 }

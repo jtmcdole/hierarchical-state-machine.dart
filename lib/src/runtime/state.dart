@@ -509,7 +509,6 @@ base class State<S, E> extends BaseState<S, E> {
     StackTrace stackTrace,
   ) {
     if (token.isCancelled || _stateGeneration != gen) return;
-    _activityToken = null;
     hsm.observer.onAsyncError(this, error, stackTrace);
   }
 
@@ -612,13 +611,25 @@ base class State<S, E> extends BaseState<S, E> {
     _regionCompleted = false;
     _completionDispatched = false;
     _activityCompleted = onActivity == null;
-    if (parent case final parent?
-        when !isRoot && parent is! ParallelState<S, E>) {
+    if (parent case final ParallelState<S, E> parallel) {
+      parallel._pruneJoinsForRegion(this);
+    } else if (parent case final parent? when !isRoot) {
       parent._active = this;
+      if (parent.parent case final ParallelState<S, E> parallel) {
+        parallel._pruneJoinsForRegion(parent);
+      }
       if (this is! FinalState<S, E>) {
         parent._history = this;
         parent._regionCompleted = false;
         parent._completionDispatched = false;
+        for (
+          var anc = parent.parent;
+          anc is ParallelState<S, E>;
+          anc = anc.parent
+        ) {
+          anc._regionCompleted = false;
+          anc._completionDispatched = false;
+        }
       }
     }
     hsm._notifyStateEnter(this);
@@ -730,8 +741,10 @@ base class State<S, E> extends BaseState<S, E> {
       return;
     }
 
-    // Step 5: Simple (leaf) states auto-complete upon finishing entry.
-    if (isSimple && isActive) {
+    // Step 5: Simple (leaf) states auto-complete upon finishing entry when
+    // they declare completion handlers (simple states without handlers never
+    // complete their parent per UML §14.2.3.8.3 / PSSM Behavior 003-B).
+    if (isSimple && isActive && completionHandlers.isNotEmpty) {
       hsm._enqueueCompletion(this);
     }
   }
@@ -753,7 +766,12 @@ base class State<S, E> extends BaseState<S, E> {
         );
         return;
       }
-      final resolution = target._resolveStaticChain(eventData);
+      final resolution = target._resolveStaticChain(
+        eventData,
+        null,
+        this,
+        .local,
+      );
       if (resolution == null || !hsm.isRunning) return;
       hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
       _runWithJunctionResolution(

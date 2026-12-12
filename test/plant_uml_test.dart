@@ -547,5 +547,40 @@ void main() {
         expect(initialArrowIndex, greaterThan(childDeclIndex));
       },
     );
+
+    test(
+      'deduplicates distinct state IDs that format to the same valid identifier',
+      () {
+        const id1 = _SameStringId(1, 'dup');
+        const id2 = _SameStringId(2, 'dup');
+        final blueprint = MachineBlueprint<_SameStringId, String>(
+          root: .composite(
+            id: const _SameStringId(0, 'root'),
+            initial: id1,
+            children: [
+              .composite(
+                id: id1,
+                on: {'go': .to(target: id2)},
+              ),
+              .composite(id: id2),
+            ],
+          ),
+        );
+
+        final uml = blueprint.toPlantUml();
+        expect(uml, contains('state dup {'));
+        expect(uml, contains('state "dup" as dup_2 {'));
+        expect(uml, contains('dup --> dup_2 : go'));
+      },
+    );
   });
+}
+
+final class _SameStringId {
+  final int tag;
+  final String label;
+  const _SameStringId(this.tag, this.label);
+
+  @override
+  String toString() => label;
 }
