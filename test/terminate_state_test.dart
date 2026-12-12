@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:test/test.dart';
 import 'package:hierarchical_state_machine/src/machine.dart'; // For internal verification
-import 'test_observer.dart';
 
 enum Events { terminate, deferMe, next }
 
@@ -25,9 +24,7 @@ void main() {
         ),
       );
 
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
       expect(machine.isRunning, isTrue);
 
@@ -55,9 +52,7 @@ void main() {
           ),
         );
 
-        final (machine, _) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (machine, _) = machineDef.compile();
         machine!.start();
         await machine.handle(Events.terminate);
 
@@ -90,9 +85,7 @@ void main() {
         ),
       );
 
-      final (machine, _) = machineDef.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, _) = machineDef.compile();
       machine!.start();
 
       // Defer an event in s111
@@ -144,7 +137,6 @@ void main() {
 
         final (machine, _) = machineDef.compile(
           onTerminated: () => terminatedCalled = true,
-          observer: const TestPrintObserver(),
         );
         machine!.start();
         await machine.handle(Events.terminate);
@@ -178,9 +170,7 @@ void main() {
           ),
         );
 
-        final (machine, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (machine, errors) = machineDef.compile();
         expect(errors, isEmpty);
         machine!.start();
 
@@ -229,9 +219,7 @@ void main() {
           ),
         );
 
-        final (compiled, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
-        );
+        final (compiled, errors) = machineDef.compile();
         expect(errors, isEmpty);
         machine = compiled!;
         machine.start();
@@ -360,7 +348,6 @@ void main() {
         );
 
         final (compiled, errors) = machineDef.compile(
-          observer: const TestPrintObserver(),
           onTerminated: () {
             settledFromCallback = machine.settled;
           },

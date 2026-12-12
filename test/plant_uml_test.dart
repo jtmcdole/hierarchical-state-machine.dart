@@ -118,7 +118,7 @@ void main() {
   });
 
   group('Verification', () {
-    test('Visualize Parallel Machine', () async {
+    test('Visualize Parallel Machine', () {
       final blueprint = MachineBlueprint(
         name: 'ParallelMachine',
         root: .parallel(
@@ -145,6 +145,10 @@ void main() {
       );
       expect(result, contains('state Root {'));
       expect(result, contains('  ||'));
+      expect(result, contains('    Region1 : onEnter: Action()'));
+      expect(result, contains('    Region1 : onExit: Action()'));
+      expect(result, contains('    Region1 : event1: [Guard()] / Action()'));
+      expect(result, contains(r'    Region1 : defer:\l  event1,\l  event2,'));
     });
 
     test('PlantUmlEncoder transitions and labels', () {
@@ -446,5 +450,21 @@ void main() {
         expect(second, contains('  --'));
       },
     );
+
+    test('PlantUmlEncoder falls back to plain state for custom blueprints', () {
+      final blueprint = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'Root',
+          children: [_CustomPlantUmlBlueprint<String, String>(id: 'Custom')],
+        ),
+      );
+
+      final result = blueprint.toPlantUml();
+      expect(result, contains('  state Custom'));
+    });
   });
+}
+
+final class _CustomPlantUmlBlueprint<S, E> extends BasicBlueprint<S, E> {
+  _CustomPlantUmlBlueprint({required super.id});
 }

@@ -1,8 +1,6 @@
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 import 'package:test/test.dart';
 
-import 'test_observer.dart';
-
 enum Event { one, two, three }
 
 enum States { root, on, off, test, alt }
@@ -32,9 +30,7 @@ void main() {
           ],
         ),
       );
-      final (machine, errors) = blueprint.compile(
-        observer: const TestPrintObserver(),
-      );
+      final (machine, errors) = blueprint.compile();
       expect(errors, isEmpty, reason: 'machine is valid');
       hsm = machine!;
       hsm.start();
