@@ -139,6 +139,7 @@ final class PlantUmlEncoder<S, E> {
       exit: definition.exit,
       on: definition.on,
       completion: definition.completion,
+      after: definition.after,
       defer: definition.defer,
       buffer: buffer,
       indent: indent + 1,
@@ -177,6 +178,7 @@ final class PlantUmlEncoder<S, E> {
       exit: definition.exit,
       on: definition.on,
       completion: definition.completion,
+      after: definition.after,
       defer: definition.defer,
       buffer: buffer,
       indent: indent + 1,
@@ -202,6 +204,7 @@ final class PlantUmlEncoder<S, E> {
     required StateFunction? exit,
     required Map<E, TransitionBlueprint<S, E>>? on,
     required List<CompletionBlueprint<S, E>>? completion,
+    required List<AfterBlueprint<S, E>>? after,
     required Set<E> defer,
     required StringBuffer buffer,
     required int indent,
@@ -220,10 +223,11 @@ final class PlantUmlEncoder<S, E> {
       buffer.writeln('$spaces$stateId : onExit: Action()');
     }
 
-    // Render targetless event handlers and completions inside the state body;
-    // transitions with a target are emitted as arrows in Pass 3.
+    // Render targetless event handlers, completions, and after timers inside
+    // the state body; transitions with a target are emitted as arrows in Pass 3.
     _encodeInternalTransitions(stateId, on, buffer, spaces);
     _encodeInternalCompletions(stateId, completion, buffer, spaces);
+    _encodeInternalAfter(stateId, after, buffer, spaces);
 
     if (defer.isNotEmpty) {
       buffer.write('$spaces$stateId : defer:');
@@ -279,6 +283,45 @@ final class PlantUmlEncoder<S, E> {
     }
   }
 
+  void _encodeInternalAfter(
+    String stateId,
+    List<AfterBlueprint<S, E>>? after,
+    StringBuffer buffer,
+    String spaces,
+  ) {
+    if (after == null) return;
+
+    for (final timer in after) {
+      if (timer.target == null) {
+        _writeInternalTransition(
+          buffer,
+          spaces,
+          stateId,
+          eventLabel: 'after(${_formatDuration(timer.duration)})',
+          hasGuard: timer.guard != null,
+          hasAction: timer.action != null,
+        );
+      }
+    }
+  }
+
+  String _formatDuration(Duration duration) {
+    final us = duration.inMicroseconds;
+    if (us == 0) return '0ms';
+    if (us % Duration.microsecondsPerDay == 0) return '${duration.inDays}d';
+    if (us % Duration.microsecondsPerHour == 0) return '${duration.inHours}h';
+    if (us % Duration.microsecondsPerMinute == 0) {
+      return '${duration.inMinutes}m';
+    }
+    if (us % Duration.microsecondsPerSecond == 0) {
+      return '${duration.inSeconds}s';
+    }
+    if (us % Duration.microsecondsPerMillisecond == 0) {
+      return '${duration.inMilliseconds}ms';
+    }
+    return '${us}us';
+  }
+
   void _writeInternalTransition(
     StringBuffer buffer,
     String spaces,
@@ -327,6 +370,7 @@ final class PlantUmlEncoder<S, E> {
           definition.id,
           definition.on,
           definition.completion,
+          definition.after,
           definition.children,
           buffer,
           aliases,
@@ -336,6 +380,7 @@ final class PlantUmlEncoder<S, E> {
           definition.id,
           definition.on,
           definition.completion,
+          definition.after,
           definition.children,
           buffer,
           aliases,
@@ -382,12 +427,13 @@ final class PlantUmlEncoder<S, E> {
     S id,
     Map<E, TransitionBlueprint<S, E>>? on,
     List<CompletionBlueprint<S, E>>? completion,
+    List<AfterBlueprint<S, E>>? after,
     List<BasicBlueprint<S, E>> children,
     StringBuffer buffer,
     _StateAliases<S> aliases,
   ) {
-    // Expand event handlers (including TransitionBlueprint.any multi-branches)
-    // and external completion transitions, then recurse into child states.
+    // Expand event handlers (including TransitionBlueprint.any multi-branches),
+    // external completion transitions, and after transitions, then recurse.
     if (on != null) {
       for (final MapEntry(key: event, value: trans) in on.entries) {
         for (final branch in trans.transitions) {
@@ -419,8 +465,31 @@ final class PlantUmlEncoder<S, E> {
       }
     }
 
+    _encodeAfterTransitions(id, after, buffer, aliases);
+
     for (final child in children) {
       _encodeTransitions(child, buffer, aliases);
+    }
+  }
+
+  void _encodeAfterTransitions(
+    S id,
+    List<AfterBlueprint<S, E>>? after,
+    StringBuffer buffer,
+    _StateAliases<S> aliases,
+  ) {
+    if (after == null) return;
+    for (final timer in after) {
+      _writeTransition(
+        buffer,
+        id,
+        aliases,
+        target: timer.target,
+        history: timer.history,
+        hasGuard: timer.guard != null,
+        hasAction: timer.action != null,
+        eventLabel: 'after(${_formatDuration(timer.duration)})',
+      );
     }
   }
 

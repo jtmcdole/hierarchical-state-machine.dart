@@ -21,6 +21,7 @@ sealed class BasicBlueprint<S, E> {
     Map<E, TransitionBlueprint<S, E>>? on,
     Set<E> defer,
     List<CompletionBlueprint<S, E>>? completion,
+    List<AfterBlueprint<S, E>>? after,
     StateFunction? entry,
     ActivityFunction? doActivity,
     StateFunction? exit,
@@ -39,6 +40,7 @@ sealed class BasicBlueprint<S, E> {
     Map<E, TransitionBlueprint<S, E>>? on,
     Set<E> defer,
     List<CompletionBlueprint<S, E>>? completion,
+    List<AfterBlueprint<S, E>>? after,
     StateFunction? entry,
     ActivityFunction? doActivity,
     StateFunction? exit,
@@ -230,6 +232,10 @@ final class CompositeBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// [FinalBlueprint] child.
   final List<CompletionBlueprint<S, E>>? completion;
 
+  /// Relative time-triggered transitions started after [entry] and cancelled
+  /// before [exit].
+  final List<AfterBlueprint<S, E>>? after;
+
   /// The effect behavior executed when this state is entered.
   final StateFunction? entry;
 
@@ -263,6 +269,7 @@ final class CompositeBlueprint<S, E> extends BasicBlueprint<S, E> {
     this.on,
     this.defer = const {},
     this.completion,
+    this.after,
     this.entry,
     this.doActivity,
     this.exit,
@@ -288,6 +295,10 @@ final class ParallelBlueprint<S, E> extends BasicBlueprint<S, E> {
 
   /// Completion handlers evaluated when all orthogonal regions have completed.
   final List<CompletionBlueprint<S, E>>? completion;
+
+  /// Relative time-triggered transitions started after [entry] and cancelled
+  /// before [exit].
+  final List<AfterBlueprint<S, E>>? after;
 
   /// The effect behavior executed when this state is entered.
   final StateFunction? entry;
@@ -316,6 +327,7 @@ final class ParallelBlueprint<S, E> extends BasicBlueprint<S, E> {
     this.on,
     this.defer = const {},
     this.completion,
+    this.after,
   });
 }
 
@@ -391,6 +403,7 @@ extension CompositeBlueprintX<S, E> on CompositeBlueprint<S, E> {
     ({S? to})? initial,
     ({Map<E, TransitionBlueprint<S, E>>? to})? on,
     ({List<CompletionBlueprint<S, E>>? to})? completion,
+    ({List<AfterBlueprint<S, E>>? to})? after,
     ({StateFunction? to})? entry,
     ({ActivityFunction? to})? doActivity,
     ({StateFunction? to})? exit,
@@ -401,6 +414,7 @@ extension CompositeBlueprintX<S, E> on CompositeBlueprint<S, E> {
       on: on != null ? on.to : this.on,
       defer: defer ?? this.defer,
       completion: completion != null ? completion.to : this.completion,
+      after: after != null ? after.to : this.after,
       entry: entry != null ? entry.to : this.entry,
       doActivity: doActivity != null ? doActivity.to : this.doActivity,
       exit: exit != null ? exit.to : this.exit,
@@ -423,6 +437,7 @@ extension ParallelBlueprintX<S, E> on ParallelBlueprint<S, E> {
     List<BasicBlueprint<S, E>>? children,
     ({Map<E, TransitionBlueprint<S, E>>? to})? on,
     ({List<CompletionBlueprint<S, E>>? to})? completion,
+    ({List<AfterBlueprint<S, E>>? to})? after,
     ({StateFunction? to})? entry,
     ({ActivityFunction? to})? doActivity,
     ({StateFunction? to})? exit,
@@ -433,6 +448,7 @@ extension ParallelBlueprintX<S, E> on ParallelBlueprint<S, E> {
       children: children ?? this.children,
       on: on != null ? on.to : this.on,
       completion: completion != null ? completion.to : this.completion,
+      after: after != null ? after.to : this.after,
       entry: entry != null ? entry.to : this.entry,
       doActivity: doActivity != null ? doActivity.to : this.doActivity,
       exit: exit != null ? exit.to : this.exit,
