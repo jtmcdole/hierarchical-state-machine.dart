@@ -7,14 +7,21 @@ final class Serializer<S, E> {
 
   /// Serializes [hsm] to a string for offline storage.
   ///
-  /// This call waits for the machine to be settled.
+  /// Throws a [StateError] if [hsm] is not currently running (either before or
+  /// after waiting for [Machine.settled]).
   ///
   /// State IDs ([S]), events ([E]), and event payload data are not known to
   /// this library and require "toJson()" functions to serialize.
   Future<String> encode(Machine<S, E> hsm) async {
+    if (!hsm.isRunning) {
+      throw StateError('Cannot encode a machine that is not running');
+    }
     // Wait for queued events and transitions to finish so the snapshot
     // captures a consistent resting state.
     await hsm.settled;
+    if (!hsm.isRunning) {
+      throw StateError('Cannot encode a machine that is not running');
+    }
 
     final eventPool = <int, EventData<E>>{};
     final states = [
@@ -59,20 +66,23 @@ final class Serializer<S, E> {
       map['deferrals'] = deferrals;
     }
 
-    if (state._active case BaseState<S, E> active) {
-      map['activeId'] = active.id;
-    }
+    if (state is! ParallelState<S, E>) {
+      if (state._active case BaseState<S, E> active) {
+        map['activeId'] = active.id;
+      }
 
-    if (state._history case BaseState<S, E> history) {
-      map['historyId'] = history.id;
+      if (state._history case BaseState<S, E> history) {
+        map['historyId'] = history.id;
+      }
     }
 
     return map;
   }
 
   // Computes a deterministic SHA-1 digest over the machine name, sorted state
-  // IDs and types, and each state's sorted deferred event set, separated by
-  // NUL bytes so structural changes are caught during decode.
+  // IDs, parent IDs, types, and each state's sorted deferred event set,
+  // separated by NUL bytes and terminated per state with 0x01 so structural
+  // changes (including reparenting) are caught during decode.
   String _calculateFingerprint(Machine<S, E> hsm) {
     final output = AccumulatorSink<Digest>();
     final fingerprint = sha1.startChunkedConversion(output);
@@ -82,6 +92,8 @@ final class Serializer<S, E> {
 
     for (final child in _sortedStates(hsm)) {
       fingerprint.add(utf8.encode('${child.id}'));
+      fingerprint.add(const [0x0]);
+      fingerprint.add(utf8.encode('${child.parent?.id ?? ''}'));
       fingerprint.add(const [0x0]);
       fingerprint.add(utf8.encode('${child.type}'));
       fingerprint.add(const [0x0]);
@@ -96,6 +108,7 @@ final class Serializer<S, E> {
           fingerprint.add(const [0x0]);
         }
       }
+      fingerprint.add(const [0x1]);
     }
 
     fingerprint.close();
@@ -164,12 +177,15 @@ final class Serializer<S, E> {
       throw const FormatException('Snapshot "nextEventId" must be an int');
     }
 
-    // 3. Restore active flags, child/history pointers, and deferred queues.
+    // 3. Restore active flags, child/history pointers, and deferred queues,
+    // backfill v2.x ParallelState flags, and validate active-tree consistency.
     // Roll back partial mutations if restoration fails so the unstarted
     // machine stays clean for fallback start().
     try {
       hsm._nextEventDataId = nextEventId;
       _restoreStates(hsm, snapshot['states'], eventPool, stateFactory);
+      _backfillParallelActiveFlags(hsm);
+      _validateRestoredTree(hsm);
     } catch (_) {
       hsm._nextEventDataId = 0;
       hsm._clearRuntimeState();
@@ -187,14 +203,17 @@ final class Serializer<S, E> {
     Object? Function(Object) dataFactory,
   ) {
     final eventPool = <int, EventData<E>>{};
-    if (deferred is! List<Object?>) return eventPool;
+    if (deferred == null) return eventPool;
+    if (deferred is! List<Object?>) {
+      throw const FormatException('Snapshot "deferred" must be a List');
+    }
 
     for (final entry in deferred) {
       if (entry case {
-        'id': int id,
-        'event': Object rawEvent,
-        'data': Object? data,
-        'handled': bool handled,
+        'id': final int id,
+        'event': final Object rawEvent,
+        'data': final Object? data,
+        'handled': final bool handled,
       }) {
         final hydrated = EventData<E>(
           eventFactory(rawEvent),
@@ -202,6 +221,8 @@ final class Serializer<S, E> {
           id,
         ).._handled = handled;
         eventPool[id] = hydrated;
+      } else {
+        throw const FormatException('Malformed deferred event entry');
       }
     }
 
@@ -214,12 +235,15 @@ final class Serializer<S, E> {
     Map<int, EventData<E>> eventPool,
     S Function(Object) stateFactory,
   ) {
-    if (states is! List<Object?>) return;
+    if (states is! List<Object?>) {
+      throw const FormatException('Snapshot "states" must be a List');
+    }
 
     for (final entry in states) {
-      if (entry case final Map<String, Object?> stateData) {
-        _restoreState(hsm, stateData, eventPool, stateFactory);
+      if (entry is! Map<String, Object?>) {
+        throw const FormatException('Snapshot state entry must be an object');
       }
+      _restoreState(hsm, entry, eventPool, stateFactory);
     }
   }
 
@@ -241,21 +265,17 @@ final class Serializer<S, E> {
     }
     if (state is! State<S, E>) return;
 
-    state.isActive = stateData['active'] == true;
-
-    if (stateData['deferrals'] case final List<Object?> ids) {
-      state.deferredQueue.clear();
-      for (final rawEventId in ids) {
-        if (rawEventId is! int) {
-          throw FormatException(
-            'Invalid deferral id "$rawEventId" for ${state.id}',
-          );
-        }
-        if (eventPool[rawEventId] case final event?) {
-          state.deferredQueue.add(event);
-        }
-      }
+    final rawActive = stateData['active'];
+    if (rawActive != null && rawActive is! bool) {
+      throw FormatException('Invalid "active" flag for ${state.id}');
     }
+    state.isActive = rawActive == true;
+
+    _restoreDeferrals(state, stateData['deferrals'], eventPool);
+
+    // Ignore legacy activeId/historyId on ParallelState when decoding v2.x
+    // snapshots so inactive ParallelStates cannot retain stale child links.
+    if (state is ParallelState<S, E>) return;
 
     if (stateData['activeId'] case final Object rawActiveId) {
       state._active = _resolveDirectChild(
@@ -276,6 +296,103 @@ final class Serializer<S, E> {
     }
   }
 
+  void _restoreDeferrals(
+    State<S, E> state,
+    Object? rawDeferrals,
+    Map<int, EventData<E>> eventPool,
+  ) {
+    if (rawDeferrals == null) return;
+    if (rawDeferrals is! List<Object?>) {
+      throw FormatException('Invalid "deferrals" list for ${state.id}');
+    }
+    state.deferredQueue.clear();
+    for (final rawEventId in rawDeferrals) {
+      if (rawEventId is! int) {
+        throw FormatException(
+          'Invalid deferral id "$rawEventId" for ${state.id}',
+        );
+      }
+      final event = eventPool[rawEventId];
+      if (event == null) {
+        throw FormatException(
+          'Missing deferred event "$rawEventId" for ${state.id}',
+        );
+      }
+      state.deferredQueue.add(event);
+    }
+  }
+
+  void _backfillParallelActiveFlags(Machine<S, E> hsm) {
+    // Backwards compatibility: v2.x ParallelState._enter did not set isActive,
+    // so snapshots saved inside a ParallelState may omit "active": true on it.
+    for (final state in hsm._states.values) {
+      if (state.isActive &&
+          state is State<S, E> &&
+          state._active is ParallelState<S, E>) {
+        state._active!.isActive = true;
+      }
+      if (!state.isActive) continue;
+      for (var p = state.parent; p != null; p = p.parent) {
+        if (p is ParallelState<S, E>) p.isActive = true;
+      }
+    }
+  }
+
+  void _validateRestoredTree(Machine<S, E> hsm) {
+    if (!hsm._root.isActive) {
+      throw FormatException(
+        'Snapshot root state "${hsm._root.id}" must be active',
+      );
+    }
+    for (final state in hsm._states.values) {
+      if (state is State<S, E>) {
+        _validateRestoredState(state);
+      }
+    }
+  }
+
+  void _validateRestoredState(State<S, E> state) {
+    if (state.isActive && state.parent != null && !state.parent!.isActive) {
+      throw FormatException(
+        'Active state "${state.id}" has inactive parent "${state.parent!.id}"',
+      );
+    }
+    if (state is ParallelState<S, E>) return;
+
+    State<S, E>? activeChild;
+    for (final child in state._children) {
+      if (!child.isActive) continue;
+      if (activeChild != null) {
+        throw FormatException(
+          'Composite state "${state.id}" has multiple active children',
+        );
+      }
+      activeChild = child;
+    }
+    if (!identical(state._active, activeChild)) {
+      throw FormatException(
+        'State "${state.id}" has inconsistent activeId "${state._active?.id}"',
+      );
+    }
+  }
+
+  List<State<S, E>> _collectActiveStatesBfs(Machine<S, E> hsm) {
+    final activeStates = <State<S, E>>[];
+    if (!hsm._root.isActive) return activeStates;
+
+    final queue = Queue<State<S, E>>()..add(hsm._root);
+    while (queue.isNotEmpty) {
+      final current = queue.removeFirst();
+      activeStates.add(current);
+      for (final child in current._children) {
+        if (child.isActive) {
+          queue.add(child);
+        }
+      }
+    }
+    return activeStates;
+  }
+
   State<S, E> _resolveDirectChild(
     Machine<S, E> hsm,
     State<S, E> parent,
@@ -294,24 +411,9 @@ final class Serializer<S, E> {
     // initial transitions and overwrite the restored active tree.
     hsm._lifecycle = .running;
 
-    // Backwards compatibility: v2.x ParallelState._enter did not set isActive,
-    // so snapshots saved inside a ParallelState may omit "active": true on it.
-    for (final state in hsm._states.values) {
-      if (state is State<S, E> && state._active is ParallelState<S, E>) {
-        state._active!.isActive = true;
-      }
-      if (!state.isActive) continue;
-      for (var p = state.parent; p != null; p = p.parent) {
-        if (p is ParallelState<S, E>) p.isActive = true;
-      }
-    }
-
-    // Sort active states shallowest-first so onEnter runs top-down across both
-    // composite paths and parallel regions.
-    final activeStates = [
-      for (final state in hsm._states.values)
-        if (state.isActive && state is State<S, E>) state,
-    ]..sort((a, b) => a.path.length.compareTo(b.path.length));
+    // Collect active states top-down in BFS declaration order so onEnter runs
+    // parent-before-child and preserves parallel region declaration order.
+    final activeStates = _collectActiveStatesBfs(hsm);
 
     // Snapshot and clear active markers before running callbacks so stop()
     // inside a parent's onEnter only exits states whose onEnter actually ran.
