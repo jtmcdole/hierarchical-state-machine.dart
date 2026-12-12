@@ -46,15 +46,15 @@ That program prints:
 ```plantuml
 @startuml
 title Turnstile
-state TurnstileState.root {
-  [*] --> TurnstileState.locked
-  state TurnstileState.locked {
+state "TurnstileState.root" as TurnstileState_root {
+  state "TurnstileState.locked" as TurnstileState_locked {
   }
-  state TurnstileState.unlocked {
+  state "TurnstileState.unlocked" as TurnstileState_unlocked {
   }
+  [*] --> TurnstileState_locked
 }
-TurnstileState.locked --> TurnstileState.unlocked : TurnstileEvent.coin [Guard()]
-TurnstileState.unlocked --> TurnstileState.locked : TurnstileEvent.push
+TurnstileState_locked --> TurnstileState_unlocked : TurnstileEvent.coin [Guard()]
+TurnstileState_unlocked --> TurnstileState_locked : TurnstileEvent.push
 @enduml
 ```
 
@@ -109,7 +109,7 @@ The table below shows how each blueprint element appears in the output:
 
 Dart closures do not expose their source code at runtime. Whenever a guard or action exists, the encoder prints `[Guard()]` or `/ Action()`.
 
-State IDs with characters outside bare PlantUML identifiers (such as spaces or hyphens) are quoted and mapped to collision-safe aliases, such as `state "parent state" as parent_state { ... }`.
+State IDs with characters outside bare PlantUML identifiers (such as spaces, hyphens, or enum dots like `TurnstileState.root`) are quoted and mapped to collision-safe aliases, such as `state "parent state" as parent_state { ... }`.
 
 When a blueprint contains a `ForkBlueprint` or `JoinBlueprint`, the encoder omits `--` and `||` separators inside parallel states. PlantUML rejects arrows that cross separator lines.
 

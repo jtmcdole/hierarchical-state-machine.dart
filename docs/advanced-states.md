@@ -91,7 +91,7 @@ Completion transitions take no event parameter because they fire automatically w
 
 Three completion rules keep complex hierarchies predictable:
 
-- Simple (leaf) states with no children generate a completion event once `entry` and any `doActivity` finish. If the state has no `completion` transitions (or every guard returns `false`), that event is discarded and the state stays active waiting for events without completing its parent.
+- Simple (leaf) states with no children complete once `entry` and any `doActivity` finish. When no `completion` transition fires, the machine discards that completion event. The state stays active and does not complete its parent.
 - Completion events queue and drain iteratively at the end of `start()` and each Run-to-Completion step, ahead of queued external events (PSSM completion priority).
 - When the root composite or parallel state finishes without taking an outgoing completion transition, the machine halts without running `root.exit`, clears runtime state, and invokes `observer.onMachineStopped`.
 
@@ -135,27 +135,26 @@ Key rules for `doActivity`:
 
 - The activity starts right after `entry` finishes.
 - A state with a `doActivity` waits for the returned `Future` to complete (and for its regions to complete, if composite or parallel) before evaluating `completion` transitions.
-- Exiting the state, calling `machine.stop()`, or entering a `TerminateBlueprint` cancels `token` synchronously before `exit` runs. Internal transitions (`target: null`) leave `doActivity` running.
-- Uncaught errors from `doActivity` or `token.whenCancelled` callbacks route to `MachineObserver.onActivityError` instead of crashing the zone.
+- Exiting the state, calling `machine.stop()`, or entering a `TerminateBlueprint` cancels `token` synchronously before `exit` runs, firing `token.whenCancelled` whenever the activity is still running or threw an error. Put cleanup for normal completion inside `try/finally`. Internal transitions (`target: null`) leave `doActivity` running.
+- Uncaught errors from `doActivity` or `token.whenCancelled` callbacks route to `MachineObserver.onAsyncError` instead of crashing the zone.
 
 ## Relative time events (`after`)
 
 Use `after` when a state should react after staying active for a fixed duration. Common uses include request or splash timeouts, retry backoff, inactivity auto-lock, or a "still loading" notice fired in place.
 
-Attach relative timers to any `CompositeBlueprint` or `ParallelBlueprint` with `List<AfterBlueprint<S, E>>? after`. Each entry accepts a non-negative `Duration`, an optional `target`, and zero-argument `guard` and `action` callbacks.
+Attach relative timers to any `CompositeBlueprint` or `ParallelBlueprint` with `List<AfterBlueprint<S, E>>? after`. Use the `Duration.to(...)` extension (`AfterDurationExtension`) for concise declarations, or `const AfterBlueprint.to(duration: ...)` inside `const` blueprints. Each entry accepts a non-negative `Duration`, an optional `target`, and zero-argument `guard` and `action` callbacks.
 
 ```dart
 .composite(
   id: .waiting,
   after: [
-    .to(const Duration(seconds: 10), action: () => print('Still loading...')),
+    const Duration(seconds: 10).to(action: () => print('Still loading...')),
     // Same duration shares one Timer; guards run in declaration order.
-    .to(
-      const Duration(seconds: 30),
+    const Duration(seconds: 30).to(
       guard: () => retriesLeft > 0,
       target: .retrying,
     ),
-    .to(const Duration(seconds: 30), target: .timedOut),
+    const Duration(seconds: 30).to(target: .timedOut),
   ],
 )
 ```
@@ -165,7 +164,7 @@ Key rules for `after` timers:
 - Timers start after `entry` and cancel synchronously before `exit`, `machine.stop()`, or termination.
 - Entries with the same `Duration` share a single `Timer` and evaluate their guards in declaration order.
 - Timers use Dart's `Timer` directly, so `package:fake_async` tests run deterministically with no custom clock wiring.
-- When a timer expires, it joins the FIFO event queue alongside `handle()` calls, counts toward `machine.settled`, and routes uncaught guard or action errors to `MachineObserver.onActivityError`.
+- When a timer expires, it joins the FIFO event queue alongside `handle()` calls, counts toward `machine.settled`, and routes uncaught guard or action errors to `MachineObserver.onAsyncError`.
 - Internal `after` transitions (`target: null`) run in place without cancelling other active timers or `doActivity`. Negative durations are rejected at compile time with `TransitionError`.
 
 ## History restoration
@@ -257,7 +256,7 @@ stateDiagram-v2
 .choice(
   id: .checkAuth,
   defaultTransition: .to(target: .loginScreen),
-  options: [
+  transitions: [
     .to(
       target: .gameplay,
       guard: (_, data) => (data as Map?)?['isLoggedIn'] == true,
@@ -288,7 +287,9 @@ flowchart LR
 )
 ```
 
-Static lookahead works across event transitions, completion transitions, `after` timers, and composite or parallel `initial` targets. On a `JunctionBlueprint`, `defaultTransition` is optional and runs only when every non-default guard returns `false` (UML `[else]`). Compound exits run below the LCA of the source state and final target before incoming and junction actions run. The compiler rejects empty junctions and pseudostate cycles at compile time.
+Static lookahead works across event transitions, completion transitions, `after` timers, composite `initial` targets, and region `initial` targets when entering a `ParallelBlueprint` directly or through a `ForkBlueprint`. On a `JunctionBlueprint`, `defaultTransition` is optional and runs only when every non-default guard returns `false` (UML `[else]`). Junction placement determines exit scope: placing a junction inside a composite lets an upward `.local` branch complete that composite without exiting it, while placing it outside exits the composite. Compound exits run below the LCA of the source state and final target before incoming and junction actions run. The compiler rejects empty junctions and pseudostate cycles at compile time.
+
+Keep junction guards pure and cheap: if an earlier branch dead-ends, backtracking across chained junctions can re-evaluate shared downstream guards. Keep chains shallow (one or two hops), and use `TransitionBlueprint.any` or `ChoiceBlueprint` when you do not need static pre-exit lookahead or fan-in reuse.
 
 ## Fork pseudostates
 
@@ -349,7 +350,7 @@ flowchart LR
 
 ## Join pseudostates
 
-A `JoinBlueprint` (`.join(...)`) is the mirror image of a `ForkBlueprint`: it acts as a synchronization barrier out of specific states across orthogonal regions of a `ParallelBlueprint` (UML §14.2.3.7 / PSSM `Join 001` through `Join 003`).
+A `JoinBlueprint` (`.join(...)`) is the mirror image of a `ForkBlueprint`. It waits for specific states in different orthogonal regions of a `ParallelBlueprint` to complete before continuing (UML §14.2.3.7 / PSSM `Join 001` through `Join 003`).
 
 Reach for a join instead of `ParallelBlueprint.completion` when you need more than "wait for every region to hit a `FinalBlueprint`":
 

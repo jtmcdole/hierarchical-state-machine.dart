@@ -150,6 +150,8 @@ Keep these rules in mind when writing callbacks:
 4. Entry callbacks run top-down from the lowest common ancestor to the target state.
 5. If the target has an `initial` child, `initialAction` runs after the target's `entry` and before the child's `entry`.
 
+State callbacks (`entry`, `exit`, `guard`, and `action`) must not throw during `handle()`. If an exception escapes a synchronous transition callback, call `machine.stop()` and compile a fresh `Machine` rather than continuing with a half-transitioned state tree.
+
 ## Run-to-Completion and the event queue
 
 A machine processes one event completely before starting the next. This rule is called Run-to-Completion (RTC).
@@ -186,7 +188,7 @@ final (machine, errors) = blueprint.compile(
 );
 ```
 
-`MachineObserver` provides hooks for every lifecycle point: `onMachineStarting`, `onMachineStarted`, `onMachineStopped`, `onMachineTerminated`, `onEventQueued`, `onEventHandling`, `onEventHandled`, `onEventDeferred`, `onEventUnhandled`, `onEventError`, `onActivityError`, `onStateEnter`, `onStateExit`, `onTransition`, and `onInternalTransition`.
+`MachineObserver` provides hooks for every lifecycle point: `onMachineStarting`, `onMachineStarted`, `onMachineStopped`, `onMachineTerminated`, `onEventQueued`, `onEventHandling`, `onEventHandled`, `onEventDeferred`, `onEventUnhandled`, `onEventError`, `onAsyncError`, `onStateEnter`, `onStateExit`, `onTransition`, and `onInternalTransition`.
 
 ## Reusing and modifying blueprints
 
@@ -222,9 +224,9 @@ The engine follows UML 2.5.1 and PSSM v1.0 closely. It implements pooled complet
 | Upward local transitions | An upward `TransitionKind.local` transition without history exits the active substate and marks the enclosing region completed without re-entering its `initial` child. | PSSM `Transition 011-C` completes the enclosing state on local upward exit; UML also permits re-entry via external transitions. |
 | Inline `initial` and resting composites | `initial` and `initialAction` live on `CompositeBlueprint`; omitting `initial` creates a resting composite state. | Explicit `InitialPseudostate` vertex; PSSM completes an empty composite immediately. |
 | History on transitions and parallel deep history | Transitions specify `history: .shallow` or `.deep`, and `CompositeBlueprint` holds optional default history transitions; targeting a `ParallelBlueprint` with `.deep` restores all regions deeply. | History pseudostates belong to a single `Region`; restoring all regions in UML requires a `fork` to each region's `H*`. |
-| Implicit `Region` model | Direct children of `ParallelBlueprint` act as its orthogonal regions without a separate `Region` class. | Separate `Region` metaclass without `entry` or `exit` behaviors. |
-| Deterministic declaration order | `TransitionBlueprint.any`, `ChoiceBlueprint.options`, `JunctionBlueprint.transitions`, and orthogonal regions evaluate in declaration order, short-circuiting on the first passing guard. | UML and PSSM leave equal-priority tie-breaking and region ordering non-deterministic. |
-| Required `defaultTransition` on `ChoiceBlueprint` | Compile-time required fallback prevents ill-formed deadlocked choices at runtime. | UML §14.2.3.7 recommends an `[else]` branch but leaves omission as a runtime fault. |
+| Implicit `Region` model | Direct children of `ParallelBlueprint` are its orthogonal regions without a separate `Region` class. | Separate `Region` metaclass without `entry` or `exit` behaviors. |
+| Deterministic declaration order | `TransitionBlueprint.any`, `ChoiceBlueprint.transitions`, `JunctionBlueprint.transitions`, and orthogonal regions evaluate in declaration order, short-circuiting on the first passing guard. | UML and PSSM leave equal-priority tie-breaking and region ordering non-deterministic. |
+| Required `defaultTransition` on `ChoiceBlueprint` | Compile-time required fallback prevents deadlocked choices unless `defaultTransition` targets a guarded `JunctionBlueprint` whose branches all fail (which throws `StateError`). | UML §14.2.3.7 recommends an `[else]` branch but leaves omission as a runtime fault. |
 | Graceful `Machine.stop()` | `stop()` exits active states bottom-up through `root`, completes pending `handle()` futures with `false`, and closes `onSettled`. | UML and PSSM define only abrupt `Terminate` without a graceful exit-running stop. |
 | JSON `Serializer` and wake-up | Snapshots active states, history, deferrals, completion flags, and partial join arrivals with a SHA-1 fingerprint; `decode()` runs `entry` top-down without running `initial` transitions. | Outside UML and PSSM. |
 | Blueprint transforms and `MachineObserver` | Immutable `copyWith` and `replaceState` replace UML behavioral inheritance, and `MachineObserver` provides passive tracing hooks. | UML §14.3 Redefinition and PSSM harness tracing. |

@@ -123,7 +123,7 @@ The encoder writes a deterministic JSON object with five top-level keys:
 
 Each field has a specific role:
 
-- `states` lists every state sorted by ID. Composite entries store `active`, `activeId`, `historyId`, `deferrals`, and `completed` (when a region completed via an upward local transition without an active `FinalState`). `JoinState` entries include `arrived` when one or more branches have arrived without triggering the join yet.
+- `states` lists every state sorted by ID. Composite entries store `active`, `activeId`, `historyId`, `deferrals`, and `completed` (when a region completed via an upward local transition without an active `FinalState`). `ParallelState` entries store `active`, `deferrals`, and `completed` without `activeId` or `historyId`. `JoinState` entries include `arrived` when one or more branches have arrived without triggering the join yet.
 - `deferred` is a shared event pool. Storing IDs in `deferrals` keeps a single shared `EventData` object when multiple regions of a parallel state defer the same event.
 - `nextEventId` preserves the per-machine event counter so new events never collide with restored deferred IDs.
 - `fingerprint` is a SHA-1 hash of the machine name, sorted state IDs, parent state IDs, state types, and each state's `defer` set.
@@ -133,6 +133,8 @@ Each field has a specific role:
 During `decode()`, the serializer recomputes the SHA-1 fingerprint of the target machine and compares it against the stored `fingerprint`.
 
 If the blueprint changed (for example, you renamed or reparented a state, changed a state type, or modified a `defer` set), `decode()` throws a `FingerprintException`.
+
+For backwards compatibility, `decode()` also accepts legacy `v2.4.0` fingerprints (which did not include parent IDs) when the state IDs, types, and `defer` sets match. Existing 2.x snapshots migrate with fingerprint verification intact, and the next `encode()` call upgrades them to the stronger parent-aware 3.0.0 fingerprint.
 
 If you added new states and know the old snapshot is still safe to load, you can bypass the check:
 
