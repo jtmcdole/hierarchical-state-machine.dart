@@ -143,6 +143,9 @@ final class CompletionHandler<S, E> {
 /// Function signature for state entrance/exit behaviors.
 typedef StateFunction = void Function();
 
+/// Function signature for cancelable ongoing state activities (`doActivity`).
+typedef ActivityFunction = Future<void> Function(CancellationToken token);
+
 /// Function signature for guard conditions.
 typedef GuardFunction<E, D extends Object?> = bool Function(E event, D data);
 

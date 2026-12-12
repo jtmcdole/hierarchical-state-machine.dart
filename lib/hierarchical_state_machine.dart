@@ -27,6 +27,8 @@ export 'src/machine.dart'
         PrintObserver,
         // Runtime functions and data
         StateFunction,
+        ActivityFunction,
+        CancellationToken,
         GuardFunction,
         ActionFunction,
         HistoryType,
