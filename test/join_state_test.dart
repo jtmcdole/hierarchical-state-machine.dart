@@ -828,7 +828,7 @@ void main() {
 
         // DefaultCompletionBlueprintX.copyWith updates, preserves, and clears.
         void act() {}
-        const baseDefault = DefaultCompletionBlueprint<String, String>.to(
+        const baseDefault = DefaultCompletionBlueprint<String>.to(
           target: 'fallback',
         );
         final editedDefault = baseDefault.copyWith(

@@ -575,6 +575,14 @@ final class MachineBlueprint<S, E> {
         state.initialState = initial;
         state.onInitialState = def.initialAction;
       }
+    } else if (def.initialAction != null) {
+      errors.add(
+        TransitionError<S>(
+          def.id,
+          null,
+          'initialAction cannot be set without an initial state',
+        ),
+      );
     }
 
     state.shallowHistoryDefault = _resolveHistoryDefault(
@@ -618,7 +626,7 @@ final class MachineBlueprint<S, E> {
   }
 
   (BaseState<S, E>, StateFunction?)? _resolveHistoryDefault(
-    HistoryDefaultBlueprint<S, E>? defaultDef,
+    HistoryDefaultBlueprint<S>? defaultDef,
     S stateId,
     State<S, E> state,
     String context,
@@ -769,7 +777,7 @@ final class MachineBlueprint<S, E> {
   void _resolveAfter(
     S stateId,
     State<S, E> state,
-    List<AfterBlueprint<S, E>>? after,
+    List<AfterBlueprint<S>>? after,
     Map<S, BaseState<S, E>> statesMap,
     List<ValidationError> errors,
   ) {
@@ -780,7 +788,7 @@ final class MachineBlueprint<S, E> {
   }
 
   void _resolveAfterDefinition(
-    AfterBlueprint<S, E> afterDef,
+    AfterBlueprint<S> afterDef,
     S stateId,
     State<S, E> state,
     Map<S, BaseState<S, E>> statesMap,

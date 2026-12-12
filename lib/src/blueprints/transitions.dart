@@ -20,7 +20,7 @@ final class TransitionBlueprint<S, E> {
   final HistoryType history;
 
   /// Defines a transition to a target state.
-  TransitionBlueprint({
+  const TransitionBlueprint({
     this.target,
     this.guard,
     this.action,
@@ -29,7 +29,7 @@ final class TransitionBlueprint<S, E> {
   });
 
   /// Defines a transition to a target state.
-  TransitionBlueprint.to({
+  const TransitionBlueprint.to({
     S? target,
     GuardFunction<E?, Object?>? guard,
     ActionFunction<E?, Object?>? action,
@@ -84,7 +84,7 @@ final class DefaultTransitionBlueprint<S, E> {
   final HistoryType history;
 
   /// Specialized transition for choice states (no guard).
-  DefaultTransitionBlueprint({
+  const DefaultTransitionBlueprint({
     required this.target,
     this.action,
     this.kind = .local,
@@ -94,7 +94,7 @@ final class DefaultTransitionBlueprint<S, E> {
   /// Specialized transition for choice states (no guard).
   ///
   /// Shorthand for defining a default choice transition.
-  DefaultTransitionBlueprint.to({
+  const DefaultTransitionBlueprint.to({
     required S target,
     ActionFunction<E?, Object?>? action,
     TransitionKind kind = .local,
@@ -114,7 +114,7 @@ final class ForkTransitionBlueprint<S, E> {
   final HistoryType history;
 
   /// Specialized transition for fork states.
-  ForkTransitionBlueprint({
+  const ForkTransitionBlueprint({
     required this.target,
     this.action,
     this.history = .none,
@@ -123,7 +123,7 @@ final class ForkTransitionBlueprint<S, E> {
   /// Specialized transition for fork states.
   ///
   /// Shorthand for defining a fork transition.
-  ForkTransitionBlueprint.to({
+  const ForkTransitionBlueprint.to({
     required S target,
     ActionFunction<E?, Object?>? action,
     HistoryType history = .none,
@@ -160,7 +160,7 @@ final class CompletionBlueprint<S, E> {
   /// data carrier. It signifies solely that "all Behaviors associated with
   /// the source State... have completed execution". They execute with dispatching
   /// priority. UML 14.2.3.8.3
-  CompletionBlueprint({
+  const CompletionBlueprint({
     this.target,
     this.guard,
     this.action,
@@ -176,7 +176,7 @@ final class CompletionBlueprint<S, E> {
   /// priority. UML 14.2.3.8.3
   ///
   /// Shorthand for defining a completion transition.
-  CompletionBlueprint.to({
+  const CompletionBlueprint.to({
     S? target,
     bool Function()? guard,
     void Function()? action,
@@ -195,7 +195,7 @@ final class CompletionBlueprint<S, E> {
 ///
 /// Used for [JoinBlueprint.defaultTransition] so `[else]` branches cannot
 /// declare a guard or omit a target.
-final class DefaultCompletionBlueprint<S, E> {
+final class DefaultCompletionBlueprint<S> {
   /// The unique identifier of the destination state.
   final S target;
 
@@ -231,7 +231,7 @@ final class DefaultCompletionBlueprint<S, E> {
 /// synchronously before `exit` or when the machine stops or terminates.
 /// Multiple [AfterBlueprint] entries with the same [duration] share one timer
 /// and evaluate guards in declaration order.
-final class AfterBlueprint<S, E> {
+final class AfterBlueprint<S> {
   /// Relative delay after entering the owning state before firing.
   final Duration duration;
 
@@ -274,29 +274,10 @@ final class AfterBlueprint<S, E> {
   });
 }
 
-/// Convenience extension on [Duration] for concise [AfterBlueprint] creation.
-extension AfterDurationExtension on Duration {
-  /// Creates an [AfterBlueprint] that fires after this duration elapses.
-  AfterBlueprint<S, E> to<S, E>({
-    S? target,
-    bool Function()? guard,
-    void Function()? action,
-    TransitionKind kind = .local,
-    HistoryType history = .none,
-  }) => AfterBlueprint<S, E>.to(
-    duration: this,
-    target: target,
-    guard: guard,
-    action: action,
-    kind: kind,
-    history: history,
-  );
-}
-
 /// Defines the default transition taken when a composite state is entered via
 /// shallow or deep history before any prior child history is recorded (or
 /// after a [FinalBlueprint] clears history).
-final class HistoryDefaultBlueprint<S, E> {
+final class HistoryDefaultBlueprint<S> {
   /// Unique identifier of the descendant state to enter by default.
   final S target;
 
@@ -409,14 +390,13 @@ extension CompletionBlueprintX<S, E> on CompletionBlueprint<S, E> {
 }
 
 /// Extension to provide [copyWith] for [DefaultCompletionBlueprint].
-extension DefaultCompletionBlueprintX<S, E>
-    on DefaultCompletionBlueprint<S, E> {
+extension DefaultCompletionBlueprintX<S> on DefaultCompletionBlueprint<S> {
   /// Creates a copy of this [DefaultCompletionBlueprint] with the specified
   /// fields replaced.
   ///
   /// Nullable fields use a Record with a named `to` field to allow setting
   /// the field to `null`.
-  DefaultCompletionBlueprint<S, E> copyWith({
+  DefaultCompletionBlueprint<S> copyWith({
     S? target,
     ({void Function()? to})? action,
     TransitionKind? kind,
@@ -432,13 +412,13 @@ extension DefaultCompletionBlueprintX<S, E>
 }
 
 /// Extension to provide [copyWith] for [AfterBlueprint].
-extension AfterBlueprintX<S, E> on AfterBlueprint<S, E> {
+extension AfterBlueprintX<S> on AfterBlueprint<S> {
   /// Creates a copy of this [AfterBlueprint] with the specified fields
   /// replaced.
   ///
   /// Nullable fields use a Record with a named `to` field to allow setting
   /// the field to `null`.
-  AfterBlueprint<S, E> copyWith({
+  AfterBlueprint<S> copyWith({
     Duration? duration,
     ({S? to})? target,
     ({bool Function()? to})? guard,
@@ -458,13 +438,13 @@ extension AfterBlueprintX<S, E> on AfterBlueprint<S, E> {
 }
 
 /// Extension to provide [copyWith] for [HistoryDefaultBlueprint].
-extension HistoryDefaultBlueprintX<S, E> on HistoryDefaultBlueprint<S, E> {
+extension HistoryDefaultBlueprintX<S> on HistoryDefaultBlueprint<S> {
   /// Creates a copy of this [HistoryDefaultBlueprint] with the specified
   /// fields replaced.
   ///
   /// Nullable fields use a Record with a named `to` field to allow setting
   /// the field to `null`.
-  HistoryDefaultBlueprint<S, E> copyWith({
+  HistoryDefaultBlueprint<S> copyWith({
     S? target,
     ({StateFunction? to})? action,
   }) {

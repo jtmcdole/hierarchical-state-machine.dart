@@ -231,10 +231,9 @@ void main() {
 
     test('DefaultCompletionBlueprintX.copyWith', () {
       void act() {}
-      const original =
-          DefaultCompletionBlueprint<_BlueprintStates, BlueprintEvents>.to(
-            target: _BlueprintStates.sub,
-          );
+      const original = DefaultCompletionBlueprint<_BlueprintStates>.to(
+        target: _BlueprintStates.sub,
+      );
 
       final copy = original.copyWith(
         target: _BlueprintStates.ending,
@@ -590,5 +589,78 @@ void main() {
         expect(complexBlueprint.root.id, equals('root'));
       });
     });
+
+    test(
+      'const MachineBlueprint supports const constructors for every transition '
+      'blueprint type',
+      () {
+        const bp = MachineBlueprint<String, String>(
+          name: 'ConstMachine',
+          root: .composite(
+            id: 'root',
+            initial: 'idle',
+            shallowHistoryDefault: .to(target: 'idle'),
+            deepHistoryDefault: .to(target: 'done'),
+            children: [
+              .composite(
+                id: 'idle',
+                on: {'go': .to(target: 'choose')},
+                after: [.to(duration: Duration(seconds: 10), target: 'done')],
+              ),
+              .choice(
+                id: 'choose',
+                defaultTransition: .to(target: 'fork'),
+                transitions: [.to(target: 'done')],
+              ),
+              .fork(
+                id: 'fork',
+                transitions: [
+                  .to(target: 'r1a'),
+                  .to(target: 'r2a'),
+                ],
+              ),
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'r1a',
+                    children: [
+                      .composite(
+                        id: 'r1a',
+                        completion: [.to(target: 'join')],
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'r2a',
+                    children: [
+                      .composite(
+                        id: 'r2a',
+                        completion: [.to(target: 'join')],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              .join(
+                id: 'join',
+                transitions: [.to(target: 'done')],
+                defaultTransition: .to(target: 'done'),
+              ),
+              .composite(id: 'done'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile();
+        expect(errors, isEmpty);
+        expect(machine, isNotNull);
+        machine!.start();
+        expect(machine.getState('idle')!.isActive, isTrue);
+        machine.stop();
+      },
+    );
   });
 }
