@@ -156,7 +156,7 @@ base class State<S, E> extends BaseState<S, E> {
       final target = handler.target;
       final action = handler.action;
       if (target == null) {
-        hsm.observer.onInternalTransition(this, null, null);
+        hsm._notifyInternalTransition(this, null, null);
         action?.call();
         // First matching completion handler wins, but this state stays
         // completed and must still notify an enclosing ParallelState below.
@@ -245,29 +245,24 @@ base class State<S, E> extends BaseState<S, E> {
       }
 
       eventData.handled = true;
-      hsm.observer.onEventHandled(this, eventData.event, eventData.data);
+      hsm._notifyEventHandled(this, eventData.event, eventData.data);
 
-      // 2: See if this was just an internal event (i.e. no transitioning)
-      if (handler.isInternal) {
-        hsm.observer.onInternalTransition(
-          this,
-          eventData.event,
-          eventData.data,
-        );
+      // 2. Internal transition (target == null) runs action without exiting.
+      final target = handler.target;
+      if (target == null) {
+        hsm._notifyInternalTransition(this, eventData.event, eventData.data);
         handler.action?.call(eventData.event, eventData.data);
         return true;
       }
 
-      if (handler.target != null) {
-        _transition(
-          handler.target!,
-          kind: handler.kind,
-          eventData: eventData,
-          action: handler.action,
-          history: handler.history,
-          lca: handler.lca,
-        );
-      }
+      _transition(
+        target,
+        kind: handler.kind,
+        eventData: eventData,
+        action: handler.action,
+        history: handler.history,
+        lca: handler.lca,
+      );
 
       return true;
     }
@@ -287,7 +282,7 @@ base class State<S, E> extends BaseState<S, E> {
       parent?._active = null;
     }
     isActive = false;
-    hsm.observer.onStateExit(this);
+    hsm._notifyStateExit(this);
     onExit?.call();
 
     // Replay deferred events to the front of the queue in original order
@@ -304,6 +299,41 @@ base class State<S, E> extends BaseState<S, E> {
     }
   }
 
+  // Activates this state if not already active (a local transition to an
+  // ancestor skips onEnter). Updates parent pointers before notifying the
+  // observer and running onEnter so callbacks see the new active path.
+  void _activateOnEnter() {
+    if (isActive) return;
+    isActive = true;
+    if (!isRoot) {
+      parent?._active = this;
+      parent?._history = this;
+    }
+    hsm._notifyStateEnter(this);
+    onEnter?.call();
+  }
+
+  // Descends along [path] toward a fork's target ParallelState, activating
+  // each ancestor top-down in declaration order.
+  void _enterForFork(
+    List<BaseState<S, E>> path,
+    int index,
+    List<ForkTransition<S, E>> transitions, {
+    EventData<E>? eventData,
+  }) {
+    _activateOnEnter();
+    if (!isActive || !hsm.isRunning) return;
+
+    if (index < path.length - 1) {
+      (path[index + 1] as State<S, E>)._enterForFork(
+        path,
+        index + 1,
+        transitions,
+        eventData: eventData,
+      );
+    }
+  }
+
   /// Performs entrance logic for this state and any active child, recursively.
   ///
   /// When a state is entered, the optional [onEnter] method is called.
@@ -316,18 +346,8 @@ base class State<S, E> extends BaseState<S, E> {
     EventData<E>? eventData,
     HistoryType history = HistoryType.none,
   }) {
-    // Step 1: Activate this state if not already active (a local transition to
-    // self or an ancestor skips onEnter). Update parent pointers before onEnter
-    // so observers and callbacks see the new active path.
-    if (!isActive) {
-      isActive = true;
-      if (!isRoot) {
-        parent?._active = this;
-        parent?._history = this;
-      }
-      hsm.observer.onStateEnter(this);
-      onEnter?.call();
-    }
+    // Step 1: Activate this state if not already active.
+    _activateOnEnter();
     // Halt descent if onEnter stopped or terminated the machine.
     if (!hsm.isRunning) return;
 
@@ -345,11 +365,7 @@ base class State<S, E> extends BaseState<S, E> {
       // history if requested and previously recorded. Shallow history stops at
       // this child (passing HistoryType.none); deep history propagates down.
       if (history != HistoryType.none && _history != null) {
-        hsm.observer.onInternalTransition(
-          this,
-          eventData?.event,
-          eventData?.data,
-        );
+        hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
         _transition(
           _history!,
           eventData: eventData,
@@ -365,11 +381,7 @@ base class State<S, E> extends BaseState<S, E> {
       // Step 4: Fall back to initialState for default entry or when history
       // was requested on a state with no recorded history yet.
       if (initialState != null) {
-        hsm.observer.onInternalTransition(
-          this,
-          eventData?.event,
-          eventData?.data,
-        );
+        hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
         _transition(
           initialState!,
           eventData: eventData,

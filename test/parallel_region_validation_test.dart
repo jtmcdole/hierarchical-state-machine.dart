@@ -230,5 +230,36 @@ void main() {
         expect(machine, isNotNull);
       },
     );
+
+    test(
+      'rejects empty ParallelBlueprint with InvalidRegionError and null childId',
+      () {
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [.parallel(id: 'p', children: [])],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+
+        expect(machine, isNull);
+        expect(errors, hasLength(1));
+        expect(
+          errors,
+          contains(
+            isA<InvalidRegionError<String>>()
+                .having((e) => e.childId, 'childId', isNull)
+                .having((e) => e.parallelId, 'parallelId', 'p')
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'Parallel state "p" must have at least one region',
+                ),
+          ),
+        );
+      },
+    );
   });
 }

@@ -205,11 +205,11 @@
 ## Class: `InvalidRegionError`
 ### Constructors
 ```dart
-  InvalidRegionError(S childId, S parallelId);
+  InvalidRegionError(S? childId, S parallelId);
 ```
 ### Fields
 ```dart
-  S childId;
+  S? childId;
   S parallelId;
 ```
 ## Class: `InvalidRootError`
@@ -382,13 +382,13 @@
 ## Class: `TransitionError`
 ### Constructors
 ```dart
-  TransitionError(S baseId, S targetId, String details);
+  TransitionError(S baseId, S? targetId, String details);
 ```
 ### Fields
 ```dart
   S baseId;
   String details;
-  S targetId;
+  S? targetId;
 ```
 ## Enum: `TransitionKind`
 ### Values

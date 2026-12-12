@@ -291,11 +291,17 @@ void main() {
           contains(
             isA<TransitionError<MyState>>()
                 .having((e) => e.baseId, 'baseId', MyState.choice)
-                .having((e) => e.targetId, 'targetId', MyState.choice)
+                .having((e) => e.targetId, 'targetId', isNull)
                 .having(
                   (e) => e.details,
                   'details',
                   'choice option must specify a target state',
+                )
+                .having(
+                  (e) => e.toString(),
+                  'toString',
+                  'ValidationError: Transition from "${MyState.choice}" '
+                      'validation failed: choice option must specify a target state',
                 ),
           ),
         );

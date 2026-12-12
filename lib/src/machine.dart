@@ -59,6 +59,10 @@ final class Machine<S, E> {
   bool get isRunning => _lifecycle == .running;
   _MachineLifecycle _lifecycle = .unstarted;
 
+  // Debug-only counter tracking active mid-transition observer callbacks so
+  // stop() fails fast with the caller's stack trace during development.
+  int _observerDepth = 0;
+
   /// The root state of the machine.
   HsmState<S, E> get root => _root;
   late final State<S, E> _root;
@@ -118,6 +122,11 @@ final class Machine<S, E> {
   /// Stopped machines cannot be restarted or rehydrated with
   /// [Serializer.decode]; compile a new [Machine] from the blueprint instead.
   bool stop() {
+    assert(
+      _observerDepth == 0,
+      'Machine.stop() cannot be called from a MachineObserver state or '
+      'transition callback.',
+    );
     if (!isRunning) return false;
     // Mark stopped before running exit callbacks so re-entrant handle() calls,
     // transitions, and deferred-event replays halt immediately.
@@ -376,6 +385,105 @@ final class Machine<S, E> {
 
   /// Returns a string that represents all of the active states of the machine.
   String get stateString => _root.stateString;
+
+  // Zero-release-cost debug guards around mid-transition observer callbacks:
+  // in release builds Dart strips assert(), proves tracked == false, and
+  // eliminates the try/finally branch.
+  void _notifyStateEnter(HsmState<S, E> state) {
+    var tracked = false;
+    assert(() {
+      _observerDepth++;
+      tracked = true;
+      return true;
+    }());
+    if (!tracked) {
+      observer.onStateEnter(state);
+      return;
+    }
+    try {
+      observer.onStateEnter(state);
+    } finally {
+      _observerDepth--;
+    }
+  }
+
+  void _notifyStateExit(HsmState<S, E> state) {
+    var tracked = false;
+    assert(() {
+      _observerDepth++;
+      tracked = true;
+      return true;
+    }());
+    if (!tracked) {
+      observer.onStateExit(state);
+      return;
+    }
+    try {
+      observer.onStateExit(state);
+    } finally {
+      _observerDepth--;
+    }
+  }
+
+  void _notifyTransition(
+    HsmState<S, E> source,
+    HsmState<S, E> target,
+    E? event,
+    Object? data,
+    TransitionKind kind,
+  ) {
+    var tracked = false;
+    assert(() {
+      _observerDepth++;
+      tracked = true;
+      return true;
+    }());
+    if (!tracked) {
+      observer.onTransition(source, target, event, data, kind);
+      return;
+    }
+    try {
+      observer.onTransition(source, target, event, data, kind);
+    } finally {
+      _observerDepth--;
+    }
+  }
+
+  void _notifyInternalTransition(HsmState<S, E> state, E? event, Object? data) {
+    var tracked = false;
+    assert(() {
+      _observerDepth++;
+      tracked = true;
+      return true;
+    }());
+    if (!tracked) {
+      observer.onInternalTransition(state, event, data);
+      return;
+    }
+    try {
+      observer.onInternalTransition(state, event, data);
+    } finally {
+      _observerDepth--;
+    }
+  }
+
+  void _notifyEventHandled(HsmState<S, E> state, E event, Object? data) {
+    var tracked = false;
+    assert(() {
+      _observerDepth++;
+      tracked = true;
+      return true;
+    }());
+    if (!tracked) {
+      observer.onEventHandled(state, event, data);
+      return;
+    }
+    try {
+      observer.onEventHandled(state, event, data);
+    } finally {
+      _observerDepth--;
+    }
+  }
 
   @override
   String toString() => 'Machine($name)';

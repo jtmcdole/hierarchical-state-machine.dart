@@ -843,11 +843,11 @@ void main() {
     );
 
     test(
-      'local self-transition on ParallelState resets all regions without exiting ParallelState',
+      'self-transition on ParallelState runs as external per UML 2.5.1 even with default kind: .local',
       () async {
         final log = <String>[];
         final blueprint = MachineBlueprint<String, String>(
-          name: 'ParallelLocalSelf',
+          name: 'ParallelSelfExternal',
           root: .composite(
             id: 'root',
             initial: 'p',
@@ -925,7 +925,9 @@ void main() {
           'exit:r1',
           'exit:r2_b',
           'exit:r2',
+          'exit:p',
           'action',
+          'enter:p',
           'enter:r1',
           'enter:r1_a',
           'enter:r2',
@@ -1316,6 +1318,180 @@ void main() {
         expect(machine.getState('r1')!.isActive, isFalse);
         expect(machine.getState('r2')!.isActive, isFalse);
         expect(log, ['enter:p']);
+      },
+    );
+
+    test(
+      'mid-entry reset back into ParallelState stops stale entry pass from entering later regions twice',
+      () {
+        final log = <String>[];
+        var resetOnce = true;
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ParallelMidEntryReset',
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                entry: () => log.add('enter:p'),
+                exit: () => log.add('exit:p'),
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'r1_f',
+                    entry: () => log.add('enter:r1'),
+                    exit: () => log.add('exit:r1'),
+                    completion: [
+                      .to(
+                        target: 'p',
+                        kind: .external,
+                        guard: () {
+                          if (!resetOnce) return false;
+                          resetOnce = false;
+                          return true;
+                        },
+                        action: () => log.add('reset:action'),
+                      ),
+                    ],
+                    children: [.finish(id: 'r1_f')],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    entry: () => log.add('enter:r2'),
+                    exit: () => log.add('exit:r2'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        expect(machine.getState('p')!.isActive, isTrue);
+        expect(machine.getState('r1')!.isActive, isTrue);
+        expect(machine.getState('r2')!.isActive, isTrue);
+        // r2 must enter exactly once (during the second generation), never twice.
+        expect(log.where((e) => e == 'enter:r2'), hasLength(1));
+        expect(log, [
+          'enter:p',
+          'enter:r1',
+          'exit:r1',
+          'exit:p',
+          'reset:action',
+          'enter:p',
+          'enter:r1',
+          'enter:r2',
+        ]);
+      },
+    );
+
+    test(
+      'stop inside parallel region guard skips deferrals and enclosing parallel handlers',
+      () async {
+        final log = <String>[];
+        late Machine<String, String> machine;
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ParallelRegionGuardStop',
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                on: {'go': .to(action: (_, _) => log.add('p:go'))},
+                children: [
+                  .composite(id: 'r1', defer: {'go'}),
+                  .composite(
+                    id: 'r2',
+                    on: {
+                      'go': .to(
+                        guard: (_, _) {
+                          log.add('r2:guard');
+                          expect(machine.stop(), isTrue);
+                          return false;
+                        },
+                        action: (_, _) => log.add('r2:go'),
+                      ),
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (compiled, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine = compiled!;
+        machine.start();
+
+        expect(await machine.handle('go'), isFalse);
+        expect(machine.isRunning, isFalse);
+        expect(log, ['r2:guard']);
+      },
+    );
+
+    test(
+      'stop inside parallel region onExit during upward local transition halts remaining exits cleanly',
+      () async {
+        final log = <String>[];
+        late Machine<String, String> machine;
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'ParallelRegionExitStop',
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                exit: () => log.add('exit:p'),
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'r1_a',
+                    exit: () {
+                      log.add('exit:r1');
+                      expect(machine.stop(), isTrue);
+                    },
+                    children: [
+                      .composite(
+                        id: 'r1_a',
+                        on: {
+                          'up': .to(
+                            target: 'p',
+                            action: (_, _) => log.add('up:action'),
+                          ),
+                        },
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    entry: () => log.add('enter:r2'),
+                    exit: () => log.add('exit:r2'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (compiled, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine = compiled!;
+        machine.start();
+        log.clear();
+
+        expect(await machine.handle('up'), isTrue);
+        expect(machine.isRunning, isFalse);
+        expect(machine.getState('p')!.isActive, isFalse);
+        expect(machine.getState('r1')!.isActive, isFalse);
+        expect(machine.getState('r2')!.isActive, isFalse);
+        expect(log, ['exit:r1', 'exit:r2', 'exit:p']);
       },
     );
   });

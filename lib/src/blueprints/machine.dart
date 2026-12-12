@@ -87,6 +87,9 @@ class MachineBlueprint<S, E> {
         );
         // record state before visiting the children.
         _recordState(parallel, statesMap, errors);
+        if (def.children.isEmpty) {
+          errors.add(InvalidRegionError<S>(null, def.id));
+        }
         for (final childDef in def.children) {
           // Each direct child of a parallel state is an orthogonal region and
           // must be a composite or nested parallel state, not a pseudo-state
@@ -207,9 +210,9 @@ class MachineBlueprint<S, E> {
     final targetId = optionDef.target;
     if (targetId == null) {
       errors.add(
-        TransitionError(
+        TransitionError<S>(
           choice.id,
-          choice.id,
+          null,
           'choice option must specify a target state',
         ),
       );
@@ -219,6 +222,7 @@ class MachineBlueprint<S, E> {
     final target = statesMap[targetId];
     if (target == null) {
       errors.add(MissingStateError<S>(targetId, def.id, 'choice option'));
+      return;
     }
 
     final handler = EventHandler<S, E>(
@@ -238,11 +242,9 @@ class MachineBlueprint<S, E> {
       );
     }
 
-    if (target != null) {
-      final lca = _resolveLca(choice, target, optionDef.kind);
-      handler.lca = lca;
-      _validateOrthogonalTransition(choice, target, lca, errors);
-    }
+    final lca = _resolveLca(choice, target, optionDef.kind);
+    handler.lca = lca;
+    _validateOrthogonalTransition(choice, target, lca, errors);
     choice.choiceOptions.add(handler);
   }
 
@@ -309,9 +311,18 @@ class MachineBlueprint<S, E> {
     }
 
     // Compute the exit boundary between this fork and its target parallel
-    // state, and reject forks that cross directly between orthogonal regions
-    // of an enclosing parallel state.
+    // state, rejecting forks placed inside their own target parallel state or
+    // crossing directly between orthogonal regions of an enclosing parallel.
     final p = fork.targetsLca = lca;
+    if (fork.isDescendantOf(p)) {
+      errors.add(
+        ForkValidationError(
+          fork.id,
+          'Fork cannot be placed inside its own target parallel state ${p.id}.',
+        ),
+      );
+      return;
+    }
     final exitLca = lowestCommonAncestor(fork, p);
     fork.lca = exitLca;
     _validateOrthogonalTransition(fork, p, exitLca, errors);
@@ -479,9 +490,13 @@ class MachineBlueprint<S, E> {
     BaseState<S, E> target,
     TransitionKind kind,
   ) {
-    // Store either the true LCA or, for local transitions along a shared
-    // lineage, the ancestor endpoint so it is neither exited nor re-entered.
-    if (kind == .local && target.hasLineage(source)) {
+    // Store either the true LCA or, for local transitions between a proper
+    // ancestor and descendant, the ancestor endpoint so it is neither exited
+    // nor re-entered. Self-transitions (source == target) are always external
+    // per UML 2.5.1 §14.2.3.8.1 (use target: null for internal transitions).
+    if (kind == .local &&
+        !identical(source, target) &&
+        target.hasLineage(source)) {
       return source.isAncestorOf(target) ? source : target;
     }
     return lowestCommonAncestor(source, target);

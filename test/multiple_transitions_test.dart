@@ -1,5 +1,5 @@
+import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 import 'package:test/test.dart';
-import 'package:hierarchical_state_machine/src/machine.dart';
 
 import 'test_observer.dart';
 
@@ -135,6 +135,31 @@ void main() {
       expect(await hsmUnhandled.handle(.one, 99), isFalse);
       expect(hsmUnhandled.getState(.on)!.isActive, isTrue);
     });
+
+    test(
+      'nested .any evaluates overlapping passing guards in declaration order',
+      () async {
+        final transition = TransitionBlueprint<States, Event>.any([
+          .any([
+            .to(target: .off, guard: (_, data) => (data as int) >= 30),
+            .to(target: .test, guard: (_, data) => (data as int) >= 20),
+          ]),
+          .to(target: .alt, guard: (_, data) => (data as int) >= 10),
+        ]);
+
+        final hsmHigh = compileAndStart(transition);
+        expect(await hsmHigh.handle(.one, 35), isTrue);
+        expect(hsmHigh.getState(.off)!.isActive, isTrue);
+
+        final hsmMid = compileAndStart(transition);
+        expect(await hsmMid.handle(.one, 25), isTrue);
+        expect(hsmMid.getState(.test)!.isActive, isTrue);
+
+        final hsmLow = compileAndStart(transition);
+        expect(await hsmLow.handle(.one, 15), isTrue);
+        expect(hsmLow.getState(.alt)!.isActive, isTrue);
+      },
+    );
 
     test(
       'empty TransitionBlueprint.any([]) does not install a no-op handler',

@@ -587,6 +587,12 @@ void main() {
                 id: 'outerP',
                 children: [
                   .composite(
+                    id: 'outerR0',
+                    initial: 'outerR0_f',
+                    completion: [.to(target: 'outside')],
+                    children: [.finish(id: 'outerR0_f')],
+                  ),
+                  .composite(
                     id: 'outerR1',
                     entry: () => log.add('enter:outerR1'),
                     children: [
@@ -608,14 +614,8 @@ void main() {
                   ),
                   .composite(
                     id: 'outerR2',
-                    initial: 'outerR2_f',
-                    completion: [.to(target: 'outside')],
-                    children: [.finish(id: 'outerR2_f')],
-                  ),
-                  .composite(
-                    id: 'outerR3',
-                    entry: () => log.add('enter:outerR3'),
-                    exit: () => log.add('exit:outerR3'),
+                    entry: () => log.add('enter:outerR2'),
+                    exit: () => log.add('exit:outerR2'),
                   ),
                 ],
               ),
@@ -632,10 +632,80 @@ void main() {
 
         expect(machine.getState('outerP')!.isActive, isFalse);
         expect(machine.getState('outside')!.isActive, isTrue);
-        expect(machine.getState('outerR3')!.isActive, isFalse);
         expect(machine.getState('outerR1')!.isActive, isFalse);
         expect(machine.getState('innerP')!.isActive, isFalse);
+        expect(machine.getState('outerR2')!.isActive, isFalse);
         expect(log, ['enter:outside']);
+      },
+    );
+
+    test(
+      'Fork into nested parallel stops entering later outer siblings when earlier fork target terminates',
+      () async {
+        final log = <String>[];
+        final machineDef = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'idle',
+            children: [
+              .composite(
+                id: 'idle',
+                on: {'go': .to(target: 'fork')},
+              ),
+              .fork(
+                id: 'fork',
+                transitions: [
+                  .to(target: 'innerTerm'),
+                  .to(target: 'innerR2a'),
+                ],
+              ),
+              .parallel(
+                id: 'outerP',
+                entry: () => log.add('enter:outerP'),
+                children: [
+                  .composite(
+                    id: 'outerR1',
+                    entry: () => log.add('enter:outerR1'),
+                    children: [
+                      .parallel(
+                        id: 'innerP',
+                        entry: () => log.add('enter:innerP'),
+                        children: [
+                          .composite(
+                            id: 'innerR1',
+                            children: [.terminate(id: 'innerTerm')],
+                          ),
+                          .composite(
+                            id: 'innerR2',
+                            children: [
+                              .composite(
+                                id: 'innerR2a',
+                                entry: () => log.add('enter:innerR2a'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'outerR2',
+                    entry: () => log.add('enter:outerR2'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = machineDef.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        await machine.handle('go');
+
+        expect(machine.isRunning, isFalse);
+        expect(log, ['enter:outerP', 'enter:outerR1', 'enter:innerP']);
       },
     );
 

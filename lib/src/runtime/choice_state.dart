@@ -72,11 +72,7 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
       // defaultChoice do not run.
       if (!hsm.isRunning) return;
       if (guardPassed) {
-        hsm.observer.onInternalTransition(
-          this,
-          eventData?.event,
-          eventData?.data,
-        );
+        hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
         _transition(
           handler.target!,
           eventData: eventData,
@@ -89,7 +85,7 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
       }
     }
 
-    hsm.observer.onInternalTransition(this, eventData?.event, eventData?.data);
+    hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
     _transition(
       defaultChoice.target!,
       eventData: eventData,

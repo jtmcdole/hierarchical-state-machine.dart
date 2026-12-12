@@ -401,27 +401,22 @@ void main() {
         expect(machine.getState(States.innerP)!.isActive, isTrue);
         expect(machine.getState(States.innerR1a)!.isActive, isTrue);
         expect(machine.getState(States.innerR2a)!.isActive, isTrue);
-        expect(
-          log,
-          containsAllInOrder([
-            'enter:outerP',
-            'enter:outerR2',
-            'enter:outerR2a',
-            'enter:outerR1',
-            'enter:innerP',
-          ]),
-        );
+        expect(log, [
+          'enter:outerP',
+          'enter:outerR1',
+          'enter:innerP',
+          'enter:outerR2',
+          'enter:outerR2a',
+        ]);
       },
     );
 
     test(
-      'Fork targeting root parallel state exits root before re-entering',
-      () async {
-        final log = <String>[];
-        final machineDef = MachineBlueprint<States, Events>(
+      'Fork placed inside its own target parallel state fails compilation with ForkValidationError',
+      () {
+        final rootParallelDef = MachineBlueprint<States, Events>(
           root: .parallel(
             id: States.root,
-            exit: () => log.add('exit:root'),
             children: [
               .composite(
                 id: States.innerR1,
@@ -429,21 +424,14 @@ void main() {
                 children: [
                   .composite(
                     id: States.innerR1a,
-                    exit: () => log.add('exit:r1a'),
                     on: {Events.start: .to(target: States.fork)},
                   ),
                   .composite(id: States.innerR1b),
                   .fork(
                     id: States.fork,
                     transitions: [
-                      .to(
-                        target: States.innerR1b,
-                        action: (_, _) => log.add('forkAction:r1'),
-                      ),
-                      .to(
-                        target: States.innerR2b,
-                        action: (_, _) => log.add('forkAction:r2'),
-                      ),
+                      .to(target: States.innerR1b),
+                      .to(target: States.innerR2b),
                     ],
                   ),
                 ],
@@ -452,10 +440,7 @@ void main() {
                 id: States.innerR2,
                 initial: States.innerR2a,
                 children: [
-                  .composite(
-                    id: States.innerR2a,
-                    exit: () => log.add('exit:r2a'),
-                  ),
+                  .composite(id: States.innerR2a),
                   .composite(id: States.innerR2b),
                 ],
               ),
@@ -463,29 +448,78 @@ void main() {
           ),
         );
 
-        final (machine, errors) = machineDef.compile();
-        expect(errors, isEmpty);
-        machine!.start();
+        final (rootMachine, rootErrors) = rootParallelDef.compile();
+        expect(rootMachine, isNull);
+        expect(
+          rootErrors,
+          contains(
+            isA<ForkValidationError<States>>()
+                .having((e) => e.forkId, 'forkId', States.fork)
+                .having(
+                  (e) => e.details,
+                  'details',
+                  contains('inside its own target parallel state'),
+                ),
+          ),
+        );
 
-        await machine.handle(Events.start);
+        final nestedParallelDef = MachineBlueprint<States, Events>(
+          root: .composite(
+            id: States.root,
+            initial: States.innerP,
+            children: [
+              .parallel(
+                id: States.innerP,
+                children: [
+                  .composite(
+                    id: States.innerR1,
+                    initial: States.innerR1a,
+                    children: [
+                      .composite(
+                        id: States.innerR1a,
+                        on: {Events.start: .to(target: States.fork)},
+                      ),
+                      .composite(id: States.innerR1b),
+                      .fork(
+                        id: States.fork,
+                        transitions: [
+                          .to(target: States.innerR1b),
+                          .to(target: States.innerR2b),
+                        ],
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: States.innerR2,
+                    initial: States.innerR2a,
+                    children: [
+                      .composite(id: States.innerR2a),
+                      .composite(id: States.innerR2b),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
 
-        expect(machine.getState(States.root)!.isActive, isTrue);
-        expect(machine.getState(States.innerR1a)!.isActive, isFalse);
-        expect(machine.getState(States.innerR2a)!.isActive, isFalse);
-        expect(machine.getState(States.innerR1b)!.isActive, isTrue);
-        expect(machine.getState(States.innerR2b)!.isActive, isTrue);
-        expect(log, [
-          'exit:r1a',
-          'exit:r2a',
-          'exit:root',
-          'forkAction:r1',
-          'forkAction:r2',
-        ]);
+        final (nestedMachine, nestedErrors) = nestedParallelDef.compile();
+        expect(nestedMachine, isNull);
+        expect(
+          nestedErrors,
+          contains(
+            isA<ForkValidationError<States>>().having(
+              (e) => e.forkId,
+              'forkId',
+              States.fork,
+            ),
+          ),
+        );
       },
     );
 
     test(
-      'Fork targeting direct parallel child of outer parallel exits only that region',
+      'Fork inside outer region targeting nested parallel exits only that region',
       () async {
         final log = <String>[];
         final machineDef = MachineBlueprint<States, Events>(
@@ -497,38 +531,52 @@ void main() {
                 id: States.outerP,
                 exit: () => log.add('exit:outerP'),
                 children: [
-                  .parallel(
-                    id: States.innerP,
-                    exit: () => log.add('exit:innerP'),
+                  .composite(
+                    id: States.outerR1,
+                    initial: States.innerP,
+                    exit: () => log.add('exit:outerR1'),
                     children: [
-                      .composite(
-                        id: States.innerR1,
-                        initial: States.innerR1a,
-                        children: [
-                          .composite(
-                            id: States.innerR1a,
-                            exit: () => log.add('exit:innerR1a'),
-                            on: {Events.start: .to(target: States.fork)},
+                      .fork(
+                        id: States.fork,
+                        transitions: [
+                          .to(
+                            target: States.innerR1b,
+                            action: (_, _) => log.add('forkAction:r1'),
                           ),
-                          .composite(id: States.innerR1b),
-                          .fork(
-                            id: States.fork,
-                            transitions: [
-                              .to(target: States.innerR1b),
-                              .to(target: States.innerR2b),
-                            ],
+                          .to(
+                            target: States.innerR2b,
+                            action: (_, _) => log.add('forkAction:r2'),
                           ),
                         ],
                       ),
-                      .composite(
-                        id: States.innerR2,
-                        initial: States.innerR2a,
+                      .parallel(
+                        id: States.innerP,
+                        entry: () => log.add('enter:innerP'),
+                        exit: () => log.add('exit:innerP'),
                         children: [
                           .composite(
-                            id: States.innerR2a,
-                            exit: () => log.add('exit:innerR2a'),
+                            id: States.innerR1,
+                            initial: States.innerR1a,
+                            children: [
+                              .composite(
+                                id: States.innerR1a,
+                                exit: () => log.add('exit:innerR1a'),
+                                on: {Events.start: .to(target: States.fork)},
+                              ),
+                              .composite(id: States.innerR1b),
+                            ],
                           ),
-                          .composite(id: States.innerR2b),
+                          .composite(
+                            id: States.innerR2,
+                            initial: States.innerR2a,
+                            children: [
+                              .composite(
+                                id: States.innerR2a,
+                                exit: () => log.add('exit:innerR2a'),
+                              ),
+                              .composite(id: States.innerR2b),
+                            ],
+                          ),
                         ],
                       ),
                     ],
@@ -553,6 +601,7 @@ void main() {
         final (machine, errors) = machineDef.compile();
         expect(errors, isEmpty);
         machine!.start();
+        log.clear();
 
         await machine.handle(Events.start);
 
@@ -564,7 +613,14 @@ void main() {
         expect(machine.getState(States.innerR2a)!.isActive, isFalse);
         expect(machine.getState(States.innerR1b)!.isActive, isTrue);
         expect(machine.getState(States.innerR2b)!.isActive, isTrue);
-        expect(log, ['exit:innerR1a', 'exit:innerR2a', 'exit:innerP']);
+        expect(log, [
+          'exit:innerR1a',
+          'exit:innerR2a',
+          'exit:innerP',
+          'forkAction:r1',
+          'forkAction:r2',
+          'enter:innerP',
+        ]);
       },
     );
   });

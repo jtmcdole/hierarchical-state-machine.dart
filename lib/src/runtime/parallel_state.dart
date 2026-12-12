@@ -2,10 +2,9 @@ part of '../machine.dart';
 
 /// A state in which all direct descendants are active at the same time.
 ///
-/// Regions process events in declaration order. When two regions have
-/// conflicting transitions, such as an explicit exit, a reset, or a
-/// [TerminateState], the earlier region wins. Later regions do not run after
-/// the parallel state exits or resets, or after the machine stops.
+/// Regions enter and process events in declaration order. If an earlier region
+/// exits, resets, or stops the parallel state, later regions do not run for
+/// that event or entry pass.
 ///
 /// States can handle events by registering [EventHandler] via the [addHandler]
 /// and [addHandlers] methods. See [EventHandler] for more information.
@@ -40,20 +39,11 @@ base class ParallelState<S, E> extends State<S, E> {
   bool _isEntryInterrupted(int generation) =>
       !isActive || !hsm.isRunning || _entryGeneration != generation;
 
-  void _activateOnEnter() {
-    if (isActive) return;
-    isActive = true;
-    if (!isRoot) {
-      parent?._active = this;
-      parent?._history = this;
-    }
-    hsm.observer.onStateEnter(this);
-    onEnter?.call();
-  }
-
-  /// Returns true if all children are completed.
+  /// Returns true if this parallel state is active and all regions are
+  /// completed.
   @override
   bool get isCompleted {
+    if (!isActive || _children.isEmpty) return false;
     for (final child in _children) {
       if (!child.isCompleted) return false;
     }
@@ -131,8 +121,40 @@ base class ParallelState<S, E> extends State<S, E> {
       parent?._active = null;
     }
     isActive = false;
-    hsm.observer.onStateExit(this);
+    hsm._notifyStateExit(this);
     onExit?.call();
+  }
+
+  @override
+  void _enterForFork(
+    List<BaseState<S, E>> path,
+    int index,
+    List<ForkTransition<S, E>> transitions, {
+    EventData<E>? eventData,
+  }) {
+    // Reached the fork's target ParallelState: enter it with explicit fork
+    // branch targets.
+    if (index == path.length - 1) {
+      enterWith(transitions, eventData: eventData);
+      return;
+    }
+
+    // Outer ParallelState on the way down to a nested target ParallelState:
+    // enter regions in declaration order, descending toward the fork target
+    // when hitting targetRegion and default-entering all sibling regions.
+    final generation = ++_entryGeneration;
+    _activateOnEnter();
+    if (_isEntryInterrupted(generation)) return;
+
+    final targetRegion = path[index + 1];
+    for (final child in _children) {
+      if (_isEntryInterrupted(generation)) break;
+      if (child == targetRegion) {
+        child._enterForFork(path, index + 1, transitions, eventData: eventData);
+      } else {
+        child._enter(child.path, child.path.length - 1, eventData: eventData);
+      }
+    }
   }
 
   @override
@@ -167,11 +189,7 @@ base class ParallelState<S, E> extends State<S, E> {
     }
     if (_isEntryInterrupted(generation)) return;
     if (activeChild == null && initialState != null) {
-      hsm.observer.onInternalTransition(
-        this,
-        eventData?.event,
-        eventData?.data,
-      );
+      hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
       _transition(
         initialState!,
         eventData: eventData,
@@ -187,7 +205,7 @@ base class ParallelState<S, E> extends State<S, E> {
     List<BaseState<S, E>> path,
     int index, {
     EventData<E>? eventData,
-    HistoryType history = HistoryType.none,
+    HistoryType history = .none,
   }) {
     // Follow the explicit target path and preserve its history mode for the
     // targeted region.
@@ -198,10 +216,12 @@ base class ParallelState<S, E> extends State<S, E> {
 
     // Sibling regions default-enter, except when entering this parallel state
     // directly with deep history, which propagates deep history to all regions.
-    final defaultHistory = activeChild == null && history == .deep
-        ? HistoryType.deep
-        : HistoryType.none;
-    child._enter([child], 0, eventData: eventData, history: defaultHistory);
+    child._enter(
+      child.path,
+      child.path.length - 1,
+      eventData: eventData,
+      history: activeChild == null && history == .deep ? .deep : .none,
+    );
   }
 
   /// Enters this parallel state with explicit target states for its regions.
@@ -216,7 +236,7 @@ base class ParallelState<S, E> extends State<S, E> {
     _activateOnEnter();
     if (_isEntryInterrupted(generation)) return;
 
-    hsm.observer.onInternalTransition(this, eventData?.event, eventData?.data);
+    hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
 
     // Enter each region in declaration order: targeted regions descend to
     // their fork target with that branch's history mode, while untargeted
@@ -237,10 +257,10 @@ base class ParallelState<S, E> extends State<S, E> {
       } else {
         // Default entry for regions without an explicit fork target.
         child._enter(
-          [child],
-          0,
+          child.path,
+          child.path.length - 1,
           eventData: eventData,
-          history: HistoryType.none,
+          history: .none,
         );
       }
     }

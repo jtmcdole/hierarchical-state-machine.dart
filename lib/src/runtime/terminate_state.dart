@@ -27,7 +27,7 @@ base class TerminateState<S, E> extends BaseState<S, E> {
     // _transition already exited states below the LCA and ran any transition
     // action before entering this state. Notify the observer and halt the
     // machine immediately without running remaining exit callbacks.
-    hsm.observer.onStateEnter(this);
+    hsm._notifyStateEnter(this);
     hsm._terminate();
   }
 }
