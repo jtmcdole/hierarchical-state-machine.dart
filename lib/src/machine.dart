@@ -19,6 +19,7 @@ part 'runtime/base_state.dart';
 part 'runtime/state.dart';
 part 'runtime/parallel_state.dart';
 part 'runtime/choice_state.dart';
+part 'runtime/junction_state.dart';
 part 'runtime/fork_state.dart';
 part 'runtime/final_state.dart';
 part 'runtime/terminate_state.dart';
@@ -205,6 +206,7 @@ final class Machine<S, E> {
   void _clearRuntimeState() {
     _completionQueue.clear();
     _queuedCompletions.clear();
+    _pendingJunctionChains = null;
     for (final state in _states.values) {
       if (state is State<S, E>) {
         state._cancelTimers();
@@ -261,6 +263,7 @@ final class Machine<S, E> {
   final Queue<_QueuedWork<S, E>> _eventQueue = Queue<_QueuedWork<S, E>>();
   final Queue<State<S, E>> _completionQueue = Queue<State<S, E>>();
   final Set<State<S, E>> _queuedCompletions = {};
+  Map<JunctionState<S, E>, List<EventHandler<S, E>>>? _pendingJunctionChains;
   StreamController<Machine<S, E>>? _settling;
 
   /// Enqueues [state] for completion evaluation at the end of the current RTC

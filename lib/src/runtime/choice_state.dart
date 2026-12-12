@@ -45,23 +45,46 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
       // Stop immediately if a guard called stop() so later guards and
       // defaultChoice do not run.
       if (!hsm.isRunning) return;
-      if (guardPassed) {
-        hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
-        _transition(
-          handler.target!,
-          eventData: eventData,
-          action: handler.action,
-          kind: handler.kind,
-          history: handler.history,
-          lca: handler.lca,
-        );
-        return;
-      }
+      if (!guardPassed) continue;
+
+      final target = handler.target!;
+      final resolution = _resolveStaticTransition(
+        this,
+        target,
+        handler.kind,
+        handler.history,
+        eventData,
+      );
+      if (!hsm.isRunning) return;
+      if (resolution == null) continue;
+
+      hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
+      _executeResolvedTransition(
+        target,
+        resolution,
+        eventData: eventData,
+        action: handler.action,
+        kind: handler.kind,
+        history: handler.history,
+        lca: handler.lca,
+      );
+      return;
     }
 
+    final defaultTarget = defaultChoice.target!;
+    final resolution = _resolveStaticTransition(
+      this,
+      defaultTarget,
+      defaultChoice.kind,
+      defaultChoice.history,
+      eventData,
+    );
+    if (!hsm.isRunning || resolution == null) return;
+
     hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
-    _transition(
-      defaultChoice.target!,
+    _executeResolvedTransition(
+      defaultTarget,
+      resolution,
       eventData: eventData,
       action: defaultChoice.action,
       kind: defaultChoice.kind,

@@ -44,6 +44,8 @@ export 'src/machine.dart'
         ParallelBlueprintX,
         ChoiceBlueprint,
         ChoiceBlueprintX,
+        JunctionBlueprint,
+        JunctionBlueprintX,
         ForkBlueprint,
         ForkBlueprintX,
         FinalBlueprint,
