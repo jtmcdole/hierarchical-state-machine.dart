@@ -142,19 +142,23 @@ Key rules for `doActivity`:
 
 Use `after` when a state should react after staying active for a fixed duration. Common uses include request or splash timeouts, retry backoff, inactivity auto-lock, or a "still loading" notice fired in place.
 
-Attach relative timers to any `CompositeBlueprint` or `ParallelBlueprint` with `List<AfterBlueprint<S, E>>? after`. Use the `Duration.to(...)` extension (`AfterDurationExtension`) for concise declarations, or `const AfterBlueprint.to(duration: ...)` inside `const` blueprints. Each entry accepts a non-negative `Duration`, an optional `target`, and zero-argument `guard` and `action` callbacks.
+Attach relative timers to any `CompositeBlueprint` or `ParallelBlueprint` with `List<AfterBlueprint<S>>? after`. Each `AfterBlueprint.to` entry accepts a non-negative `Duration`, an optional `target`, and zero-argument `guard` and `action` callbacks, and works inside `const` blueprints.
 
 ```dart
 .composite(
   id: .waiting,
   after: [
-    const Duration(seconds: 10).to(action: () => print('Still loading...')),
+    .to(
+      duration: const Duration(seconds: 10),
+      action: () => print('Still loading...'),
+    ),
     // Same duration shares one Timer; guards run in declaration order.
-    const Duration(seconds: 30).to(
+    .to(
+      duration: const Duration(seconds: 30),
       guard: () => retriesLeft > 0,
       target: .retrying,
     ),
-    const Duration(seconds: 30).to(target: .timedOut),
+    const .to(duration: Duration(seconds: 30), target: .timedOut),
   ],
 )
 ```
@@ -235,7 +239,7 @@ Both `ChoiceBlueprint` (`.choice(...)`) and `JunctionBlueprint` (`.junction(...)
 | Evaluation model | Dynamic ("leap, then decide") | Static ("look before you leap") |
 | When outgoing guards run | After source state exits and incoming `action` runs | Before source state exits or any `action` runs |
 | Sees incoming `action` side effects | Yes | No |
-| When all guards return `false` | Runs required `defaultTransition` | Disables the whole transition (unless `defaultTransition` is set); source stays active and external events can bubble up |
+| When all guards return `false` | Runs required `defaultTransition`; if a matched guarded branch dead-ends on a `JunctionBlueprint` (or composite with an initial junction), later guarded branches still run, and `StateError` is thrown without falling back to `defaultTransition` only if no later guarded branch resolves (or if `defaultTransition` itself dead-ends) | Disables the whole transition (unless `defaultTransition` is set); source stays active and external events can bubble up |
 | `defaultTransition` | Required | Optional (`[else]` fallback) |
 | Chained routing | Commits one hop at a time | Backtracks across chained junctions and target `initial` junctions before committing |
 | Best fit | Incoming action computes the value you branch on | Reusable fan-in routers shared by multiple states, guarded composite `initial` entry, all-or-nothing chained checks |
@@ -287,7 +291,13 @@ flowchart LR
 )
 ```
 
-Static lookahead works across event transitions, completion transitions, `after` timers, composite `initial` targets, and region `initial` targets when entering a `ParallelBlueprint` directly or through a `ForkBlueprint`. On a `JunctionBlueprint`, `defaultTransition` is optional and runs only when every non-default guard returns `false` (UML `[else]`). Junction placement determines exit scope: placing a junction inside a composite lets an upward `.local` branch complete that composite without exiting it, while placing it outside exits the composite. Compound exits run below the LCA of the source state and final target before incoming and junction actions run. The compiler rejects empty junctions and pseudostate cycles at compile time.
+Key rules for `JunctionBlueprint`:
+
+- Static lookahead works across event transitions, completion transitions, `after` timers, composite `initial` targets, and region `initial` targets when entering a `ParallelBlueprint` directly or through a `ForkBlueprint`.
+- `defaultTransition` is optional and runs only when every non-default guard returns `false` (UML `[else]`).
+- Junction placement controls exit scope: placing a junction inside a composite lets an upward `.local` branch complete that composite without exiting it, while placing it outside exits the composite.
+- Compound exits run below the LCA of the source state and final target before incoming and junction actions run.
+- The compiler rejects empty junctions and pseudostate cycles at compile time.
 
 Keep junction guards pure and cheap: if an earlier branch dead-ends, backtracking across chained junctions can re-evaluate shared downstream guards. Keep chains shallow (one or two hops), and use `TransitionBlueprint.any` or `ChoiceBlueprint` when you do not need static pre-exit lookahead or fan-in reuse.
 
@@ -327,14 +337,17 @@ stateDiagram-v2
 
 Each branch in `transitions` is a `ForkTransitionBlueprint`. Fork branches cannot have guards (per UML 14.2.3.7), but each branch can define an `action` and a `history` mode. Any region not targeted by the fork enters through its normal `initial` state.
 
+A container-local `ForkBlueprint` targeting an outside `ParallelBlueprint` follows PSSM §8.5.3/§8.5.7 segment-by-segment exit order. The incoming segment exits to `LCA(source, fork)` and runs its action before the fork exits the container. By contrast, `JunctionBlueprint` collapses all exits below `LCA(source, finalTarget)` before running incoming and junction actions.
+
 ### Compile-time fork validation
 
-The compiler checks four rules during `blueprint.compile()` and reports violations as `ForkValidationError`:
+The compiler checks five rules during `blueprint.compile()` and reports violations as `ForkValidationError`:
 
 1. A fork must define at least two outgoing transitions.
 2. The lowest common ancestor of all fork targets must be a `ParallelBlueprint`.
-3. The fork cannot list more targets than the parallel state has regions.
-4. No two targets can belong to the same orthogonal region.
+3. The fork cannot be placed inside its own target `ParallelBlueprint`.
+4. The fork cannot list more targets than the parallel state has regions.
+5. No two targets can belong to the same orthogonal region.
 
 ### Nested forks
 

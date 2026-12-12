@@ -3,16 +3,15 @@ name: Prepare release
 on:
   workflow_dispatch:
     inputs:
-      prerelease:
-        description: 'Version as prerelease'
-        required: false
-        default: false
-        type: boolean
-      graduate:
-        description: 'Graduate prereleases to stable'
-        required: false
-        default: false
-        type: boolean
+      mode:
+        description: 'Release versioning mode'
+        required: true
+        default: standard
+        type: choice
+        options:
+          - standard
+          - prerelease
+          - graduate
 
 permissions: {}
 
@@ -31,9 +30,10 @@ jobs:
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
       - uses: bluefireteam/melos-action@b79b63bcd183f823740a7976cbdb4b0fc95a0eb8 # v3.10.0
         with:
-          run-versioning: ${{ !inputs.prerelease && !inputs.graduate }}
-          run-versioning-prerelease: ${{ inputs.prerelease }}
-          run-versioning-graduate: ${{ inputs.graduate }}
+          dart-version: none # Bypass internal setup-dart (dart-lang/setup-dart#198)
+          run-versioning: ${{ inputs.mode == 'standard' }}
+          run-versioning-prerelease: ${{ inputs.mode == 'prerelease' }}
+          run-versioning-graduate: ${{ inputs.mode == 'graduate' }}
           publish-dry-run: true
           create-pr: true
           token: ${{ secrets.MY_PAT }}
