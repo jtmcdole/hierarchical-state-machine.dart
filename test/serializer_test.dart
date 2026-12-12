@@ -1,5 +1,7 @@
-import 'package:test/test.dart';
+import 'dart:convert';
+
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
+import 'package:test/test.dart';
 
 void main() {
   late Serializer<String, String> serializer;
@@ -383,6 +385,166 @@ void main() {
       expect(m2.getState('s1_a')!.isActive, isFalse);
       expect(log, ['s1:enter', 's1_a:exit', 's1:exit']);
       expect(m2.start(), isFalse);
+    },
+  );
+
+  test(
+    'failed decode on missing state with ignoreFingerPrint rolls back mutations',
+    () async {
+      final log = <String>[];
+      final bp1 = MachineBlueprint<String, String>(
+        name: 'PartialDecode',
+        root: .composite(
+          id: 'root',
+          initial: 'a',
+          entry: () => log.add('enter:root'),
+          children: [
+            .composite(id: 'a', defer: {'e1'}, entry: () => log.add('enter:a')),
+            .composite(id: 'removed_state'),
+          ],
+        ),
+      );
+      final bp2 = MachineBlueprint<String, String>(
+        name: 'PartialDecode',
+        root: .composite(
+          id: 'root',
+          initial: 'a',
+          entry: () => log.add('enter:root'),
+          children: [
+            .composite(id: 'a', defer: {'e1'}, entry: () => log.add('enter:a')),
+          ],
+        ),
+      );
+
+      final (m1, errors1) = bp1.compile();
+      expect(errors1, isEmpty);
+      m1!.start();
+      await m1.handle('e1');
+      final snapshot = await m1.serializer.encode(m1);
+      log.clear();
+
+      final (m2, errors2) = bp2.compile();
+      expect(errors2, isEmpty);
+      await expectLater(
+        m2!.serializer.decode(
+          m2,
+          snapshot,
+          ignoreFingerPrint: true,
+          stateFactory: (v) => v as String,
+          eventFactory: (v) => v as String,
+          dataFactory: (v) => v,
+        ),
+        throwsA(isA<MissingStateError<String>>()),
+      );
+
+      expect(m2.isRunning, isFalse);
+      expect(m2.root.isActive, isFalse);
+      expect(m2.getState('a')!.isActive, isFalse);
+      expect(m2.start(), isTrue);
+      expect(log, ['enter:root', 'enter:a']);
+    },
+  );
+
+  test(
+    'decode rejects malformed activeId, historyId, deferrals, and nextEventId with FormatException',
+    () async {
+      final log = <String>[];
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'ValidationSnapshot',
+        root: .composite(
+          id: 'root',
+          initial: 'a',
+          entry: () => log.add('enter:root'),
+          children: [
+            .composite(
+              id: 'a',
+              initial: 'a1',
+              defer: {'e1'},
+              entry: () => log.add('enter:a'),
+              on: {'choose': .to(target: 'c')},
+              children: [
+                .composite(id: 'a1', entry: () => log.add('enter:a1')),
+              ],
+            ),
+            .composite(id: 'b'),
+            .choice(
+              id: 'c',
+              defaultTransition: .to(target: 'b'),
+            ),
+          ],
+        ),
+      );
+
+      final (m1, errors) = blueprint.compile();
+      expect(errors, isEmpty);
+      m1!.start();
+      await m1.handle('e1');
+      final baseSnapshot = await m1.serializer.encode(m1);
+
+      Future<void> expectRejected(
+        void Function(Map<String, Object?> map) mutate,
+      ) async {
+        final map = json.decode(baseSnapshot) as Map<String, Object?>;
+        mutate(map);
+        log.clear();
+        final (m2, compileErrors) = blueprint.compile();
+        expect(compileErrors, isEmpty);
+        await expectLater(
+          m2!.serializer.decode(
+            m2,
+            json.encode(map),
+            stateFactory: (v) => v as String,
+            eventFactory: (v) => v as String,
+            dataFactory: (v) => v,
+          ),
+          throwsFormatException,
+        );
+        // Machine remains completely unmutated so fallback start() works cleanly.
+        expect(m2.isRunning, isFalse);
+        expect(m2.root.isActive, isFalse);
+        expect(m2.getState('a')!.isActive, isFalse);
+        expect(m2.start(), isTrue);
+        expect(log, ['enter:root', 'enter:a', 'enter:a1']);
+      }
+
+      Map<String, Object?> stateEntry(Map<String, Object?> map, String id) {
+        final states = map['states'] as List<Object?>;
+        for (final entry in states) {
+          final stateMap = entry as Map<String, Object?>;
+          if (stateMap['id'] == id) return stateMap;
+        }
+        throw StateError('Missing state $id');
+      }
+
+      // Self-cycle activeId (would cause StackOverflowError without validation).
+      await expectRejected((map) {
+        stateEntry(map, 'root')['activeId'] = 'root';
+      });
+
+      // Non-child activeId (grandchild instead of direct child).
+      await expectRejected((map) {
+        stateEntry(map, 'root')['activeId'] = 'a1';
+      });
+
+      // Non-child historyId.
+      await expectRejected((map) {
+        stateEntry(map, 'root')['historyId'] = 'a1';
+      });
+
+      // Non-composite activeId pointing to a ChoiceState.
+      await expectRejected((map) {
+        stateEntry(map, 'root')['activeId'] = 'c';
+      });
+
+      // Non-int entry in deferrals list.
+      await expectRejected((map) {
+        stateEntry(map, 'a')['deferrals'] = ['not-an-int'];
+      });
+
+      // Non-int nextEventId.
+      await expectRejected((map) {
+        map['nextEventId'] = 'not-an-int';
+      });
     },
   );
 
