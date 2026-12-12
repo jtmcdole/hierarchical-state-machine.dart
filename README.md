@@ -141,8 +141,9 @@ Runnable programs live in the `example/` directory:
 
 ## Documentation
 
-- [Core concepts](docs/concepts.md): blueprints, compilation, event bubbling, transition kinds, execution order, queues, observers, blueprint reuse, and [migrating from 2.x](docs/concepts.md#migrating-from-2x).
+- [Core concepts](docs/concepts.md): blueprints, compilation, event bubbling, transition kinds, execution order, queues, observers, and blueprint reuse.
 - [Advanced states](docs/advanced-states.md): parallel regions, completion transitions, `doActivity`, `after` timers, shallow and deep history defaults, `Choice`, `Junction`, `Fork`, `Join`, `Terminate`, and event deferral.
 - [Serialization](docs/serialization.md): saving snapshots to JSON, restoring with factories, and validating blueprint fingerprints.
 - [PlantUML export](docs/plantuml.md): turning blueprints into PlantUML diagrams with `plant_uml.dart`.
+- [Migrating from 2.x](docs/migration.md): compile-time API changes and runtime behavior updates for 3.0.0.
 - [API Reference on pub.dev](https://pub.dev/documentation/hierarchical_state_machine/latest/): complete DartDoc for every public class and method.

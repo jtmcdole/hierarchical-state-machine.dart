@@ -3,6 +3,8 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+Upgrading from 2.x to 3.0? See the [2.x to 3.0 migration guide](docs/migration.md).
+
 ## 2026-07-01
 
 ### Changes
