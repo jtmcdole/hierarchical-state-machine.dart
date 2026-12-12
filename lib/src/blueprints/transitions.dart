@@ -240,6 +240,24 @@ final class AfterBlueprint<S, E> {
   });
 }
 
+/// Defines the default transition taken when a composite state is entered via
+/// shallow or deep history before any prior child history is recorded (or
+/// after a [FinalBlueprint] clears history).
+final class HistoryDefaultBlueprint<S, E> {
+  /// Unique identifier of the descendant state to enter by default.
+  final S target;
+
+  /// Optional effect behavior executed when this default history transition is
+  /// taken.
+  final StateFunction? action;
+
+  /// Creates a default history transition to [target].
+  const HistoryDefaultBlueprint({required this.target, this.action});
+
+  /// Shorthand for defining a default history transition to [target].
+  const HistoryDefaultBlueprint.to({required this.target, this.action});
+}
+
 /// Extension to provide [copyWith] for [TransitionBlueprint].
 extension TransitionBlueprintX<S, E> on TransitionBlueprint<S, E> {
   /// Creates a copy of this [TransitionBlueprint] with the specified fields
@@ -359,6 +377,24 @@ extension AfterBlueprintX<S, E> on AfterBlueprint<S, E> {
       action: action != null ? action.to : this.action,
       kind: kind ?? this.kind,
       history: history ?? this.history,
+    );
+  }
+}
+
+/// Extension to provide [copyWith] for [HistoryDefaultBlueprint].
+extension HistoryDefaultBlueprintX<S, E> on HistoryDefaultBlueprint<S, E> {
+  /// Creates a copy of this [HistoryDefaultBlueprint] with the specified
+  /// fields replaced.
+  ///
+  /// Nullable fields use a Record with a named `to` field to allow setting
+  /// the field to `null`.
+  HistoryDefaultBlueprint<S, E> copyWith({
+    S? target,
+    ({StateFunction? to})? action,
+  }) {
+    return HistoryDefaultBlueprint(
+      target: target ?? this.target,
+      action: action != null ? action.to : this.action,
     );
   }
 }

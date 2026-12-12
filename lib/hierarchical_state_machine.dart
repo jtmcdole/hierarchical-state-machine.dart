@@ -57,6 +57,8 @@ export 'src/machine.dart'
         CompletionBlueprintX,
         AfterBlueprint,
         AfterBlueprintX,
+        HistoryDefaultBlueprint,
+        HistoryDefaultBlueprintX,
         ForkTransitionBlueprint,
         ForkTransitionBlueprintX,
         // Blueprint validation errors

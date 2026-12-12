@@ -194,7 +194,38 @@ final class PlantUmlEncoder<S, E> {
       }
       buffer.writeln();
     }
+    _encodeHistoryDefault(
+      '[H]',
+      definition.shallowHistoryDefault,
+      buffer,
+      spaces,
+      aliases,
+    );
+    _encodeHistoryDefault(
+      '[H*]',
+      definition.deepHistoryDefault,
+      buffer,
+      spaces,
+      aliases,
+    );
     buffer.writeln('$spaces}');
+  }
+
+  void _encodeHistoryDefault(
+    String pseudo,
+    HistoryDefaultBlueprint<S, E>? historyDefault,
+    StringBuffer buffer,
+    String spaces,
+    _StateAliases<S> aliases,
+  ) {
+    if (historyDefault == null) return;
+    buffer.write(
+      '$spaces  $pseudo --> ${_formatStateId(historyDefault.target, aliases)}',
+    );
+    if (historyDefault.action != null) {
+      buffer.write(' : / Action()');
+    }
+    buffer.writeln();
   }
 
   void _encodeStateDetails({
