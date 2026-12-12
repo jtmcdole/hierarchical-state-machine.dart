@@ -319,6 +319,99 @@ void main() {
         expect(machine.isHandlingEvent, isFalse);
       });
 
+      test('onSettled accessed lazily after stop closes immediately', () async {
+        machineDef = MachineBlueprint(root: .composite(id: 'root'));
+        final (compiled, errors) = machineDef.compile();
+        expect(errors, isEmpty);
+        machine = compiled!..start();
+
+        expect(machine.stop(), isTrue);
+        expect(
+          await machine.onSettled.isEmpty.timeout(
+            const Duration(milliseconds: 200),
+          ),
+          isTrue,
+        );
+      });
+
+      test(
+        'stop notifies observer before closing onSettled and when onExit throws',
+        () async {
+          final settledFromObserver = <Machine<String, String>>[];
+          var observerCalled = false;
+          final observerStreamClosed = Completer<void>();
+          StreamSubscription<Machine<String, String>>? observerSub;
+
+          final observer = _StopHookObserver<String, String>((m) {
+            observerCalled = true;
+            observerSub = m.onSettled.listen(
+              settledFromObserver.add,
+              onDone: observerStreamClosed.complete,
+            );
+          });
+
+          machineDef = MachineBlueprint(
+            root: .composite(
+              id: 'root',
+              initial: 'a',
+              children: [.composite(id: 'a')],
+            ),
+          );
+          final (compiled, errors) = machineDef.compile(observer: observer);
+          expect(errors, isEmpty);
+          machine = compiled!..start();
+
+          // Initialize _settling before stop() so _notifySettled() emits/closes it.
+          final preSub = machine.onSettled.listen(null);
+          expect(machine.stop(), isTrue);
+          await observerStreamClosed.future.timeout(
+            const Duration(milliseconds: 200),
+          );
+
+          expect(observerCalled, isTrue);
+          expect(settledFromObserver, [machine]);
+          expect(observerStreamClosed.isCompleted, isTrue);
+          await preSub.cancel();
+          await observerSub?.cancel();
+
+          // Throwing onExit must still notify observer, clear state, and close onSettled.
+          var stopNotifiedOnThrow = false;
+          final settledClosedOnThrow = Completer<void>();
+          final throwingDef = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'a',
+              children: [
+                .composite(id: 'a', exit: () => throw StateError('exit boom')),
+              ],
+            ),
+          );
+          final (throwingCompiled, throwingErrors) = throwingDef.compile(
+            observer: _StopHookObserver<String, String>((_) {
+              stopNotifiedOnThrow = true;
+            }),
+          );
+          expect(throwingErrors, isEmpty);
+          final throwingMachine = throwingCompiled!..start();
+          final throwSub = throwingMachine.onSettled.listen(
+            null,
+            onDone: settledClosedOnThrow.complete,
+          );
+
+          expect(throwingMachine.stop, throwsStateError);
+          await settledClosedOnThrow.future.timeout(
+            const Duration(milliseconds: 200),
+          );
+
+          expect(stopNotifiedOnThrow, isTrue);
+          expect(settledClosedOnThrow.isCompleted, isTrue);
+          expect(throwingMachine.isRunning, isFalse);
+          expect(throwingMachine.root.isActive, isFalse);
+          expect(throwingMachine.getState('a')!.isActive, isFalse);
+          await throwSub.cancel();
+        },
+      );
+
       test('error handling in event loop', () async {
         machineDef = MachineBlueprint(
           root: .composite(
@@ -916,3 +1009,12 @@ void main() {
 enum TestEvents { one, two, three, four }
 
 enum TestStates { a, aa, ab, b }
+
+final class _StopHookObserver<S, E> extends MachineObserver<S, E> {
+  final void Function(Machine<S, E>) _onStopped;
+
+  _StopHookObserver(this._onStopped);
+
+  @override
+  void onMachineStopped(Machine<S, E> machine) => _onStopped(machine);
+}

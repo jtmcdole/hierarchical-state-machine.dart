@@ -120,13 +120,18 @@ final class Machine<S, E> {
       // queues even if an onExit callback throws.
       _drainQueueAsUnhandled();
       _clearRuntimeState();
-      // Emit onSettled and close _settling now when called outside an event
-      // loop; otherwise _finishEventLoop() does it once dispatch unwinds.
-      if (!_handlingEvent) {
-        _notifySettled();
+      // Notify observer before emitting/closing onSettled so stop hooks finish
+      // before settled listeners wake.
+      try {
+        observer.onMachineStopped(this);
+      } finally {
+        // Emit onSettled and close _settling now when called outside an event
+        // loop; otherwise _finishEventLoop() does it once dispatch unwinds.
+        if (!_handlingEvent) {
+          _notifySettled();
+        }
       }
     }
-    observer.onMachineStopped(this);
     return true;
   }
 
@@ -138,12 +143,17 @@ final class Machine<S, E> {
     _lifecycle = .stopped;
     _drainQueueAsUnhandled();
     _clearRuntimeState();
-    // Defer settling notification if an active event dispatch is unwinding.
-    if (!_handlingEvent) {
-      _notifySettled();
+    // Notify observer and termination callback before emitting/closing
+    // onSettled so termination hooks finish before settled listeners wake.
+    try {
+      observer.onMachineTerminated(this);
+      onTerminated?.call();
+    } finally {
+      // Defer settling notification if an active event dispatch is unwinding.
+      if (!_handlingEvent) {
+        _notifySettled();
+      }
     }
-    observer.onMachineTerminated(this);
-    onTerminated?.call();
   }
 
   /// Clears active flags, pointers, history, and deferred queues for all states.
@@ -193,9 +203,14 @@ final class Machine<S, E> {
   final Queue<_QueuedWork<E>> _eventQueue = Queue<_QueuedWork<E>>();
   StreamController<Machine<S, E>>? _settling;
 
-  /// A stream who's events represent times when the machine's work queue is
-  /// emptied.
+  /// A broadcast stream that emits this machine whenever the work queue empties.
+  ///
+  /// The stream closes once the machine is stopped or terminated and any active
+  /// handler finishes.
   Stream<Machine<S, E>> get onSettled {
+    if (_settling == null && _lifecycle == .stopped && !_handlingEvent) {
+      return const Stream.empty();
+    }
     _settling ??= StreamController<Machine<S, E>>.broadcast();
     return _settling!.stream;
   }

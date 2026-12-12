@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:test/test.dart';
 import 'package:hierarchical_state_machine/src/machine.dart'; // For internal verification
 import 'test_observer.dart';
@@ -259,5 +261,92 @@ void main() {
         await sub.cancel();
       },
     );
+
+    test(
+      'onSettled accessed lazily after terminate closes immediately',
+      () async {
+        final machineDef = MachineBlueprint<States, Events>(
+          root: .composite(
+            id: States.root,
+            initial: States.s1,
+            children: [
+              .composite(
+                id: States.s1,
+                on: {Events.terminate: .to(target: States.t1)},
+              ),
+              .terminate(id: States.t1),
+            ],
+          ),
+        );
+
+        final (machine, errors) = machineDef.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        expect(await machine.handle(Events.terminate), isTrue);
+        expect(
+          await machine.onSettled.isEmpty.timeout(
+            const Duration(milliseconds: 200),
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'terminate notifies observer and onTerminated before closing onSettled',
+      () async {
+        late final Machine<States, Events> machine;
+        final events = <String>[];
+        final settledFromCallback = <Machine<States, Events>>[];
+        final callbackStreamClosed = Completer<void>();
+        StreamSubscription<Machine<States, Events>>? callbackSub;
+
+        final machineDef = MachineBlueprint<States, Events>(
+          root: .composite(
+            id: States.root,
+            initial: States.t1,
+            children: [.terminate(id: States.t1)],
+          ),
+        );
+
+        final (compiled, errors) = machineDef.compile(
+          observer: _TerminateHookObserver<States, Events>(
+            () => events.add('observer:terminated'),
+          ),
+          onTerminated: () {
+            events.add('callback:terminated');
+            callbackSub = machine.onSettled.listen(
+              settledFromCallback.add,
+              onDone: callbackStreamClosed.complete,
+            );
+          },
+        );
+        expect(errors, isEmpty);
+        machine = compiled!;
+
+        // Initialize _settling before start() triggers immediate termination.
+        final preSub = machine.onSettled.listen(null);
+        machine.start();
+        await callbackStreamClosed.future.timeout(
+          const Duration(milliseconds: 200),
+        );
+
+        expect(events, ['observer:terminated', 'callback:terminated']);
+        expect(settledFromCallback, [machine]);
+        expect(callbackStreamClosed.isCompleted, isTrue);
+        await preSub.cancel();
+        await callbackSub?.cancel();
+      },
+    );
   });
+}
+
+final class _TerminateHookObserver<S, E> extends MachineObserver<S, E> {
+  final void Function() _onTerminated;
+
+  _TerminateHookObserver(this._onTerminated);
+
+  @override
+  void onMachineTerminated(Machine<S, E> machine) => _onTerminated();
 }
