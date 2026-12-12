@@ -2064,6 +2064,445 @@ void main() {
         stateEntry(map, 's12')['active'] = true;
         stateEntry(map, 'R1')['activeId'] = 's12';
       });
+
+      // Negative deferred event ID.
+      await expectRejected((map) {
+        map['nextEventId'] = 1;
+        map['deferred'] = [
+          {'id': -1, 'event': 'e1', 'data': null, 'handled': false},
+        ];
+        stateEntry(map, 'a')['deferrals'] = [-1];
+      });
+
+      // Simple leaf state marked completed.
+      await expectRejected((map) {
+        stateEntry(map, 'a1')['completed'] = true;
+      });
+
+      // Active ParallelState with inactive region (R2 inactive, no join arrival).
+      await expectJoinRejected((map) {
+        stateEntry(map, 'R2').remove('active');
+        stateEntry(map, 'R2').remove('activeId');
+        stateEntry(map, 's21').remove('active');
+      });
+
+      // Explicit "active": false on ParallelState with active child (must not
+      // be overwritten by v2.x backfill).
+      await expectJoinRejected((map) {
+        stateEntry(map, 'P')['active'] = false;
+      });
+
+      // "completed": true on ParallelState with active children.
+      await expectJoinRejected((map) {
+        stateEntry(map, 'P')['completed'] = true;
+      });
+
+      // "completed": true on non-nested ParallelState even with inactive
+      // children (only a nested ParallelState region can be marked completed).
+      await expectJoinRejected((map) {
+        stateEntry(map, 'P')['completed'] = true;
+        stateEntry(map, 'R1').remove('active');
+        stateEntry(map, 'R2').remove('active');
+        stateEntry(map, 'R2').remove('activeId');
+        stateEntry(map, 's21').remove('active');
+        stateEntry(map, 'J').remove('arrived');
+      });
+
+      // Arrived region R1 also marked completed.
+      await expectJoinRejected((map) {
+        stateEntry(map, 'R1')['completed'] = true;
+      });
+
+      // Duplicate region arrival across two distinct joins of the same
+      // sourceParallel.
+      final dualJoinBp = MachineBlueprint<String, String>(
+        name: 'DualJoinDecodeValidation',
+        root: .composite(
+          id: 'root',
+          initial: 'P',
+          children: [
+            .parallel(
+              id: 'P',
+              children: [
+                .composite(
+                  id: 'R1',
+                  initial: 's11',
+                  children: [
+                    .composite(
+                      id: 's11',
+                      completion: [.to(target: 'J1')],
+                    ),
+                    .composite(
+                      id: 's12',
+                      completion: [.to(target: 'J2')],
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'R2',
+                  initial: 's21',
+                  children: [
+                    .composite(
+                      id: 's21',
+                      on: {
+                        'go1': .to(target: 's22'),
+                        'go2': .to(target: 's23'),
+                      },
+                    ),
+                    .composite(
+                      id: 's22',
+                      completion: [.to(target: 'J1')],
+                    ),
+                    .composite(
+                      id: 's23',
+                      completion: [.to(target: 'J2')],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            .join(
+              id: 'J1',
+              transitions: [.to(target: 'done')],
+            ),
+            .join(
+              id: 'J2',
+              transitions: [.to(target: 'done')],
+            ),
+            .composite(id: 'done'),
+          ],
+        ),
+      );
+      final (dj1, dje1) = dualJoinBp.compile();
+      expect(dje1, isEmpty);
+      dj1!.start();
+      final dualJoinSnap = await serializer.encode(dj1);
+      dj1.stop();
+
+      final dualMap = json.decode(dualJoinSnap) as Map<String, Object?>;
+      stateEntry(dualMap, 'J2')['arrived'] = ['s12'];
+      final (dj2, dje2) = dualJoinBp.compile();
+      expect(dje2, isEmpty);
+      await expectLater(
+        serializer.decode(
+          dj2!,
+          json.encode(dualMap),
+          stateFactory: (v) => v as String,
+          eventFactory: (v) => v as String,
+          dataFactory: (v) => v,
+        ),
+        throwsFormatException,
+      );
+      expect(dj2.isRunning, isFalse);
+      expect(dj2.start(), isTrue);
+    });
+
+    test('decode preserves valid nested ParallelState outer join arrivals, '
+        'completed nested ParallelState regions, and completed simple parallel '
+        'regions', () async {
+      // 1. Nested ParallelState with outer join arrival (InnerP active with
+      // inactive children) and upward-local completed InnerP.
+      final nestedBp = MachineBlueprint<String, String>(
+        name: 'NestedParallelValidDecode',
+        root: .composite(
+          id: 'root',
+          initial: 'OuterP',
+          children: [
+            .parallel(
+              id: 'OuterP',
+              completion: [.to(target: 'allDone')],
+              children: [
+                .parallel(
+                  id: 'InnerP',
+                  children: [
+                    .composite(
+                      id: 'IR1',
+                      initial: 'ir1_wait',
+                      children: [
+                        .composite(
+                          id: 'ir1_wait',
+                          on: {
+                            'join1': .to(target: 'ir1_join'),
+                            'up_outer': .to(target: 'OuterP', kind: .local),
+                          },
+                        ),
+                        .composite(
+                          id: 'ir1_join',
+                          completion: [.to(target: 'outerJ')],
+                        ),
+                      ],
+                    ),
+                    .composite(id: 'IR2'),
+                  ],
+                ),
+                .composite(
+                  id: 'OuterR2',
+                  initial: 'or2_wait',
+                  children: [
+                    .composite(
+                      id: 'or2_wait',
+                      on: {
+                        'join2': .to(target: 'or2_join'),
+                        'fin2': .to(target: 'or2_fin'),
+                      },
+                    ),
+                    .composite(
+                      id: 'or2_join',
+                      completion: [.to(target: 'outerJ')],
+                    ),
+                    .finish(id: 'or2_fin'),
+                  ],
+                ),
+              ],
+            ),
+            .join(
+              id: 'outerJ',
+              transitions: [.to(target: 'joined')],
+            ),
+            .composite(id: 'joined'),
+            .composite(id: 'allDone'),
+          ],
+        ),
+      );
+
+      // 1a. Outer join arrival empties InnerP while keeping InnerP active.
+      final (n1, ne1) = nestedBp.compile();
+      expect(ne1, isEmpty);
+      n1!.start();
+      await n1.handle('join1');
+      final joinSnap = await serializer.encode(n1);
+      n1.stop();
+
+      final (n2, ne2) = nestedBp.compile();
+      expect(ne2, isEmpty);
+      await serializer.decode(
+        n2!,
+        joinSnap,
+        stateFactory: (v) => v as String,
+        eventFactory: (v) => v as String,
+        dataFactory: (v) => v,
+      );
+      expect(n2.getState('InnerP')!.isActive, isTrue);
+      expect(n2.getState('IR1')!.isActive, isFalse);
+      expect(n2.getState('IR2')!.isActive, isFalse);
+      await n2.handle('join2');
+      expect(n2.getState('joined')!.isActive, isTrue);
+      n2.stop();
+
+      // Corrupt nested outer join arrival: marking a child of InnerP active
+      // while outerJ holds ir1_join must be rejected.
+      final badNestedMap = json.decode(joinSnap) as Map<String, Object?>;
+      final badNestedStates = (badNestedMap['states'] as List<Object?>)
+          .cast<Map<String, Object?>>();
+      badNestedStates.firstWhere((e) => e['id'] == 'IR2')['active'] = true;
+      final (nBad, neBad) = nestedBp.compile();
+      expect(neBad, isEmpty);
+      await expectLater(
+        serializer.decode(
+          nBad!,
+          json.encode(badNestedMap),
+          stateFactory: (v) => v as String,
+          eventFactory: (v) => v as String,
+          dataFactory: (v) => v,
+        ),
+        throwsFormatException,
+      );
+      expect(nBad.isRunning, isFalse);
+
+      // 1b. Upward-local to OuterP marks InnerP completed with inactive
+      // children.
+      final (n3, ne3) = nestedBp.compile();
+      expect(ne3, isEmpty);
+      n3!.start();
+      await n3.handle('up_outer');
+      final compSnap = await serializer.encode(n3);
+      n3.stop();
+
+      final (n4, ne4) = nestedBp.compile();
+      expect(ne4, isEmpty);
+      await serializer.decode(
+        n4!,
+        compSnap,
+        stateFactory: (v) => v as String,
+        eventFactory: (v) => v as String,
+        dataFactory: (v) => v,
+      );
+      await n4.handle('fin2');
+      expect(n4.getState('allDone')!.isActive, isTrue);
+      n4.stop();
+
+      // 2. Simple leaf region of a ParallelState completed via upward-local.
+      final simpleRegionBp = MachineBlueprint<String, String>(
+        name: 'SimpleParallelRegionCompleted',
+        root: .composite(
+          id: 'root',
+          initial: 'P',
+          children: [
+            .parallel(
+              id: 'P',
+              completion: [.to(target: 'done')],
+              children: [
+                .composite(
+                  id: 'R1',
+                  on: {'done1': .to(target: 'P', kind: .local)},
+                ),
+                .composite(
+                  id: 'R2',
+                  initial: 'r2_wait',
+                  children: [
+                    .composite(
+                      id: 'r2_wait',
+                      on: {'done2': .to(target: 'r2_fin')},
+                    ),
+                    .finish(id: 'r2_fin'),
+                  ],
+                ),
+              ],
+            ),
+            .composite(id: 'done'),
+          ],
+        ),
+      );
+      final (sr1, sre1) = simpleRegionBp.compile();
+      expect(sre1, isEmpty);
+      sr1!.start();
+      await sr1.handle('done1');
+      final srSnap = await serializer.encode(sr1);
+      sr1.stop();
+
+      final (sr2, sre2) = simpleRegionBp.compile();
+      expect(sre2, isEmpty);
+      await serializer.decode(
+        sr2!,
+        srSnap,
+        stateFactory: (v) => v as String,
+        eventFactory: (v) => v as String,
+        dataFactory: (v) => v,
+      );
+      await sr2.handle('done2');
+      expect(sr2.getState('done')!.isActive, isTrue);
+    });
+
+    test('decode rejects inner-join direct-region arrivals when sourceParallel '
+        'is completed or arrived at an enclosing join', () async {
+      final bp = MachineBlueprint<String, String>(
+        name: 'NestedInnerJoinConflictDecode',
+        root: .composite(
+          id: 'root',
+          initial: 'OuterP',
+          children: [
+            .parallel(
+              id: 'OuterP',
+              children: [
+                .parallel(
+                  id: 'InnerP',
+                  children: [
+                    .composite(
+                      id: 'IR1',
+                      initial: 'ir1_wait',
+                      children: [
+                        .composite(
+                          id: 'ir1_wait',
+                          on: {
+                            'join_outer': .to(target: 'ir1_outer'),
+                            'up_outer': .to(target: 'OuterP', kind: .local),
+                          },
+                        ),
+                        .composite(
+                          id: 'ir1_outer',
+                          completion: [.to(target: 'outerJ')],
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'IR2',
+                      completion: [.to(target: 'innerJ')],
+                    ),
+                    .composite(
+                      id: 'IR3',
+                      initial: 'ir3_wait',
+                      children: [
+                        .composite(
+                          id: 'ir3_wait',
+                          on: {'join_inner': .to(target: 'ir3_done')},
+                        ),
+                        .composite(
+                          id: 'ir3_done',
+                          completion: [.to(target: 'innerJ')],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'OuterR2',
+                  initial: 'or2_wait',
+                  children: [
+                    .composite(
+                      id: 'or2_wait',
+                      on: {'join_outer2': .to(target: 'or2_done')},
+                    ),
+                    .composite(
+                      id: 'or2_done',
+                      completion: [.to(target: 'outerJ')],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            .join(
+              id: 'innerJ',
+              transitions: [.to(target: 'innerDone')],
+            ),
+            .join(
+              id: 'outerJ',
+              transitions: [.to(target: 'outerDone')],
+            ),
+            .composite(id: 'innerDone'),
+            .composite(id: 'outerDone'),
+          ],
+        ),
+      );
+
+      Future<void> expectRejectedWithInnerArrival(String baseSnap) async {
+        final map = json.decode(baseSnap) as Map<String, Object?>;
+        final states = (map['states'] as List<Object?>)
+            .cast<Map<String, Object?>>();
+        states.firstWhere((e) => e['id'] == 'innerJ')['arrived'] = ['IR2'];
+        final (m, errors) = bp.compile();
+        expect(errors, isEmpty);
+        await expectLater(
+          serializer.decode(
+            m!,
+            json.encode(map),
+            stateFactory: (v) => v as String,
+            eventFactory: (v) => v as String,
+            dataFactory: (v) => v,
+          ),
+          throwsFormatException,
+        );
+        expect(m.isRunning, isFalse);
+      }
+
+      // Case 1: InnerP marked completed (upward .local to OuterP) with stale
+      // direct-region arrival IR2 injected on innerJ.
+      final (mComp, eComp) = bp.compile();
+      expect(eComp, isEmpty);
+      mComp!.start();
+      await mComp.handle('up_outer');
+      final compSnap = await serializer.encode(mComp);
+      mComp.stop();
+      await expectRejectedWithInnerArrival(compSnap);
+
+      // Case 2: InnerP arrived at outerJ (ir1_outer) with stale direct-region
+      // arrival IR2 injected on innerJ.
+      final (mOuter, eOuter) = bp.compile();
+      expect(eOuter, isEmpty);
+      mOuter!.start();
+      await mOuter.handle('join_outer');
+      final outerSnap = await serializer.encode(mOuter);
+      mOuter.stop();
+      await expectRejectedWithInnerArrival(outerSnap);
     });
   });
 }

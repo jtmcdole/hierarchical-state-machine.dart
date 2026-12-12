@@ -573,6 +573,54 @@ void main() {
         expect(uml, contains('dup --> dup_2 : go'));
       },
     );
+
+    test('aliases PlantUML reserved keywords, punctuation-only, non-ASCII, and '
+        'CRLF state IDs safely', () {
+      final blueprint = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          initial: '---',
+          children: [
+            .composite(
+              id: '---',
+              on: {'next': .to(target: 'state')},
+            ),
+            .composite(
+              id: 'state',
+              on: {'next': .to(target: 'END')},
+            ),
+            .composite(
+              id: 'END',
+              on: {'next': .to(target: '状態')},
+            ),
+            .composite(
+              id: '状態',
+              on: {'next': .to(target: 'café')},
+            ),
+            .composite(
+              id: 'café',
+              on: {'next': .to(target: 'a\r\nb')},
+            ),
+            .composite(id: 'a\r\nb'),
+          ],
+        ),
+      );
+
+      final uml = blueprint.toPlantUml();
+      expect(uml, contains('state "---" as s_state {'));
+      expect(uml, contains('state "state" as s_state_2 {'));
+      expect(uml, contains('state "END" as s_END {'));
+      expect(uml, contains('state "状態" as s_state_3 {'));
+      expect(uml, contains('state "café" as caf {'));
+      expect(uml, contains(r'state "a\r\nb" as a_b {'));
+      expect(uml, isNot(contains('\r')));
+      expect(uml, contains('[*] --> s_state'));
+      expect(uml, contains('s_state --> s_state_2 : next'));
+      expect(uml, contains('s_state_2 --> s_END : next'));
+      expect(uml, contains('s_END --> s_state_3 : next'));
+      expect(uml, contains('s_state_3 --> caf : next'));
+      expect(uml, contains('caf --> a_b : next'));
+    });
   });
 }
 
