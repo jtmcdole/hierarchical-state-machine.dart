@@ -14,13 +14,22 @@ final class Serializer<S, E> {
   /// this library and require "toJson()" functions to serialize.
   Future<String> encode(Machine<S, E> hsm) async {
     if (!hsm.isRunning) {
-      throw StateError('Cannot encode a machine that is not running');
+      throw StateError(
+        hsm._lifecycle == .unstarted
+            ? 'Cannot encode machine "${hsm.name}" before start() or '
+                  'Serializer.decode() has been called.'
+            : 'Cannot encode machine "${hsm.name}" after it has stopped or '
+                  'terminated.',
+      );
     }
     // Wait for queued events and transitions to finish so the snapshot
     // captures a consistent resting state.
     await hsm.settled;
     if (!hsm.isRunning) {
-      throw StateError('Cannot encode a machine that is not running');
+      throw StateError(
+        'Cannot encode machine "${hsm.name}" because it stopped or terminated '
+        'while waiting to settle.',
+      );
     }
 
     final eventPool = <int, EventData<E>>{};
@@ -185,8 +194,11 @@ final class Serializer<S, E> {
     if (hsm._lifecycle != .unstarted) {
       throw StateError(
         hsm.isRunning
-            ? 'The machine is currently running'
-            : 'The machine has been stopped; compile a new Machine to decode',
+            ? 'Cannot decode into a running machine "${hsm.name}"; compile a '
+                  'fresh, unstarted Machine from the blueprint to restore a '
+                  'snapshot.'
+            : 'Cannot decode into a stopped machine "${hsm.name}"; compile a '
+                  'fresh Machine from the blueprint to restore a snapshot.',
       );
     }
 
@@ -658,5 +670,8 @@ final class FingerprintException implements Exception {
 
   @override
   String toString() =>
-      'Fingerprint Exception: the stored fingerprint($stored) does not match the machine fingerprint($calculated)';
+      'FingerprintException: stored fingerprint ($stored) does not match '
+      'machine fingerprint ($calculated). The blueprint structure (name, '
+      'states, parents, types, or deferrals) changed since encoding; pass '
+      'ignoreFingerPrint: true to migrate if compatible.';
 }

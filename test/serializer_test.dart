@@ -270,7 +270,15 @@ void main() {
           eventFactory: (e) => e as String,
           dataFactory: (d) => d,
         ),
-        throwsStateError,
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Cannot decode into a stopped machine "DecodeStoppedTest"; '
+                'compile a fresh Machine from the blueprint to restore a '
+                'snapshot.',
+          ),
+        ),
       );
     });
 
@@ -305,7 +313,15 @@ void main() {
           eventFactory: (e) => e as String,
           dataFactory: (d) => d,
         ),
-        throwsStateError,
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'Cannot decode into a stopped machine "DecodeTerminatedTest"; '
+                'compile a fresh Machine from the blueprint to restore a '
+                'snapshot.',
+          ),
+        ),
       );
     });
 
@@ -890,7 +906,18 @@ void main() {
           eventFactory: (e) => e as String,
           dataFactory: (d) => d,
         );
-        final secondExpectation = expectLater(second, throwsStateError);
+        final secondExpectation = expectLater(
+          second,
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'Cannot decode into a running machine "SyncDecodeTest"; '
+                  'compile a fresh, unstarted Machine from the blueprint to '
+                  'restore a snapshot.',
+            ),
+          ),
+        );
         await first;
         await secondExpectation;
         expect(enterCount, 1);
@@ -1125,11 +1152,13 @@ void main() {
               .having(
                 (e) => '$e',
                 'toString',
-                contains(
-                  'fingerprint(d8f3794a04937eff15193dadab5743dc05b5bb14) '
-                  'does not match the machine '
-                  'fingerprint(08c98356401db855475939e2a2dc2bd0f4cf7b2d)',
-                ),
+                'FingerprintException: stored fingerprint '
+                    '(d8f3794a04937eff15193dadab5743dc05b5bb14) does not match '
+                    'machine fingerprint '
+                    '(08c98356401db855475939e2a2dc2bd0f4cf7b2d). The blueprint '
+                    'structure (name, states, parents, types, or deferrals) '
+                    'changed since encoding; pass ignoreFingerPrint: true to '
+                    'migrate if compatible.',
               ),
         ),
       );
@@ -1488,7 +1517,10 @@ void main() {
             children: [
               .composite(
                 id: 'a',
-                on: {'halt': .to(action: (_, _) => m3.stop())},
+                on: {
+                  'step': .to(action: (_, _) => unawaited(m3.handle('halt'))),
+                  'halt': .to(action: (_, _) => m3.stop()),
+                },
               ),
             ],
           ),
@@ -1496,21 +1528,54 @@ void main() {
 
         final (unstarted, e1) = blueprint.compile();
         expect(e1, isEmpty);
-        await expectLater(serializer.encode(unstarted!), throwsStateError);
+        await expectLater(
+          serializer.encode(unstarted!),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'Cannot encode machine "EncodeStateError" before start() or '
+                  'Serializer.decode() has been called.',
+            ),
+          ),
+        );
 
         final (stopped, e2) = blueprint.compile();
         expect(e2, isEmpty);
         stopped!.start();
         stopped.stop();
-        await expectLater(serializer.encode(stopped), throwsStateError);
+        await expectLater(
+          serializer.encode(stopped),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'Cannot encode machine "EncodeStateError" after it has stopped '
+                  'or terminated.',
+            ),
+          ),
+        );
 
         final (stopping, e3) = blueprint.compile();
         expect(e3, isEmpty);
         m3 = stopping!;
         m3.start();
-        final handleFuture = m3.handle('halt');
+        // 'step' runs synchronously and queues 'halt' for the next microtask,
+        // so m3 is still running when encode() begins waiting on m3.settled.
+        final handleFuture = m3.handle('step');
+        expect(m3.isRunning, isTrue);
         final encodeFuture = serializer.encode(m3);
-        await expectLater(encodeFuture, throwsStateError);
+        await expectLater(
+          encodeFuture,
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              'Cannot encode machine "EncodeStateError" because it stopped or '
+                  'terminated while waiting to settle.',
+            ),
+          ),
+        );
         await handleFuture;
       },
     );
