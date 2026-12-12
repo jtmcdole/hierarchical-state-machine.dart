@@ -191,6 +191,40 @@ final class CompletionBlueprint<S, E> {
        );
 }
 
+/// Specialized fallback completion transition (no guard, required target).
+///
+/// Used for [JoinBlueprint.defaultTransition] so `[else]` branches cannot
+/// declare a guard or omit a target.
+final class DefaultCompletionBlueprint<S, E> {
+  /// The unique identifier of the destination state.
+  final S target;
+
+  /// An optional effect behavior executed when this transition is taken.
+  final void Function()? action;
+
+  /// Whether the transition is local or external.
+  final TransitionKind kind;
+
+  /// The history restoration strategy to use when entering the [target].
+  final HistoryType history;
+
+  /// Creates a default completion transition to [target].
+  const DefaultCompletionBlueprint({
+    required this.target,
+    this.action,
+    this.kind = .local,
+    this.history = .none,
+  });
+
+  /// Shorthand for defining a default completion transition to [target].
+  const DefaultCompletionBlueprint.to({
+    required this.target,
+    this.action,
+    this.kind = .local,
+    this.history = .none,
+  });
+}
+
 /// Defines a relative time-triggered transition (`after`) on a state.
 ///
 /// Timers start after the owning state completes `entry` and are cancelled
@@ -230,14 +264,33 @@ final class AfterBlueprint<S, E> {
   });
 
   /// Shorthand for defining a relative time-triggered transition.
-  const AfterBlueprint.to(
-    this.duration, {
+  const AfterBlueprint.to({
+    required this.duration,
     this.target,
     this.guard,
     this.action,
     this.kind = .local,
     this.history = .none,
   });
+}
+
+/// Convenience extension on [Duration] for concise [AfterBlueprint] creation.
+extension AfterDurationExtension on Duration {
+  /// Creates an [AfterBlueprint] that fires after this duration elapses.
+  AfterBlueprint<S, E> to<S, E>({
+    S? target,
+    bool Function()? guard,
+    void Function()? action,
+    TransitionKind kind = .local,
+    HistoryType history = .none,
+  }) => AfterBlueprint<S, E>.to(
+    duration: this,
+    target: target,
+    guard: guard,
+    action: action,
+    kind: kind,
+    history: history,
+  );
 }
 
 /// Defines the default transition taken when a composite state is entered via
@@ -348,6 +401,29 @@ extension CompletionBlueprintX<S, E> on CompletionBlueprint<S, E> {
     return CompletionBlueprint(
       target: target != null ? target.to : this.target,
       guard: guard != null ? guard.to : this.guard,
+      action: action != null ? action.to : this.action,
+      kind: kind ?? this.kind,
+      history: history ?? this.history,
+    );
+  }
+}
+
+/// Extension to provide [copyWith] for [DefaultCompletionBlueprint].
+extension DefaultCompletionBlueprintX<S, E>
+    on DefaultCompletionBlueprint<S, E> {
+  /// Creates a copy of this [DefaultCompletionBlueprint] with the specified
+  /// fields replaced.
+  ///
+  /// Nullable fields use a Record with a named `to` field to allow setting
+  /// the field to `null`.
+  DefaultCompletionBlueprint<S, E> copyWith({
+    S? target,
+    ({void Function()? to})? action,
+    TransitionKind? kind,
+    HistoryType? history,
+  }) {
+    return DefaultCompletionBlueprint(
+      target: target ?? this.target,
       action: action != null ? action.to : this.action,
       kind: kind ?? this.kind,
       history: history ?? this.history,

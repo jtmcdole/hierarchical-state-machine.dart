@@ -24,7 +24,7 @@ void main() {
                   exit: () => log.add('waiting.exit'),
                   after: [
                     .to(
-                      const Duration(seconds: 5),
+                      duration: const Duration(seconds: 5),
                       target: 'timedOut',
                       action: () => log.add('after.action'),
                     ),
@@ -70,7 +70,9 @@ void main() {
               children: [
                 .parallel(
                   id: 'p',
-                  after: [.to(const Duration(seconds: 3), target: 'done')],
+                  after: [
+                    .to(duration: const Duration(seconds: 3), target: 'done'),
+                  ],
                   children: [
                     .composite(id: 'r1'),
                     .composite(id: 'r2'),
@@ -111,11 +113,11 @@ void main() {
                   exit: () => log.add('active.exit'),
                   after: [
                     .to(
-                      const Duration(seconds: 2),
+                      duration: const Duration(seconds: 2),
                       action: () => log.add('warn'),
                     ),
                     .to(
-                      const Duration(seconds: 5),
+                      duration: const Duration(seconds: 5),
                       target: 'expired',
                       action: () => log.add('timeout'),
                     ),
@@ -171,7 +173,7 @@ void main() {
                   on: {'reset': .to(target: 'wait')},
                   after: [
                     .to(
-                      const Duration(seconds: 1),
+                      duration: const Duration(seconds: 1),
                       target: 'a',
                       guard: () {
                         evaluated.add('g1');
@@ -179,7 +181,7 @@ void main() {
                       },
                     ),
                     .to(
-                      const Duration(seconds: 1),
+                      duration: const Duration(seconds: 1),
                       target: 'b',
                       guard: () {
                         evaluated.add('g2');
@@ -244,7 +246,7 @@ void main() {
                 id: 'p',
                 after: [
                   .to(
-                    const Duration(seconds: 10),
+                    duration: const Duration(seconds: 10),
                     target: 'timeout',
                     action: () => fired++,
                   ),
@@ -257,7 +259,10 @@ void main() {
                   .composite(
                     id: 'r1',
                     after: [
-                      .to(const Duration(seconds: 5), action: () => fired++),
+                      .to(
+                        duration: const Duration(seconds: 5),
+                        action: () => fired++,
+                      ),
                     ],
                   ),
                   .composite(id: 'r2'),
@@ -313,7 +318,7 @@ void main() {
         final bpNeg = MachineBlueprint<String, String>(
           root: .composite(
             id: 'root',
-            after: [.to(const Duration(milliseconds: -1))],
+            after: [.to(duration: const Duration(milliseconds: -1))],
           ),
         );
         final (mNeg, eNeg) = bpNeg.compile();
@@ -323,7 +328,7 @@ void main() {
         final bpMissing = MachineBlueprint<String, String>(
           root: .composite(
             id: 'root',
-            after: [.to(const Duration(seconds: 1), target: 'ghost')],
+            after: [.to(duration: const Duration(seconds: 1), target: 'ghost')],
           ),
         );
         final (mMissing, eMissing) = bpMissing.compile();
@@ -339,7 +344,7 @@ void main() {
                 id: 'a',
                 after: [
                   .to(
-                    const Duration(seconds: 1),
+                    duration: const Duration(seconds: 1),
                     target: 'p',
                     history: .shallow,
                   ),
@@ -365,7 +370,9 @@ void main() {
             children: [
               .composite(
                 id: 'r1',
-                after: [.to(const Duration(seconds: 1), target: 'r2')],
+                after: [
+                  .to(duration: const Duration(seconds: 1), target: 'r2'),
+                ],
               ),
               .composite(id: 'r2'),
             ],
@@ -398,7 +405,7 @@ void main() {
                 on: {'ping': .to(action: (_, _) => pings++)},
                 after: [
                   .to(
-                    const Duration(seconds: 4),
+                    duration: const Duration(seconds: 4),
                     target: 'busy',
                     action: () => ticks++,
                   ),
@@ -435,12 +442,12 @@ void main() {
       });
     });
 
-    test('routes timer guard and action throws to observer.onActivityError '
+    test('routes timer guard and action throws to observer.onAsyncError '
         'without uncaught Zone errors', () {
       final uncaught = <Object>[];
       runZonedGuarded(() {
         fakeAsync((async) {
-          final observer = _RecordingActivityErrorObserver();
+          final observer = _RecordingAsyncErrorObserver();
           final bp = MachineBlueprint<String, String>(
             root: .composite(
               id: 'root',
@@ -451,12 +458,12 @@ void main() {
                   on: {'next': .to(target: 's2')},
                   after: [
                     .to(
-                      const Duration(seconds: 1),
+                      duration: const Duration(seconds: 1),
                       target: 's2',
                       guard: () => throw StateError('guard boom'),
                     ),
                     .to(
-                      const Duration(seconds: 2),
+                      duration: const Duration(seconds: 2),
                       action: () => throw ArgumentError('action boom'),
                     ),
                   ],
@@ -493,7 +500,7 @@ void main() {
     });
 
     test('Duration.zero fires asynchronously, orthogonal same-tick cancellation '
-        'works, and throwing onActivityError releases event lock', () {
+        'works, and throwing onAsyncError releases event lock', () {
       fakeAsync((async) {
         // 1. Duration.zero timer fires asynchronously on elapse(Duration.zero).
         final bpZero = MachineBlueprint<String, String>(
@@ -503,7 +510,7 @@ void main() {
             children: [
               .composite(
                 id: 'a',
-                after: [.to(Duration.zero, target: 'b')],
+                after: [.to(duration: Duration.zero, target: 'b')],
               ),
               .composite(id: 'b'),
             ],
@@ -530,13 +537,15 @@ void main() {
                 children: [
                   .composite(
                     id: 'r1',
-                    after: [.to(const Duration(seconds: 1), target: 'done')],
+                    after: [
+                      .to(duration: const Duration(seconds: 1), target: 'done'),
+                    ],
                   ),
                   .composite(
                     id: 'r2',
                     after: [
                       .to(
-                        const Duration(seconds: 1),
+                        duration: const Duration(seconds: 1),
                         action: () => r2Fired = true,
                       ),
                     ],
@@ -556,7 +565,7 @@ void main() {
         expect(r2Fired, isFalse);
       });
 
-      // 3. Throwing observer.onActivityError releases _handlingEvent.
+      // 3. Throwing observer.onAsyncError releases _handlingEvent.
       final caught = <Object>[];
       runZonedGuarded(() {
         fakeAsync((async) {
@@ -570,7 +579,7 @@ void main() {
                   on: {'recover': .to(target: 's2')},
                   after: [
                     .to(
-                      const Duration(seconds: 1),
+                      duration: const Duration(seconds: 1),
                       guard: () => throw StateError('timer boom'),
                     ),
                   ],
@@ -580,7 +589,7 @@ void main() {
             ),
           );
           final (m, errors) = bp.compile(
-            observer: _ThrowingActivityErrorObserver(),
+            observer: _ThrowingAsyncErrorObserver(),
           );
           expect(errors, isEmpty);
           m!.start();
@@ -605,7 +614,9 @@ void main() {
             children: [
               .composite(
                 id: 'wait',
-                after: [.to(const Duration(seconds: 10), target: 'done')],
+                after: [
+                  .to(duration: const Duration(seconds: 10), target: 'done'),
+                ],
               ),
               .composite(id: 'done'),
             ],
@@ -645,11 +656,87 @@ void main() {
       });
     });
 
+    test('supports Duration.to extension and const AfterBlueprint.to with enum '
+        'dot-shorthand inference', () {
+      fakeAsync((async) {
+        final log = <String>[];
+        var allowRetry = false;
+
+        final bp = MachineBlueprint<_TimerState, _TimerEvent>(
+          root: .composite(
+            id: .root,
+            initial: .waiting,
+            children: [
+              .composite(
+                id: .waiting,
+                on: {.reset: .to(target: .waiting)},
+                after: [
+                  const Duration(seconds: 2).to(action: () => log.add('warn')),
+                  const Duration(
+                    seconds: 5,
+                  ).to(target: .retrying, guard: () => allowRetry),
+                  const AfterBlueprint.to(
+                    duration: Duration(seconds: 5),
+                    target: .timedOut,
+                  ),
+                ],
+              ),
+              .composite(id: .retrying),
+              .composite(id: .timedOut),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        async.elapse(const Duration(seconds: 2));
+        async.resolve(machine.settled);
+        expect(log, ['warn']);
+        expect(machine.getState(.waiting)!.isActive, isTrue);
+
+        async.elapse(const Duration(seconds: 3));
+        async.resolve(machine.settled);
+        expect(log, ['warn']);
+        expect(machine.getState(.timedOut)!.isActive, isTrue);
+
+        // Second run: guard passes on Duration.to entry before const fallback.
+        allowRetry = true;
+        final (m2, e2) = bp.compile();
+        expect(e2, isEmpty);
+        m2!.start();
+        async.elapse(const Duration(seconds: 1));
+        expect(async.resolve(m2.handle(.reset)), isTrue);
+        async.elapse(const Duration(seconds: 5));
+        async.resolve(m2.settled);
+        expect(m2.getState(.retrying)!.isActive, isTrue);
+
+        // Verify AfterDurationExtension forwards all parameters directly.
+        bool guardFn() => true;
+        void actionFn() {}
+        final ext = const Duration(milliseconds: 500)
+            .to<_TimerState, _TimerEvent>(
+              target: .retrying,
+              guard: guardFn,
+              action: actionFn,
+              kind: .external,
+              history: .deep,
+            );
+        expect(ext.duration, const Duration(milliseconds: 500));
+        expect(ext.target, _TimerState.retrying);
+        expect(ext.guard, same(guardFn));
+        expect(ext.action, same(actionFn));
+        expect(ext.kind, TransitionKind.external);
+        expect(ext.history, HistoryType.deep);
+      });
+    });
+
     test(
       'copyWith supports after and PlantUmlEncoder emits after(<duration>)',
       () {
         final base = const AfterBlueprint<String, String>.to(
-          Duration(seconds: 5),
+          duration: Duration(seconds: 5),
           target: 'done',
         );
         final updated = base.copyWith(
@@ -667,6 +754,15 @@ void main() {
         expect(updated.kind, TransitionKind.external);
         expect(updated.history, HistoryType.deep);
 
+        // No-argument copyWith() preserves every field identically.
+        final preserved = updated.copyWith();
+        expect(preserved.duration, updated.duration);
+        expect(preserved.target, updated.target);
+        expect(preserved.guard, same(updated.guard));
+        expect(preserved.action, same(updated.action));
+        expect(preserved.kind, updated.kind);
+        expect(preserved.history, updated.history);
+
         final comp = CompositeBlueprint<String, String>(
           id: 'wait',
         ).copyWith(after: (to: [updated, base]));
@@ -680,11 +776,11 @@ void main() {
             ).copyWith(
               after: (
                 to: [
-                  .to(Duration.zero, target: 'done'),
-                  .to(const Duration(minutes: 2), target: 'done'),
-                  .to(const Duration(hours: 1), target: 'done'),
-                  .to(const Duration(days: 3), target: 'done'),
-                  .to(const Duration(microseconds: 500), target: 'done'),
+                  Duration.zero.to(target: 'done'),
+                  const Duration(minutes: 2).to(target: 'done'),
+                  const Duration(hours: 1).to(target: 'done'),
+                  const Duration(days: 3).to(target: 'done'),
+                  const Duration(microseconds: 500).to(target: 'done'),
                 ],
               ),
             );
@@ -707,12 +803,16 @@ void main() {
   });
 }
 
-final class _RecordingActivityErrorObserver
+enum _TimerState { root, waiting, retrying, timedOut }
+
+enum _TimerEvent { reset }
+
+final class _RecordingAsyncErrorObserver
     extends MachineObserver<String, String> {
   final List<(HsmState<String, String>, Object, StackTrace)> errors = [];
 
   @override
-  void onActivityError(
+  void onAsyncError(
     HsmState<String, String> state,
     Object error,
     StackTrace stackTrace,
@@ -721,10 +821,10 @@ final class _RecordingActivityErrorObserver
   }
 }
 
-final class _ThrowingActivityErrorObserver
+final class _ThrowingAsyncErrorObserver
     extends MachineObserver<String, String> {
   @override
-  void onActivityError(
+  void onAsyncError(
     HsmState<String, String> state,
     Object error,
     StackTrace stackTrace,

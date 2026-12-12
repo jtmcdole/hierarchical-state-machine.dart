@@ -697,7 +697,7 @@ void main() {
             .choice(
               id: 'c',
               defaultTransition: .to(target: 'p', history: .shallow),
-              options: [.to(target: 'p', history: .shallow)],
+              transitions: [.to(target: 'p', history: .shallow)],
             ),
             .composite(id: 'a'),
             .parallel(
@@ -1059,6 +1059,9 @@ void main() {
         ).copyWith(target: 'b', action: (to: act));
         expect(h1.target, 'b');
         expect(h1.action, same(act));
+        final preserved = h1.copyWith();
+        expect(preserved.target, h1.target);
+        expect(preserved.action, same(h1.action));
         expect(h1.copyWith(action: (to: null)).action, isNull);
 
         final h2 = const HistoryDefaultBlueprint<String, String>.to(

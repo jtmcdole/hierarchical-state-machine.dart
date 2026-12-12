@@ -41,7 +41,7 @@ void main() async {
         .choice(
           id: 'checkAuth',
           defaultTransition: .to(target: 'loginScreen'),
-          options: [
+          transitions: [
             .to(
               target: 'gameplay',
               guard: (e, d) => (d as Map?)?['isLoggedIn'] == true,

@@ -73,8 +73,6 @@ final class JoinState<S, E> extends BaseState<S, E> {
     CompletionHandler<S, E> handler,
     BaseState<S, E> source,
   ) {
-    final passed = handler.guard?.call() ?? true;
-    if (!hsm.isRunning || !source.isActive || !passed) return null;
     final resolution = _resolveJoinOutgoing(handler);
     if (!hsm.isRunning || !source.isActive || resolution == null) return null;
     return (handler, resolution);

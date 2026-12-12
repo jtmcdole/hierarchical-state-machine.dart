@@ -63,7 +63,7 @@ void main() {
             .choice(
               id: .choice,
               defaultTransition: .to(target: .targetA),
-              options: [.to(target: .targetB, guard: (e, d) => d == 'B')],
+              transitions: [.to(target: .targetB, guard: (e, d) => d == 'B')],
             ),
             .composite(id: .targetA),
             .composite(id: .targetB),

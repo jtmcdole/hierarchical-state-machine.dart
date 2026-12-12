@@ -53,7 +53,7 @@ sealed class BasicBlueprint<S, E> {
   const factory BasicBlueprint.choice({
     required S id,
     required DefaultTransitionBlueprint<S, E> defaultTransition,
-    List<TransitionBlueprint<S, E>> options,
+    List<TransitionBlueprint<S, E>> transitions,
   }) = ChoiceBlueprint;
 
   /// A static conditional pseudostate that chains transition segments and
@@ -96,7 +96,7 @@ sealed class BasicBlueprint<S, E> {
   const factory BasicBlueprint.join({
     required S id,
     List<CompletionBlueprint<S, E>> transitions,
-    CompletionBlueprint<S, E>? defaultTransition,
+    DefaultCompletionBlueprint<S, E>? defaultTransition,
   }) = JoinBlueprint;
 
   /// A state representing a UML `FinalState` in a region.
@@ -393,17 +393,19 @@ final class ParallelBlueprint<S, E> extends BasicBlueprint<S, E> {
 
 /// A pseudostate that chooses a transition based on guards.
 final class ChoiceBlueprint<S, E> extends BasicBlueprint<S, E> {
-  /// The transition to take if none of the [options] guards evaluate to true.
+  /// The transition to take if none of the [transitions] guards evaluate to
+  /// true.
   final DefaultTransitionBlueprint<S, E> defaultTransition;
 
-  /// The list of guarded transition options.
-  final List<TransitionBlueprint<S, E>> options;
+  /// The list of guarded outgoing transitions.
+  final List<TransitionBlueprint<S, E>> transitions;
 
-  /// Creates a new [ChoiceBlueprint] with the specified default and options.
+  /// Creates a new [ChoiceBlueprint] with the specified default and
+  /// transitions.
   const ChoiceBlueprint({
     required super.id,
     required this.defaultTransition,
-    this.options = const [],
+    this.transitions = const [],
   });
 }
 
@@ -492,7 +494,7 @@ final class JoinBlueprint<S, E> extends BasicBlueprint<S, E> {
 
   /// Optional fallback (`[else]`) outgoing transition evaluated only when every
   /// guard in [transitions] evaluates to `false`.
-  final CompletionBlueprint<S, E>? defaultTransition;
+  final DefaultCompletionBlueprint<S, E>? defaultTransition;
 
   /// Creates a new [JoinBlueprint].
   const JoinBlueprint({
@@ -593,12 +595,12 @@ extension ChoiceBlueprintX<S, E> on ChoiceBlueprint<S, E> {
   ChoiceBlueprint<S, E> copyWith({
     S? id,
     DefaultTransitionBlueprint<S, E>? defaultTransition,
-    List<TransitionBlueprint<S, E>>? options,
+    List<TransitionBlueprint<S, E>>? transitions,
   }) {
     return ChoiceBlueprint(
       id: id ?? this.id,
       defaultTransition: defaultTransition ?? this.defaultTransition,
-      options: options ?? this.options,
+      transitions: transitions ?? this.transitions,
     );
   }
 }
@@ -649,7 +651,7 @@ extension JoinBlueprintX<S, E> on JoinBlueprint<S, E> {
   JoinBlueprint<S, E> copyWith({
     S? id,
     List<CompletionBlueprint<S, E>>? transitions,
-    ({CompletionBlueprint<S, E>? to})? defaultTransition,
+    ({DefaultCompletionBlueprint<S, E>? to})? defaultTransition,
   }) {
     return JoinBlueprint(
       id: id ?? this.id,

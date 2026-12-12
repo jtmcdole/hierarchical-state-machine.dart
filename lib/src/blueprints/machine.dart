@@ -320,10 +320,10 @@ final class MachineBlueprint<S, E> {
     }
 
     // Recursively expand TransitionBlueprint.any branches in declaration order
-    // so each leaf branch becomes a guarded choice option.
-    for (final option in def.options) {
-      for (final optionDef in option.transitions) {
-        _resolveChoiceOption(optionDef, def, choice, statesMap, errors);
+    // so each leaf branch becomes a guarded choice transition.
+    for (final trans in def.transitions) {
+      for (final branch in trans.transitions) {
+        _resolveChoiceOption(branch, def, choice, statesMap, errors);
       }
     }
   }
@@ -1056,12 +1056,16 @@ final class MachineBlueprint<S, E> {
 
     for (final outDef in def.transitions) {
       final handler = _resolveJoinOutgoingBranch(
-        outDef,
-        def.id,
-        join,
-        sourceParallel,
-        statesMap,
-        errors,
+        targetId: outDef.target,
+        guard: outDef.guard,
+        action: outDef.action,
+        kind: outDef.kind,
+        history: outDef.history,
+        joinId: def.id,
+        join: join,
+        sourceParallel: sourceParallel,
+        statesMap: statesMap,
+        errors: errors,
         context: 'join outgoing transition',
       );
       if (handler != null) join.outgoing.add(handler);
@@ -1069,27 +1073,34 @@ final class MachineBlueprint<S, E> {
 
     if (def.defaultTransition case final defaultDef?) {
       join.defaultOutgoing = _resolveJoinOutgoingBranch(
-        defaultDef,
-        def.id,
-        join,
-        sourceParallel,
-        statesMap,
-        errors,
+        targetId: defaultDef.target,
+        guard: null,
+        action: defaultDef.action,
+        kind: defaultDef.kind,
+        history: defaultDef.history,
+        joinId: def.id,
+        join: join,
+        sourceParallel: sourceParallel,
+        statesMap: statesMap,
+        errors: errors,
         context: 'join default transition',
       );
     }
   }
 
-  CompletionHandler<S, E>? _resolveJoinOutgoingBranch(
-    CompletionBlueprint<S, E> outDef,
-    S joinId,
-    JoinState<S, E> join,
-    ParallelState<S, E>? sourceParallel,
-    Map<S, BaseState<S, E>> statesMap,
-    List<ValidationError> errors, {
+  CompletionHandler<S, E>? _resolveJoinOutgoingBranch({
+    required S? targetId,
+    required bool Function()? guard,
+    required void Function()? action,
+    required TransitionKind kind,
+    required HistoryType history,
+    required S joinId,
+    required JoinState<S, E> join,
+    required ParallelState<S, E>? sourceParallel,
+    required Map<S, BaseState<S, E>> statesMap,
+    required List<ValidationError> errors,
     required String context,
   }) {
-    final targetId = outDef.target;
     if (targetId == null) {
       errors.add(
         JoinValidationError(
@@ -1110,24 +1121,18 @@ final class MachineBlueprint<S, E> {
     // Leaving a join always exits sourceParallel, so downward targets inside
     // sourceParallel must be external (while upward targets remain local).
     final effectiveKind = switch (sourceParallel) {
-      null => outDef.kind,
+      null => kind,
       final p when p.isAncestorOf(target) => TransitionKind.external,
-      final p => _effectiveKind(p, target, outDef.kind),
+      final p => _effectiveKind(p, target, kind),
     };
     final handler = CompletionHandler<S, E>(
       target: target,
-      guard: outDef.guard,
-      action: outDef.action,
+      guard: guard,
+      action: action,
       kind: effectiveKind,
-      history: outDef.history,
+      history: history,
     );
-    _validateParallelHistory(
-      join,
-      target,
-      outDef.history,
-      errors,
-      prefix: context,
-    );
+    _validateParallelHistory(join, target, history, errors, prefix: context);
     if (sourceParallel != null) {
       final lca = _resolveLca(sourceParallel, target, effectiveKind);
       handler.lca = lca;
@@ -1181,8 +1186,8 @@ final class MachineBlueprint<S, E> {
   Set<S> _pseudostateTargets(BasicBlueprint<S, E> def) => switch (def) {
     ChoiceBlueprint<S, E>() => {
       def.defaultTransition.target,
-      for (final option in def.options)
-        for (final branch in option.transitions) ?branch.target,
+      for (final trans in def.transitions)
+        for (final branch in trans.transitions) ?branch.target,
     },
     JunctionBlueprint<S, E>() => {
       ?def.defaultTransition?.target,

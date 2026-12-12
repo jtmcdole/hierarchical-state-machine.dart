@@ -191,7 +191,7 @@ void main() {
             .choice(
               id: 'MyChoice',
               defaultTransition: .to(target: 'A', action: (_, _) {}),
-              options: [
+              transitions: [
                 .to(
                   target: 'B',
                   guard: (_, _) => true,

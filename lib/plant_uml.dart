@@ -455,7 +455,7 @@ final class PlantUmlEncoder<S, E> {
     _StateAliases<S> aliases,
   ) {
     // Emit the fallback default branch labeled `[else]`, then expand each
-    // guarded option (including any nested TransitionBlueprint.any branches).
+    // guarded transition (including any nested TransitionBlueprint.any branches).
     final def = definition.defaultTransition;
     _writeTransition(
       buffer,
@@ -467,8 +467,8 @@ final class PlantUmlEncoder<S, E> {
       isDefault: true,
     );
 
-    for (final option in definition.options) {
-      for (final branch in option.transitions) {
+    for (final trans in definition.transitions) {
+      for (final branch in trans.transitions) {
         _writeTransition(
           buffer,
           definition.id,
@@ -536,7 +536,6 @@ final class PlantUmlEncoder<S, E> {
         aliases,
         target: def.target,
         history: def.history,
-        hasGuard: def.guard != null,
         hasAction: def.action != null,
         isDefault: true,
       );

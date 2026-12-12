@@ -731,7 +731,7 @@ void main() {
       );
 
       test(
-        'stop called inside choice guard skips remaining options and default transition',
+        'stop called inside choice guard skips remaining transitions and default transition',
         () {
           fakeAsync((async) {
             final log = <String>[];
@@ -746,7 +746,7 @@ void main() {
                   ),
                   .choice(
                     id: 'decide',
-                    options: [
+                    transitions: [
                       .to(
                         target: 'b',
                         guard: (_, _) {

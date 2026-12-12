@@ -481,7 +481,7 @@ void main() {
             .composite(
               id: 'a',
               on: {'ev': .to(target: 'J')},
-              after: [.to(const Duration(seconds: 1), target: 'J')],
+              after: [.to(duration: const Duration(seconds: 1), target: 'J')],
             ),
             .choice(
               id: 'C',
@@ -825,6 +825,30 @@ void main() {
         );
         expect(updated.id, 'J2');
         expect(updated.defaultTransition, isNull);
+
+        // DefaultCompletionBlueprintX.copyWith updates, preserves, and clears.
+        void act() {}
+        const baseDefault = DefaultCompletionBlueprint<String, String>.to(
+          target: 'fallback',
+        );
+        final editedDefault = baseDefault.copyWith(
+          target: 'done',
+          action: (to: act),
+          kind: .external,
+          history: .deep,
+        );
+        expect(editedDefault.target, 'done');
+        expect(editedDefault.action, same(act));
+        expect(editedDefault.kind, TransitionKind.external);
+        expect(editedDefault.history, HistoryType.deep);
+
+        final preservedDefault = editedDefault.copyWith();
+        expect(preservedDefault.target, editedDefault.target);
+        expect(preservedDefault.action, same(editedDefault.action));
+        expect(preservedDefault.kind, editedDefault.kind);
+        expect(preservedDefault.history, editedDefault.history);
+
+        expect(editedDefault.copyWith(action: (to: null)).action, isNull);
 
         final bp = MachineBlueprint<String, String>(
           root: .composite(

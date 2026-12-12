@@ -56,11 +56,11 @@ void main() {
       final choice = ChoiceBlueprint<String, String>(
         id: 'c1',
         defaultTransition: defaultTrans,
-        options: [.to(target: 's3', guard: (e, d) => true)],
+        transitions: [.to(target: 's3', guard: (e, d) => true)],
       );
       expect(choice.id, equals('c1'));
       expect(choice.defaultTransition, equals(defaultTrans));
-      expect(choice.options.length, equals(1));
+      expect(choice.transitions.length, equals(1));
     });
 
     test('ForkBlueprint should require transitions', () {
@@ -226,7 +226,7 @@ void main() {
               .choice(
                 id: 'choice',
                 defaultTransition: .to(target: 's1'),
-                options: [.to(target: 's2', guard: (e, d) => true)],
+                transitions: [.to(target: 's2', guard: (e, d) => true)],
               ),
             ],
           ),
@@ -324,7 +324,7 @@ void main() {
             ChoiceBlueprint<String, String>(
               id: 'choice',
               defaultTransition: .to(target: 's1'),
-              options: [.to(target: 's2', guard: (e, d) => true)],
+              transitions: [.to(target: 's2', guard: (e, d) => true)],
             ),
           ],
         ),
@@ -408,7 +408,7 @@ void main() {
               .choice(
                 id: 'choice',
                 defaultTransition: .to(target: 'missing_default'),
-                options: [.to(target: 'missing_option')],
+                transitions: [.to(target: 'missing_option')],
               ),
             ],
           ),
@@ -612,7 +612,7 @@ void main() {
                     .choice(
                       id: 'c1',
                       defaultTransition: .to(target: 'r2a'),
-                      options: [.to(target: 'r1b', guard: (e, d) => false)],
+                      transitions: [.to(target: 'r1b', guard: (e, d) => false)],
                     ),
                   ],
                 ),
@@ -667,7 +667,7 @@ void main() {
                     .choice(
                       id: 'c1',
                       defaultTransition: .to(target: 'r1b'),
-                      options: [.to(target: 'r2a', guard: (e, d) => true)],
+                      transitions: [.to(target: 'r2a', guard: (e, d) => true)],
                     ),
                   ],
                 ),
@@ -1255,7 +1255,7 @@ void main() {
               .choice(
                 id: 'c1',
                 defaultTransition: .to(target: 's1'),
-                options: [.to(target: 'c2', guard: (_, _) => true)],
+                transitions: [.to(target: 'c2', guard: (_, _) => true)],
               ),
               .choice(
                 id: 'c2',
@@ -1374,7 +1374,7 @@ void main() {
               .choice(
                 id: 'c1',
                 defaultTransition: .to(target: 'c3'),
-                options: [.to(target: 'c2', guard: (_, _) => true)],
+                transitions: [.to(target: 'c2', guard: (_, _) => true)],
               ),
               .choice(
                 id: 'c2',
@@ -1427,7 +1427,7 @@ void main() {
                     .choice(
                       id: 'c',
                       defaultTransition: .to(target: 'b'),
-                      options: [
+                      transitions: [
                         .to(target: 'a', guard: (_, d) => d == 'to_parent'),
                       ],
                     ),

@@ -5,7 +5,7 @@
 ### Constructors
 ```dart
   AfterBlueprint({required Duration duration, S? target, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
-  AfterBlueprint.to(Duration duration, {S? target, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
+  AfterBlueprint.to({required Duration duration, S? target, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
 ```
 ### Fields
 ```dart
@@ -21,14 +21,19 @@
 ```dart
   AfterBlueprint<S, E> copyWith({Duration? duration, ({S? to})? target, ({bool Function()? to})? guard, ({void Function()? to})? action, TransitionKind? kind, HistoryType? history});
 ```
+## Extension: `AfterDurationExtension` on `Duration`
+### Methods
+```dart
+  AfterBlueprint<S, E> to({S? target, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
+```
 ## Class: `BasicBlueprint`
 ### Constructors
 ```dart
-  factory BasicBlueprint.choice({required S id, required DefaultTransitionBlueprint<S, E> defaultTransition, List<TransitionBlueprint<S, E>> options});
+  factory BasicBlueprint.choice({required S id, required DefaultTransitionBlueprint<S, E> defaultTransition, List<TransitionBlueprint<S, E>> transitions});
   factory BasicBlueprint.composite({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, List<AfterBlueprint<S, E>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children, S? initial, void Function()? initialAction, HistoryDefaultBlueprint<S, E>? shallowHistoryDefault, HistoryDefaultBlueprint<S, E>? deepHistoryDefault});
   factory BasicBlueprint.finish({required S id});
   factory BasicBlueprint.fork({required S id, required List<ForkTransitionBlueprint<S, E>> transitions});
-  factory BasicBlueprint.join({required S id, List<CompletionBlueprint<S, E>> transitions, CompletionBlueprint<S, E>? defaultTransition});
+  factory BasicBlueprint.join({required S id, List<CompletionBlueprint<S, E>> transitions, DefaultCompletionBlueprint<S, E>? defaultTransition});
   factory BasicBlueprint.junction({required S id, List<TransitionBlueprint<S, E>> transitions, DefaultTransitionBlueprint<S, E>? defaultTransition});
   BasicBlueprint({required S id});
   factory BasicBlueprint.parallel({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, List<AfterBlueprint<S, E>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children});
@@ -76,17 +81,17 @@
 ## Class: `ChoiceBlueprint`
 ### Constructors
 ```dart
-  ChoiceBlueprint({required S id, required DefaultTransitionBlueprint<S, E> defaultTransition, List<TransitionBlueprint<S, E>> options});
+  ChoiceBlueprint({required S id, required DefaultTransitionBlueprint<S, E> defaultTransition, List<TransitionBlueprint<S, E>> transitions});
 ```
 ### Fields
 ```dart
   DefaultTransitionBlueprint<S, E> defaultTransition;
-  List<TransitionBlueprint<S, E>> options;
+  List<TransitionBlueprint<S, E>> transitions;
 ```
 ## Extension: `ChoiceBlueprintX` on `ChoiceBlueprint<S, E>`
 ### Methods
 ```dart
-  ChoiceBlueprint<S, E> copyWith({S? id, DefaultTransitionBlueprint<S, E>? defaultTransition, List<TransitionBlueprint<S, E>>? options});
+  ChoiceBlueprint<S, E> copyWith({S? id, DefaultTransitionBlueprint<S, E>? defaultTransition, List<TransitionBlueprint<S, E>>? transitions});
 ```
 ## Class: `CompletionBlueprint`
 ### Constructors
@@ -131,6 +136,24 @@
 ### Methods
 ```dart
   CompositeBlueprint<S, E> copyWith({S? id, Set<E>? defer, List<BasicBlueprint<S, E>>? children, ({S? to})? initial, ({Map<E, TransitionBlueprint<S, E>>? to})? on, ({List<CompletionBlueprint<S, E>>? to})? completion, ({List<AfterBlueprint<S, E>>? to})? after, ({void Function()? to})? entry, ({Future<void> Function(CancellationToken)? to})? doActivity, ({void Function()? to})? exit, ({void Function()? to})? initialAction, ({HistoryDefaultBlueprint<S, E>? to})? shallowHistoryDefault, ({HistoryDefaultBlueprint<S, E>? to})? deepHistoryDefault});
+```
+## Class: `DefaultCompletionBlueprint`
+### Constructors
+```dart
+  DefaultCompletionBlueprint({required S target, void Function()? action, TransitionKind kind, HistoryType history});
+  DefaultCompletionBlueprint.to({required S target, void Function()? action, TransitionKind kind, HistoryType history});
+```
+### Fields
+```dart
+  void Function()? action;
+  HistoryType history;
+  TransitionKind kind;
+  S target;
+```
+## Extension: `DefaultCompletionBlueprintX` on `DefaultCompletionBlueprint<S, E>`
+### Methods
+```dart
+  DefaultCompletionBlueprint<S, E> copyWith({S? target, ({void Function()? to})? action, TransitionKind? kind, HistoryType? history});
 ```
 ## Class: `DefaultTransitionBlueprint`
 ### Constructors
@@ -279,17 +302,17 @@
 ## Class: `JoinBlueprint`
 ### Constructors
 ```dart
-  JoinBlueprint({required S id, List<CompletionBlueprint<S, E>> transitions, CompletionBlueprint<S, E>? defaultTransition});
+  JoinBlueprint({required S id, List<CompletionBlueprint<S, E>> transitions, DefaultCompletionBlueprint<S, E>? defaultTransition});
 ```
 ### Fields
 ```dart
-  CompletionBlueprint<S, E>? defaultTransition;
+  DefaultCompletionBlueprint<S, E>? defaultTransition;
   List<CompletionBlueprint<S, E>> transitions;
 ```
 ## Extension: `JoinBlueprintX` on `JoinBlueprint<S, E>`
 ### Methods
 ```dart
-  JoinBlueprint<S, E> copyWith({S? id, List<CompletionBlueprint<S, E>>? transitions, ({CompletionBlueprint<S, E>? to})? defaultTransition});
+  JoinBlueprint<S, E> copyWith({S? id, List<CompletionBlueprint<S, E>>? transitions, ({DefaultCompletionBlueprint<S, E>? to})? defaultTransition});
 ```
 ## Class: `JoinValidationError`
 ### Constructors
@@ -366,7 +389,7 @@
 ```
 ### Methods
 ```dart
-  void onActivityError(HsmState<S, E> state, Object error, StackTrace stackTrace);
+  void onAsyncError(HsmState<S, E> state, Object error, StackTrace stackTrace);
   void onEventDeferred(HsmState<S, E> state, E event, Object? data);
   void onEventError(Machine<S, E> machine, E event, Object? data, Object error, StackTrace stackTrace);
   void onEventHandled(HsmState<S, E> state, E event, Object? data);
@@ -425,7 +448,7 @@
 ```
 ### Methods
 ```dart
-  void onActivityError(HsmState<S, E> state, Object error, StackTrace stackTrace);
+  void onAsyncError(HsmState<S, E> state, Object error, StackTrace stackTrace);
   void onEventDeferred(HsmState<S, E> state, E event, Object? data);
   void onEventError(Machine<S, E> machine, E event, Object? data, Object error, StackTrace stackTrace);
   void onEventHandled(HsmState<S, E> state, E event, Object? data);

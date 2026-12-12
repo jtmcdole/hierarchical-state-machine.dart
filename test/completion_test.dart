@@ -703,7 +703,7 @@ void main() {
                       kind: .local,
                       action: (_, _) => log.add('action:default'),
                     ),
-                    options: [
+                    transitions: [
                       .to(target: 's2', guard: (_, data) => data == 'to_s2'),
                     ],
                   ),
@@ -759,7 +759,7 @@ void main() {
                   .choice(
                     id: 'c',
                     defaultTransition: .to(target: 's2'),
-                    options: [
+                    transitions: [
                       .to(
                         target: 'parent',
                         kind: .local,

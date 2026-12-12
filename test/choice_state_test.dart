@@ -31,7 +31,7 @@ void main() {
                 target: MyState.targetD,
                 action: (e, d) => counter++,
               ),
-              options: [
+              transitions: [
                 .to(target: MyState.targetB, guard: (e, d) => (d as int) > 10),
               ],
             ),
@@ -71,9 +71,9 @@ void main() {
     });
   });
 
-  group('ChoiceBlueprint options with TransitionBlueprint.any', () {
+  group('ChoiceBlueprint transitions with TransitionBlueprint.any', () {
     Machine<MyState, MyEvent> compileAndStart(
-      List<TransitionBlueprint<MyState, MyEvent>> options, {
+      List<TransitionBlueprint<MyState, MyEvent>> transitions, {
       ActionFunction<MyEvent?, Object?>? defaultAction,
     }) {
       final blueprint = MachineBlueprint<MyState, MyEvent>(
@@ -93,7 +93,7 @@ void main() {
             .choice(
               id: .choice,
               defaultTransition: .to(target: .targetD, action: defaultAction),
-              options: options,
+              transitions: transitions,
             ),
           ],
         ),
@@ -107,7 +107,7 @@ void main() {
       'flat TransitionBlueprint.any routes guarded branches and falls back to default',
       () async {
         final actions = <String>[];
-        final options = <TransitionBlueprint<MyState, MyEvent>>[
+        final transitions = <TransitionBlueprint<MyState, MyEvent>>[
           .any([
             .to(
               target: .targetB,
@@ -123,21 +123,21 @@ void main() {
         ];
 
         final hsmB = compileAndStart(
-          options,
+          transitions,
           defaultAction: (_, _) => actions.add('D'),
         );
         await hsmB.handle(.e1, 25);
         expect(hsmB.getState(.targetB)!.isActive, isTrue);
 
         final hsmC = compileAndStart(
-          options,
+          transitions,
           defaultAction: (_, _) => actions.add('D'),
         );
         await hsmC.handle(.e1, 15);
         expect(hsmC.getState(.targetC)!.isActive, isTrue);
 
         final hsmD = compileAndStart(
-          options,
+          transitions,
           defaultAction: (_, _) => actions.add('D'),
         );
         await hsmD.handle(.e1, 5);
@@ -150,7 +150,7 @@ void main() {
     test(
       'nested TransitionBlueprint.any expands branches in declaration order',
       () async {
-        final options = <TransitionBlueprint<MyState, MyEvent>>[
+        final transitions = <TransitionBlueprint<MyState, MyEvent>>[
           .any([
             .any([
               .to(target: .targetB, guard: (_, d) => (d as int) >= 30),
@@ -160,19 +160,19 @@ void main() {
           ]),
         ];
 
-        final hsmB = compileAndStart(options);
+        final hsmB = compileAndStart(transitions);
         await hsmB.handle(.e1, 30);
         expect(hsmB.getState(.targetB)!.isActive, isTrue);
 
-        final hsmC = compileAndStart(options);
+        final hsmC = compileAndStart(transitions);
         await hsmC.handle(.e1, 20);
         expect(hsmC.getState(.targetC)!.isActive, isTrue);
 
-        final hsmE = compileAndStart(options);
+        final hsmE = compileAndStart(transitions);
         await hsmE.handle(.e1, 10);
         expect(hsmE.getState(.targetE)!.isActive, isTrue);
 
-        final hsmD = compileAndStart(options);
+        final hsmD = compileAndStart(transitions);
         await hsmD.handle(.e1, 0);
         expect(hsmD.getState(.targetD)!.isActive, isTrue);
       },
@@ -181,18 +181,18 @@ void main() {
     test(
       'unguarded fallback branch inside TransitionBlueprint.any runs before defaultTransition',
       () async {
-        final options = <TransitionBlueprint<MyState, MyEvent>>[
+        final transitions = <TransitionBlueprint<MyState, MyEvent>>[
           .any([
             .to(target: .targetB, guard: (_, d) => (d as int) > 10),
             .to(target: .targetC),
           ]),
         ];
 
-        final hsmGuarded = compileAndStart(options);
+        final hsmGuarded = compileAndStart(transitions);
         await hsmGuarded.handle(.e1, 20);
         expect(hsmGuarded.getState(.targetB)!.isActive, isTrue);
 
-        final hsmFallback = compileAndStart(options);
+        final hsmFallback = compileAndStart(transitions);
         await hsmFallback.handle(.e1, 5);
         expect(hsmFallback.getState(.targetC)!.isActive, isTrue);
       },
@@ -201,17 +201,17 @@ void main() {
     test(
       'empty TransitionBlueprint.any compiles cleanly and falls through',
       () async {
-        final options = <TransitionBlueprint<MyState, MyEvent>>[
+        final transitions = <TransitionBlueprint<MyState, MyEvent>>[
           .any([]),
           .any([.any([])]),
           .to(target: .targetB, guard: (_, d) => (d as int) > 10),
         ];
 
-        final hsmB = compileAndStart(options);
+        final hsmB = compileAndStart(transitions);
         await hsmB.handle(.e1, 20);
         expect(hsmB.getState(.targetB)!.isActive, isTrue);
 
-        final hsmD = compileAndStart(options);
+        final hsmD = compileAndStart(transitions);
         await hsmD.handle(.e1, 5);
         expect(hsmD.getState(.targetD)!.isActive, isTrue);
       },
@@ -234,7 +234,7 @@ void main() {
               .choice(
                 id: .choice,
                 defaultTransition: .to(target: .targetD),
-                options: [
+                transitions: [
                   .any([.to(target: .missing, guard: (_, _) => true)]),
                 ],
               ),
@@ -272,7 +272,7 @@ void main() {
               .choice(
                 id: .choice,
                 defaultTransition: .to(target: .targetD),
-                options: [.to(guard: (_, _) => true)],
+                transitions: [.to(guard: (_, _) => true)],
               ),
             ],
           ),
