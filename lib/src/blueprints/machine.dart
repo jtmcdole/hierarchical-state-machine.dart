@@ -476,6 +476,23 @@ final class MachineBlueprint<S, E> {
       }
     }
 
+    state.shallowHistoryDefault = _resolveHistoryDefault(
+      def.shallowHistoryDefault,
+      def.id,
+      state,
+      'shallow history default',
+      statesMap,
+      errors,
+    );
+    state.deepHistoryDefault = _resolveHistoryDefault(
+      def.deepHistoryDefault,
+      def.id,
+      state,
+      'deep history default',
+      statesMap,
+      errors,
+    );
+
     _resolveTransitions(def.id, state, def.on, statesMap, errors);
     _resolveCompletions(def.id, state, def.completion, statesMap, errors);
     _resolveAfter(def.id, state, def.after, statesMap, errors);
@@ -489,6 +506,27 @@ final class MachineBlueprint<S, E> {
         errors,
       );
     }
+  }
+
+  (BaseState<S, E>, StateFunction?)? _resolveHistoryDefault(
+    HistoryDefaultBlueprint<S, E>? defaultDef,
+    S stateId,
+    State<S, E> state,
+    String context,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors,
+  ) {
+    if (defaultDef == null) return null;
+    final target = statesMap[defaultDef.target];
+    if (target == null) {
+      errors.add(MissingStateError(defaultDef.target, stateId, context));
+      return null;
+    }
+    if (!target.isDescendantOf(state)) {
+      errors.add(InvalidInitialStateError(defaultDef.target, stateId));
+      return null;
+    }
+    return (target, defaultDef.action);
   }
 
   void _resolveParallel(

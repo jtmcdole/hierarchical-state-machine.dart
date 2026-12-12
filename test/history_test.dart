@@ -1,4 +1,5 @@
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
+import 'package:hierarchical_state_machine/plant_uml.dart';
 import 'package:test/test.dart';
 
 enum _TransitionState { root, s1, s11, s111, s112, s12, s1Final, s2 }
@@ -802,5 +803,296 @@ void main() {
         ),
       );
     });
+  });
+
+  group('Default History Transitions (PSSM §8.5.7.4)', () {
+    test(
+      'History 001-B: deepHistoryDefault fires on first visit, skipped on second',
+      () async {
+        final log = <String>[];
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'idle',
+            on: {
+              'toDeep': .to(target: 's1', history: .deep),
+              'leave': .to(target: 'idle'),
+            },
+            children: [
+              .composite(id: 'idle'),
+              .composite(
+                id: 's1',
+                entry: () => log.add('s1.enter'),
+                initial: 's11',
+                initialAction: () => log.add('s1.init'),
+                deepHistoryDefault: .to(
+                  target: 's12',
+                  action: () => log.add('s1.deepDefault'),
+                ),
+                children: [
+                  .composite(id: 's11', entry: () => log.add('s11.enter')),
+                  .composite(
+                    id: 's12',
+                    entry: () => log.add('s12.enter'),
+                    initial: 's12a',
+                    children: [
+                      .composite(
+                        id: 's12a',
+                        entry: () => log.add('s12a.enter'),
+                        on: {'move': .to(target: 's12b')},
+                      ),
+                      .composite(
+                        id: 's12b',
+                        entry: () => log.add('s12b.enter'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        // First visit via deep history takes deepHistoryDefault -> s12 -> s12a.
+        await machine.handle('toDeep');
+        expect(machine.getState('s12a')!.isActive, isTrue);
+        expect(log, ['s1.enter', 's1.deepDefault', 's12.enter', 's12a.enter']);
+
+        // Advance to s12b, leave s1, and re-enter via deep history.
+        await machine.handle('move');
+        await machine.handle('leave');
+        log.clear();
+
+        await machine.handle('toDeep');
+        expect(machine.getState('s12b')!.isActive, isTrue);
+        expect(log, ['s1.enter', 's12.enter', 's12b.enter']);
+      },
+    );
+
+    test('History 002-D: shallowHistoryDefault fires on first visit and after '
+        'FinalState clears history', () async {
+      final log = <String>[];
+      final bp = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          initial: 'idle',
+          on: {
+            'toShallow': .to(target: 's1', history: .shallow),
+            'leave': .to(target: 'idle'),
+          },
+          children: [
+            .composite(id: 'idle'),
+            .composite(
+              id: 's1',
+              entry: () => log.add('s1.enter'),
+              initial: 's11',
+              shallowHistoryDefault: .to(
+                target: 's12',
+                action: () => log.add('s1.shallowDefault'),
+              ),
+              children: [
+                .composite(
+                  id: 's11',
+                  entry: () => log.add('s11.enter'),
+                  on: {'fin': .to(target: 's1f')},
+                ),
+                .composite(
+                  id: 's12',
+                  entry: () => log.add('s12.enter'),
+                  on: {'to11': .to(target: 's11')},
+                ),
+                .finish(id: 's1f'),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final (machine, errors) = bp.compile();
+      expect(errors, isEmpty);
+      machine!.start();
+
+      // First visit: no history -> shallowHistoryDefault -> s12.
+      await machine.handle('toShallow');
+      expect(machine.getState('s12')!.isActive, isTrue);
+      expect(log, ['s1.enter', 's1.shallowDefault', 's12.enter']);
+
+      // Move to s11, leave, re-enter via shallow history -> restores s11.
+      await machine.handle('to11');
+      await machine.handle('leave');
+      log.clear();
+      await machine.handle('toShallow');
+      expect(machine.getState('s11')!.isActive, isTrue);
+      expect(log, ['s1.enter', 's11.enter']);
+
+      // Enter FinalState (clears s1 history), leave, re-enter via shallow
+      // history -> shallowHistoryDefault runs again!
+      await machine.handle('fin');
+      await machine.handle('leave');
+      log.clear();
+      await machine.handle('toShallow');
+      expect(machine.getState('s12')!.isActive, isTrue);
+      expect(log, ['s1.enter', 's1.shallowDefault', 's12.enter']);
+    });
+
+    test(
+      'supports distinct shallowHistoryDefault, deepHistoryDefault, and initial '
+      'on one composite',
+      () async {
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'idle',
+            on: {
+              'normal': .to(target: 's1'),
+              'shallow': .to(target: 's1', history: .shallow),
+              'deep': .to(target: 's1', history: .deep),
+            },
+            children: [
+              .composite(id: 'idle'),
+              .composite(
+                id: 's1',
+                initial: 'a',
+                shallowHistoryDefault: .to(target: 'b'),
+                deepHistoryDefault: .to(target: 'c'),
+                children: [
+                  .composite(id: 'a'),
+                  .composite(id: 'b'),
+                  .composite(id: 'c'),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (mNormal, e1) = bp.compile();
+        expect(e1, isEmpty);
+        mNormal!.start();
+        await mNormal.handle('normal');
+        expect(mNormal.getState('a')!.isActive, isTrue);
+
+        final (mShallow, e2) = bp.compile();
+        expect(e2, isEmpty);
+        mShallow!.start();
+        await mShallow.handle('shallow');
+        expect(mShallow.getState('b')!.isActive, isTrue);
+
+        final (mDeep, e3) = bp.compile();
+        expect(e3, isEmpty);
+        mDeep!.start();
+        await mDeep.handle('deep');
+        expect(mDeep.getState('c')!.isActive, isTrue);
+
+        // Missing matching history default falls back to initial.
+        final bpOnlyShallow = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'idle',
+            on: {'deep': .to(target: 's1', history: .deep)},
+            children: [
+              .composite(id: 'idle'),
+              .composite(
+                id: 's1',
+                initial: 'a',
+                shallowHistoryDefault: .to(target: 'b'),
+                children: [
+                  .composite(id: 'a'),
+                  .composite(id: 'b'),
+                ],
+              ),
+            ],
+          ),
+        );
+        final (mFallback, e4) = bpOnlyShallow.compile();
+        expect(e4, isEmpty);
+        mFallback!.start();
+        await mFallback.handle('deep');
+        expect(mFallback.getState('a')!.isActive, isTrue);
+      },
+    );
+
+    test('validates missing and non-descendant history default targets', () {
+      final bpMissing = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          children: [
+            .composite(
+              id: 's1',
+              shallowHistoryDefault: .to(target: 'ghost1'),
+              deepHistoryDefault: .to(target: 'ghost2'),
+            ),
+          ],
+        ),
+      );
+      final (m1, e1) = bpMissing.compile();
+      expect(m1, isNull);
+      expect(e1.whereType<MissingStateError<String>>(), hasLength(2));
+
+      final bpNonDescendant = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          children: [
+            .composite(
+              id: 's1',
+              shallowHistoryDefault: .to(target: 's1'),
+              deepHistoryDefault: .to(target: 'outside'),
+            ),
+            .composite(id: 'outside'),
+          ],
+        ),
+      );
+      final (m2, e2) = bpNonDescendant.compile();
+      expect(m2, isNull);
+      expect(e2.whereType<InvalidInitialStateError<String>>(), hasLength(2));
+    });
+
+    test(
+      'copyWith supports history defaults and PlantUmlEncoder emits [H] / [H*]',
+      () {
+        void act() {}
+        final h1 = const HistoryDefaultBlueprint<String, String>.to(
+          target: 'a',
+        ).copyWith(target: 'b', action: (to: act));
+        expect(h1.target, 'b');
+        expect(h1.action, same(act));
+        expect(h1.copyWith(action: (to: null)).action, isNull);
+
+        final h2 = const HistoryDefaultBlueprint<String, String>.to(
+          target: 'c space',
+        );
+
+        final comp =
+            CompositeBlueprint<String, String>(
+              id: 's1',
+              children: [
+                .composite(id: 'b'),
+                .composite(id: 'c space'),
+              ],
+            ).copyWith(
+              shallowHistoryDefault: (to: h1),
+              deepHistoryDefault: (to: h2),
+            );
+        expect(comp.shallowHistoryDefault, same(h1));
+        expect(comp.deepHistoryDefault, same(h2));
+        expect(
+          comp
+              .copyWith(shallowHistoryDefault: (to: null))
+              .shallowHistoryDefault,
+          isNull,
+        );
+        expect(
+          comp.copyWith(deepHistoryDefault: (to: null)).deepHistoryDefault,
+          isNull,
+        );
+
+        final uml = MachineBlueprint<String, String>(root: comp).toPlantUml();
+        expect(uml, contains('  [H] --> b : / Action()'));
+        expect(uml, contains('  [H*] --> c_space'));
+      },
+    );
   });
 }

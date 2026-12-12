@@ -25,7 +25,7 @@
 ### Constructors
 ```dart
   factory BasicBlueprint.choice({required S id, required DefaultTransitionBlueprint<S, E> defaultTransition, List<TransitionBlueprint<S, E>> options});
-  factory BasicBlueprint.composite({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, List<AfterBlueprint<S, E>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children, S? initial, void Function()? initialAction});
+  factory BasicBlueprint.composite({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, List<AfterBlueprint<S, E>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children, S? initial, void Function()? initialAction, HistoryDefaultBlueprint<S, E>? shallowHistoryDefault, HistoryDefaultBlueprint<S, E>? deepHistoryDefault});
   factory BasicBlueprint.finish({required S id});
   factory BasicBlueprint.fork({required S id, required List<ForkTransitionBlueprint<S, E>> transitions});
   BasicBlueprint({required S id});
@@ -104,13 +104,14 @@
 ## Class: `CompositeBlueprint`
 ### Constructors
 ```dart
-  CompositeBlueprint({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, List<AfterBlueprint<S, E>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children, S? initial, void Function()? initialAction});
+  CompositeBlueprint({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, List<AfterBlueprint<S, E>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children, S? initial, void Function()? initialAction, HistoryDefaultBlueprint<S, E>? shallowHistoryDefault, HistoryDefaultBlueprint<S, E>? deepHistoryDefault});
 ```
 ### Fields
 ```dart
   List<AfterBlueprint<S, E>>? after;
   List<BasicBlueprint<S, E>> children;
   List<CompletionBlueprint<S, E>>? completion;
+  HistoryDefaultBlueprint<S, E>? deepHistoryDefault;
   Set<E> defer;
   Future<void> Function(CancellationToken)? doActivity;
   void Function()? entry;
@@ -118,11 +119,12 @@
   S? initial;
   void Function()? initialAction;
   Map<E, TransitionBlueprint<S, E>>? on;
+  HistoryDefaultBlueprint<S, E>? shallowHistoryDefault;
 ```
 ## Extension: `CompositeBlueprintX` on `CompositeBlueprint<S, E>`
 ### Methods
 ```dart
-  CompositeBlueprint<S, E> copyWith({S? id, Set<E>? defer, List<BasicBlueprint<S, E>>? children, ({S? to})? initial, ({Map<E, TransitionBlueprint<S, E>>? to})? on, ({List<CompletionBlueprint<S, E>>? to})? completion, ({List<AfterBlueprint<S, E>>? to})? after, ({void Function()? to})? entry, ({Future<void> Function(CancellationToken)? to})? doActivity, ({void Function()? to})? exit, ({void Function()? to})? initialAction});
+  CompositeBlueprint<S, E> copyWith({S? id, Set<E>? defer, List<BasicBlueprint<S, E>>? children, ({S? to})? initial, ({Map<E, TransitionBlueprint<S, E>>? to})? on, ({List<CompletionBlueprint<S, E>>? to})? completion, ({List<AfterBlueprint<S, E>>? to})? after, ({void Function()? to})? entry, ({Future<void> Function(CancellationToken)? to})? doActivity, ({void Function()? to})? exit, ({void Function()? to})? initialAction, ({HistoryDefaultBlueprint<S, E>? to})? shallowHistoryDefault, ({HistoryDefaultBlueprint<S, E>? to})? deepHistoryDefault});
 ```
 ## Class: `DefaultTransitionBlueprint`
 ### Constructors
@@ -212,6 +214,22 @@
   S forkId;
 ```
 ## Typedef: `GuardFunction<E, D extends Object?> = bool Function(E, D)`
+## Class: `HistoryDefaultBlueprint`
+### Constructors
+```dart
+  HistoryDefaultBlueprint({required S target, void Function()? action});
+  HistoryDefaultBlueprint.to({required S target, void Function()? action});
+```
+### Fields
+```dart
+  void Function()? action;
+  S target;
+```
+## Extension: `HistoryDefaultBlueprintX` on `HistoryDefaultBlueprint<S, E>`
+### Methods
+```dart
+  HistoryDefaultBlueprint<S, E> copyWith({S? target, ({void Function()? to})? action});
+```
 ## Enum: `HistoryType`
 ### Values
 `none, shallow, deep`
