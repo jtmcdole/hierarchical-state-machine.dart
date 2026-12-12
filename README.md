@@ -113,37 +113,37 @@ Assume event T1 fires while s11 is the active state:
 └───────────────────────────────────────────────────────┘
 ```
 
-Exit callbacks run bottom-up, the transition action runs in between, and entry callbacks run top-down. See [Core concepts](docs/concepts.md#exact-order-of-execution) for the full sequence diagram and rules.
+Exit callbacks run bottom-up, the transition action runs in between, and entry callbacks run top-down. See [Core concepts](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/concepts.md#exact-order-of-execution) for the full sequence diagram and rules.
 
 ## Feature tour
 
 | Feature | What it does | Learn more |
 | --- | --- | --- |
-| Composite states & bubbling | Nest states so parents handle shared events and transitions stay small. | [Core concepts](docs/concepts.md) |
-| Local, external, and internal transitions | Control whether a transition restarts the enclosing state or runs in place. | [Core concepts](docs/concepts.md) |
-| Blueprint reuse (`copyWith`, `replaceState`) | Derive new workflows from an immutable base blueprint. | [Core concepts](docs/concepts.md) |
-| Parallel regions | Run multiple sub-states at the same time with 2-phase conflict resolution and completion. | [Advanced states](docs/advanced-states.md) |
-| Cancelable `doActivity` | Bind async background work to state lifetime with automatic `CancellationToken` cleanup. | [Advanced states](docs/advanced-states.md) |
-| Relative timers (`after`) | Fire `fake_async`-friendly timeout transitions grouped per duration and cancelled on exit. | [Advanced states](docs/advanced-states.md) |
-| Shallow and deep history | Return to a composite state where you left off, with optional default history transitions. | [Advanced states](docs/advanced-states.md) |
-| Choice, Junction, Fork, Join, Final, and Terminate | Branch dynamically or statically, enter or synchronize orthogonal regions, or halt execution. | [Advanced states](docs/advanced-states.md) |
-| Event deferral | Pause events in states that cannot handle them yet and replay them on exit. | [Advanced states](docs/advanced-states.md) |
-| JSON serialization | Snapshot a settled machine with a blueprint fingerprint and restore it later. | [Serialization](docs/serialization.md) |
-| PlantUML export | Generate PlantUML statechart diagrams directly from any `MachineBlueprint`. | [PlantUML export](docs/plantuml.md) |
+| Composite states & bubbling | Nest states so parents handle shared events and transitions stay small. | [Core concepts](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/concepts.md) |
+| Local, external, and internal transitions | Control whether a transition restarts the enclosing state or runs in place. | [Core concepts](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/concepts.md) |
+| Blueprint reuse (`copyWith`, `replaceState`) | Derive new workflows from an immutable base blueprint. | [Core concepts](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/concepts.md) |
+| Parallel regions | Run multiple sub-states at the same time with 2-phase conflict resolution and completion. | [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md) |
+| Cancelable `doActivity` | Bind async background work to state lifetime with automatic `CancellationToken` cleanup. | [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md) |
+| Relative timers (`after`) | Fire `fake_async`-friendly timeout transitions grouped per duration and cancelled on exit. | [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md) |
+| Shallow and deep history | Return to a composite state where you left off, with optional default history transitions. | [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md) |
+| Choice, Junction, Fork, Join, Final, and Terminate | Branch dynamically or statically, enter or synchronize orthogonal regions, or halt execution. | [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md) |
+| Event deferral | Pause events in states that cannot handle them yet and replay them on exit. | [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md) |
+| JSON serialization | Snapshot a settled machine with a blueprint fingerprint and restore it later. | [Serialization](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/serialization.md) |
+| PlantUML export | Generate PlantUML statechart diagrams directly from any `MachineBlueprint`. | [PlantUML export](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/plantuml.md) |
 
 ## Examples
 
 Runnable programs live in the `example/` directory:
 
-- [example/main.dart](example/main.dart) combines composite states, choice branching, parallel regions, history, forks, termination, and PlantUML export.
-- [example/keyboard.dart](example/keyboard.dart) models independent Caps Lock and Num Lock keys with a parallel state.
-- [example/copy_with.dart](example/copy_with.dart) extends a staging CI/CD blueprint into a production blueprint with `copyWith` and `replaceState`.
+- [example/main.dart](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/example/main.dart) combines composite states, choice branching, parallel regions, history, forks, termination, and PlantUML export.
+- [example/keyboard.dart](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/example/keyboard.dart) models independent Caps Lock and Num Lock keys with a parallel state.
+- [example/copy_with.dart](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/example/copy_with.dart) extends a staging CI/CD blueprint into a production blueprint with `copyWith` and `replaceState`.
 
 ## Documentation
 
-- [Core concepts](docs/concepts.md): blueprints, compilation, event bubbling, transition kinds, execution order, queues, observers, and blueprint reuse.
-- [Advanced states](docs/advanced-states.md): parallel regions, completion transitions, `doActivity`, `after` timers, shallow and deep history defaults, `Choice`, `Junction`, `Fork`, `Join`, `Terminate`, and event deferral.
-- [Serialization](docs/serialization.md): saving snapshots to JSON, restoring with factories, and validating blueprint fingerprints.
-- [PlantUML export](docs/plantuml.md): turning blueprints into PlantUML diagrams with `plant_uml.dart`.
-- [Migrating from 2.x](docs/migration.md): compile-time API changes and runtime behavior updates for 3.0.0.
+- [Core concepts](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/concepts.md): blueprints, compilation, event bubbling, transition kinds, execution order, queues, observers, and blueprint reuse.
+- [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md): parallel regions, completion transitions, `doActivity`, `after` timers, shallow and deep history defaults, `Choice`, `Junction`, `Fork`, `Join`, `Terminate`, and event deferral.
+- [Serialization](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/serialization.md): saving snapshots to JSON, restoring with factories, and validating blueprint fingerprints.
+- [PlantUML export](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/plantuml.md): turning blueprints into PlantUML diagrams with `plant_uml.dart`.
+- [Migrating from 2.x](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/migration.md): compile-time API changes and runtime behavior updates for 3.0.0.
 - [API Reference on pub.dev](https://pub.dev/documentation/hierarchical_state_machine/latest/): complete DartDoc for every public class and method.
