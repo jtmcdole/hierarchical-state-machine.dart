@@ -38,6 +38,7 @@ final class PlantUmlEncoder<S, E> {
     // separators (`--` / `||`) when fork transitions target states across
     // orthogonal regions.
     final hasForks = _containsFork(blueprint.root);
+    final aliases = _StateAliases<S>(blueprint.root);
 
     final buffer = StringBuffer();
     buffer.writeln('@startuml');
@@ -54,18 +55,21 @@ final class PlantUmlEncoder<S, E> {
       buffer.writeln('skinparam $param');
     }
 
-    // Pass 2: Recursively emit state declarations, nested regions, initial
-    // pointers, and internal state details (entry/exit, internal transitions,
-    // internal completions, deferrals).
-    _encodeState(blueprint.root, buffer, 0, hasForks: hasForks);
+    // Pass 2: Recursively emit state declarations, nested regions, internal
+    // state details, and initial pointers (after child blocks).
+    _encodeState(blueprint.root, buffer, 0, aliases, hasForks: hasForks);
 
     // Pass 3: Recursively emit all external transition arrows after every
     // state block has been declared.
-    _encodeTransitions(blueprint.root, buffer);
+    _encodeTransitions(blueprint.root, buffer, aliases);
 
     buffer.writeln('@enduml');
     return '$buffer';
   }
+
+  String _formatStateId(S id, _StateAliases<S> aliases) => aliases.aliasFor(id);
+
+  String _stateHeader(S id, _StateAliases<S> aliases) => aliases.headerFor(id);
 
   bool _containsFork(BasicBlueprint<S, E> blueprint) => switch (blueprint) {
     ForkBlueprint<S, E>() => true,
@@ -79,24 +83,32 @@ final class PlantUmlEncoder<S, E> {
   void _encodeState(
     BasicBlueprint<S, E> definition,
     StringBuffer buffer,
-    int indent, {
+    int indent,
+    _StateAliases<S> aliases, {
     required bool hasForks,
   }) {
     final spaces = '  ' * indent;
 
     switch (definition) {
       case ChoiceBlueprint<S, E>():
-        buffer.writeln('${spaces}state ${definition.id} <<choice>>');
+        buffer.writeln(
+          '${spaces}state ${_stateHeader(definition.id, aliases)} <<choice>>',
+        );
       case ForkBlueprint<S, E>():
-        buffer.writeln('${spaces}state ${definition.id} <<fork>>');
+        buffer.writeln(
+          '${spaces}state ${_stateHeader(definition.id, aliases)} <<fork>>',
+        );
       case FinalBlueprint<S, E>() || TerminateBlueprint<S, E>():
-        buffer.writeln('${spaces}state ${definition.id} <<end>>');
+        buffer.writeln(
+          '${spaces}state ${_stateHeader(definition.id, aliases)} <<end>>',
+        );
       case ParallelBlueprint<S, E>():
         _encodeParallelState(
           definition,
           buffer,
           indent,
           spaces,
+          aliases,
           hasForks: hasForks,
         );
       case CompositeBlueprint<S, E>():
@@ -105,6 +117,7 @@ final class PlantUmlEncoder<S, E> {
           buffer,
           indent,
           spaces,
+          aliases,
           hasForks: hasForks,
         );
     }
@@ -114,10 +127,11 @@ final class PlantUmlEncoder<S, E> {
     ParallelBlueprint<S, E> definition,
     StringBuffer buffer,
     int indent,
-    String spaces, {
+    String spaces,
+    _StateAliases<S> aliases, {
     required bool hasForks,
   }) {
-    buffer.writeln('${spaces}state ${definition.id} {');
+    buffer.writeln('${spaces}state ${_stateHeader(definition.id, aliases)} {');
     _encodeStateDetails(
       id: definition.id,
       entry: definition.entry,
@@ -127,6 +141,7 @@ final class PlantUmlEncoder<S, E> {
       defer: const {},
       buffer: buffer,
       indent: indent + 1,
+      aliases: aliases,
     );
     for (var i = 0; i < definition.children.length; i++) {
       // Omit region separators when the blueprint contains a fork so PlantUML
@@ -138,6 +153,7 @@ final class PlantUmlEncoder<S, E> {
         definition.children[i],
         buffer,
         indent + 1,
+        aliases,
         hasForks: hasForks,
       );
     }
@@ -148,10 +164,11 @@ final class PlantUmlEncoder<S, E> {
     CompositeBlueprint<S, E> definition,
     StringBuffer buffer,
     int indent,
-    String spaces, {
+    String spaces,
+    _StateAliases<S> aliases, {
     required bool hasForks,
   }) {
-    buffer.writeln('${spaces}state ${definition.id} {');
+    buffer.writeln('${spaces}state ${_stateHeader(definition.id, aliases)} {');
     _encodeStateDetails(
       id: definition.id,
       entry: definition.entry,
@@ -161,16 +178,17 @@ final class PlantUmlEncoder<S, E> {
       defer: definition.defer,
       buffer: buffer,
       indent: indent + 1,
+      aliases: aliases,
     );
-    if (definition.initial != null) {
-      buffer.write('$spaces  [*] --> ${definition.initial}');
+    for (final child in definition.children) {
+      _encodeState(child, buffer, indent + 1, aliases, hasForks: hasForks);
+    }
+    if (definition.initial case final initialId?) {
+      buffer.write('$spaces  [*] --> ${_formatStateId(initialId, aliases)}');
       if (definition.initialAction != null) {
         buffer.write(' : / Action()');
       }
       buffer.writeln();
-    }
-    for (final child in definition.children) {
-      _encodeState(child, buffer, indent + 1, hasForks: hasForks);
     }
     buffer.writeln('$spaces}');
   }
@@ -184,23 +202,25 @@ final class PlantUmlEncoder<S, E> {
     required Set<E> defer,
     required StringBuffer buffer,
     required int indent,
+    required _StateAliases<S> aliases,
   }) {
     final spaces = '  ' * indent;
+    final stateId = _formatStateId(id, aliases);
 
     if (entry != null) {
-      buffer.writeln('$spaces$id : onEnter: Action()');
+      buffer.writeln('$spaces$stateId : onEnter: Action()');
     }
     if (exit != null) {
-      buffer.writeln('$spaces$id : onExit: Action()');
+      buffer.writeln('$spaces$stateId : onExit: Action()');
     }
 
     // Render targetless event handlers and completions inside the state body;
     // transitions with a target are emitted as arrows in Pass 3.
-    _encodeInternalTransitions(id, on, buffer, spaces);
-    _encodeInternalCompletions(id, completion, buffer, spaces);
+    _encodeInternalTransitions(stateId, on, buffer, spaces);
+    _encodeInternalCompletions(stateId, completion, buffer, spaces);
 
     if (defer.isNotEmpty) {
-      buffer.write('$spaces$id : defer:');
+      buffer.write('$spaces$stateId : defer:');
       for (final event in defer) {
         buffer.write('\\l  $event,');
       }
@@ -209,7 +229,7 @@ final class PlantUmlEncoder<S, E> {
   }
 
   void _encodeInternalTransitions(
-    S id,
+    String stateId,
     Map<E, TransitionBlueprint<S, E>>? on,
     StringBuffer buffer,
     String spaces,
@@ -222,7 +242,7 @@ final class PlantUmlEncoder<S, E> {
           _writeInternalTransition(
             buffer,
             spaces,
-            id,
+            stateId,
             eventLabel: '$event',
             hasGuard: branch.guard != null,
             hasAction: branch.action != null,
@@ -233,7 +253,7 @@ final class PlantUmlEncoder<S, E> {
   }
 
   void _encodeInternalCompletions(
-    S id,
+    String stateId,
     List<CompletionBlueprint<S, E>>? completions,
     StringBuffer buffer,
     String spaces,
@@ -245,7 +265,7 @@ final class PlantUmlEncoder<S, E> {
         _writeInternalTransition(
           buffer,
           spaces,
-          id,
+          stateId,
           hasGuard: comp.guard != null,
           hasAction: comp.action != null,
         );
@@ -256,7 +276,7 @@ final class PlantUmlEncoder<S, E> {
   void _writeInternalTransition(
     StringBuffer buffer,
     String spaces,
-    S id, {
+    String stateId, {
     String? eventLabel,
     bool hasGuard = false,
     bool hasAction = false,
@@ -269,26 +289,28 @@ final class PlantUmlEncoder<S, E> {
 
     if (eventLabel != null) {
       final suffix = details.isEmpty ? '' : ' $details';
-      buffer.writeln('$spaces$id : $eventLabel:$suffix');
+      buffer.writeln('$spaces$stateId : $eventLabel:$suffix');
     } else if (details.isNotEmpty) {
-      buffer.writeln('$spaces$id : $details');
+      buffer.writeln('$spaces$stateId : $details');
     } else {
-      buffer.writeln('$spaces$id : completion');
+      buffer.writeln('$spaces$stateId : completion');
     }
   }
 
   void _encodeTransitions(
     BasicBlueprint<S, E> definition,
     StringBuffer buffer,
+    _StateAliases<S> aliases,
   ) {
     switch (definition) {
       case ChoiceBlueprint<S, E>():
-        _encodeChoiceTransitions(definition, buffer);
+        _encodeChoiceTransitions(definition, buffer, aliases);
       case ForkBlueprint<S, E>():
         for (final trans in definition.transitions) {
           _writeTransition(
             buffer,
             definition.id,
+            aliases,
             target: trans.target,
             history: trans.history,
             hasAction: trans.action != null,
@@ -301,6 +323,7 @@ final class PlantUmlEncoder<S, E> {
           definition.completion,
           definition.children,
           buffer,
+          aliases,
         );
       case ParallelBlueprint<S, E>():
         _encodeStateTransitions(
@@ -309,6 +332,7 @@ final class PlantUmlEncoder<S, E> {
           definition.completion,
           definition.children,
           buffer,
+          aliases,
         );
       case FinalBlueprint<S, E>() || TerminateBlueprint<S, E>():
         break;
@@ -318,6 +342,7 @@ final class PlantUmlEncoder<S, E> {
   void _encodeChoiceTransitions(
     ChoiceBlueprint<S, E> definition,
     StringBuffer buffer,
+    _StateAliases<S> aliases,
   ) {
     // Emit the fallback default branch labeled `[else]`, then expand each
     // guarded option (including any nested TransitionBlueprint.any branches).
@@ -325,6 +350,7 @@ final class PlantUmlEncoder<S, E> {
     _writeTransition(
       buffer,
       definition.id,
+      aliases,
       target: def.target,
       history: def.history,
       hasAction: def.action != null,
@@ -336,6 +362,7 @@ final class PlantUmlEncoder<S, E> {
         _writeTransition(
           buffer,
           definition.id,
+          aliases,
           target: branch.target,
           history: branch.history,
           hasGuard: branch.guard != null,
@@ -351,6 +378,7 @@ final class PlantUmlEncoder<S, E> {
     List<CompletionBlueprint<S, E>>? completion,
     List<BasicBlueprint<S, E>> children,
     StringBuffer buffer,
+    _StateAliases<S> aliases,
   ) {
     // Expand event handlers (including TransitionBlueprint.any multi-branches)
     // and external completion transitions, then recurse into child states.
@@ -360,6 +388,7 @@ final class PlantUmlEncoder<S, E> {
           _writeTransition(
             buffer,
             id,
+            aliases,
             target: branch.target,
             history: branch.history,
             hasGuard: branch.guard != null,
@@ -375,6 +404,7 @@ final class PlantUmlEncoder<S, E> {
         _writeTransition(
           buffer,
           id,
+          aliases,
           target: comp.target,
           history: comp.history,
           hasGuard: comp.guard != null,
@@ -384,13 +414,14 @@ final class PlantUmlEncoder<S, E> {
     }
 
     for (final child in children) {
-      _encodeTransitions(child, buffer);
+      _encodeTransitions(child, buffer, aliases);
     }
   }
 
   void _writeTransition(
     StringBuffer buffer,
-    S sourceId, {
+    S sourceId,
+    _StateAliases<S> aliases, {
     required S? target,
     HistoryType history = .none,
     bool hasGuard = false,
@@ -406,7 +437,9 @@ final class PlantUmlEncoder<S, E> {
       .none => '',
     };
 
-    buffer.write('$sourceId --> $target$historySuffix');
+    final from = _formatStateId(sourceId, aliases);
+    final to = _formatStateId(target, aliases);
+    buffer.write('$from --> $to$historySuffix');
 
     final labelParts = <String>[
       if (isDefault) '[else]',
@@ -436,5 +469,92 @@ extension PlantUmlExtension<S, E> on MachineBlueprint<S, E> {
       skinparams: skinparams,
       parallelSeparator: parallelSeparator,
     ).encode(this);
+  }
+}
+
+final class _StateAliases<S> {
+  // matches bare plantuml identifiers (letters, digits, underscores, leading non-digit)
+  static final _identifierPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
+  // matches runs of characters outside plantuml bare identifier syntax
+  static final _nonIdentifierPattern = RegExp(r'[^A-Za-z0-9_]+');
+  // matches leading or trailing underscores after sanitization
+  static final _edgeUnderscores = RegExp(r'^_+|_+$');
+  // matches a leading ascii digit
+  static final _leadingDigit = RegExp(r'^[0-9]');
+
+  final Map<S, String> _aliases = {};
+  final Set<String> _usedAliases = {};
+
+  _StateAliases(BasicBlueprint<S, Object?> root) {
+    final nonIdentifiers = <S>[];
+    _collectIds(root, nonIdentifiers);
+    for (final id in nonIdentifiers) {
+      aliasFor(id);
+    }
+  }
+
+  void _collectIds(BasicBlueprint<S, Object?> node, List<S> nonIdentifiers) {
+    final raw = '${node.id}';
+    if (_identifierPattern.hasMatch(raw)) {
+      _aliases.putIfAbsent(node.id, () {
+        _usedAliases.add(raw);
+        return raw;
+      });
+    } else {
+      nonIdentifiers.add(node.id);
+    }
+
+    final children = switch (node) {
+      CompositeBlueprint<S, Object?>(:final children) ||
+      ParallelBlueprint<S, Object?>(:final children) => children,
+      ChoiceBlueprint<S, Object?>() ||
+      ForkBlueprint<S, Object?>() ||
+      FinalBlueprint<S, Object?>() ||
+      TerminateBlueprint<S, Object?>() => null,
+    };
+    if (children == null) return;
+    for (final child in children) {
+      _collectIds(child, nonIdentifiers);
+    }
+  }
+
+  String aliasFor(S id) {
+    if (_aliases[id] case final existing?) return existing;
+    final raw = '$id';
+    if (_identifierPattern.hasMatch(raw) && !_usedAliases.contains(raw)) {
+      _usedAliases.add(raw);
+      return _aliases[id] = raw;
+    }
+
+    final base = _sanitize(raw);
+    var candidate = base;
+    var suffix = 2;
+    while (!_usedAliases.add(candidate)) {
+      candidate = '${base}_$suffix';
+      suffix++;
+    }
+    return _aliases[id] = candidate;
+  }
+
+  String headerFor(S id) {
+    final raw = '$id';
+    final alias = aliasFor(id);
+    if (alias == raw) return raw;
+    final escaped = raw
+        .replaceAll(r'\', r'\\')
+        .replaceAll('"', r'\"')
+        .replaceAll('\n', r'\n');
+    return '"$escaped" as $alias';
+  }
+
+  String _sanitize(String raw) {
+    var cleaned = raw
+        .replaceAll(_nonIdentifierPattern, '_')
+        .replaceAll(_edgeUnderscores, '');
+    if (cleaned.isEmpty) return 'state';
+    if (_leadingDigit.hasMatch(cleaned)) {
+      cleaned = 's_$cleaned';
+    }
+    return cleaned;
   }
 }
