@@ -239,7 +239,7 @@ Both `ChoiceBlueprint` (`.choice(...)`) and `JunctionBlueprint` (`.junction(...)
 | Evaluation model | Dynamic ("leap, then decide") | Static ("look before you leap") |
 | When outgoing guards run | After source state exits and incoming `action` runs | Before source state exits or any `action` runs |
 | Sees incoming `action` side effects | Yes | No |
-| When all guards return `false` | Runs required `defaultTransition`; throws `StateError` without falling back to `defaultTransition` if a matched guarded branch or `defaultTransition` hits a dead-end `JunctionBlueprint` (or composite with an initial junction) | Disables the whole transition (unless `defaultTransition` is set); source stays active and external events can bubble up |
+| When all guards return `false` | Runs required `defaultTransition`; if a matched guarded branch dead-ends on a `JunctionBlueprint` (or composite with an initial junction), later guarded branches still run, and `StateError` is thrown without falling back to `defaultTransition` only if no later guarded branch resolves (or if `defaultTransition` itself dead-ends) | Disables the whole transition (unless `defaultTransition` is set); source stays active and external events can bubble up |
 | `defaultTransition` | Required | Optional (`[else]` fallback) |
 | Chained routing | Commits one hop at a time | Backtracks across chained junctions and target `initial` junctions before committing |
 | Best fit | Incoming action computes the value you branch on | Reusable fan-in routers shared by multiple states, guarded composite `initial` entry, all-or-nothing chained checks |

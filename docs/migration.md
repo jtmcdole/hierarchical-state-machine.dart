@@ -7,8 +7,9 @@ Version 3.0.0 locks down the blueprint type hierarchy and aligns orthogonal disp
 - `BasicBlueprint` is now `sealed`, and concrete blueprint, runtime, error, and serializer classes are `final`. Exhaustive switches over `BasicBlueprint` must handle `JunctionBlueprint` and `JoinBlueprint`.
 - `ParallelBlueprint` extends `BasicBlueprint` directly instead of `CompositeBlueprint`, removing the unused `initial` and `initialAction` fields.
 - `ChoiceBlueprint.options` (along with the matching `BasicBlueprint.choice` and `ChoiceBlueprintX.copyWith` parameters) was renamed to `transitions`.
+- `CompletionBlueprint<S>` and `CompletionBlueprintX<S>` dropped their unused `E` type parameter.
 - `TransitionError.targetId` is now nullable (`S?`).
-- `blueprint.compile()` now rejects empty or non-region `ParallelBlueprint` children (`InvalidRegionError`) and forks inside their target parallel state (`ForkValidationError`). It also rejects direct cross-region transitions, orphaned `CompositeBlueprint.initialAction` without `initial`, and pseudostate cycles (`TransitionError`).
+- `blueprint.compile()` now rejects empty or non-region `ParallelBlueprint` children (`InvalidRegionError`) and forks inside their target parallel state (`ForkValidationError`). It also rejects direct cross-region transitions and orphaned `CompositeBlueprint.initialAction` without `initial` (`TransitionError`), plus pseudostate cycles (`TransitionError`, `ForkValidationError`, or `JoinValidationError`).
 - `MachineObserver` adds `onAsyncError` (which affects classes using `implements MachineObserver`) and removes `onEventDropped`. `UnknownDefinitionTypeError` was removed.
 - `ValidationError` adds `InvalidRegionError` and `JoinValidationError`.
 - `StateType` adds `junction` and `join`, and `StateTypeExtension<S, E>` is parameterized on `HsmState<S, E>`.
