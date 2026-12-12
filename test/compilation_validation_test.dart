@@ -1118,4 +1118,370 @@ void main() {
       );
     });
   });
+
+  group('Compiler regressions (H2, M6, A8)', () {
+    test('duplicate ForkBlueprint IDs return DuplicateStateIdError without '
+        'LateInitializationError', () {
+      final blueprint = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          children: [
+            .parallel(
+              id: 'p',
+              children: [
+                .composite(id: 'r1'),
+                .composite(id: 'r2'),
+              ],
+            ),
+            .fork(
+              id: 'dup_fork',
+              transitions: [
+                .to(target: 'r1'),
+                .to(target: 'r2'),
+              ],
+            ),
+            .fork(
+              id: 'dup_fork',
+              transitions: [
+                .to(target: 'r1'),
+                .to(target: 'r2'),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final (machine, errors) = blueprint.compile();
+      expect(machine, isNull);
+      expect(
+        errors,
+        contains(
+          isA<DuplicateStateIdError<String>>().having(
+            (e) => e.id,
+            'id',
+            'dup_fork',
+          ),
+        ),
+      );
+      expect(errors, hasLength(1));
+    });
+
+    test(
+      'reusing the same ForkBlueprint instance twice returns DuplicateStateIdError',
+      () {
+        final sharedFork = ForkBlueprint<String, String>(
+          id: 'shared_fork',
+          transitions: [
+            .to(target: 'r1'),
+            .to(target: 'r2'),
+          ],
+        );
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            children: [
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(id: 'r1'),
+                  .composite(id: 'r2'),
+                ],
+              ),
+              sharedFork,
+              sharedFork,
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(machine, isNull);
+        expect(errors, hasLength(1));
+        expect(
+          errors.single,
+          isA<DuplicateStateIdError<String>>().having(
+            (e) => e.id,
+            'id',
+            'shared_fork',
+          ),
+        );
+      },
+    );
+
+    test('rejects direct ChoiceBlueprint self-cycle with TransitionError', () {
+      final blueprint = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          initial: 'c1',
+          children: [
+            .choice(
+              id: 'c1',
+              defaultTransition: .to(target: 'c1'),
+            ),
+          ],
+        ),
+      );
+
+      final (machine, errors) = blueprint.compile();
+      expect(machine, isNull);
+      expect(
+        errors,
+        contains(
+          isA<TransitionError<String>>()
+              .having((e) => e.baseId, 'baseId', 'c1')
+              .having((e) => e.targetId, 'targetId', 'c1')
+              .having((e) => e.details, 'details', contains('cycle')),
+        ),
+      );
+    });
+
+    test('rejects multi-hop ChoiceBlueprint cycle with TransitionError', () {
+      final blueprint = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          initial: 's1',
+          children: [
+            .composite(
+              id: 's1',
+              on: {'go': .to(target: 'c1')},
+            ),
+            .choice(
+              id: 'c1',
+              defaultTransition: .to(target: 's1'),
+              options: [.to(target: 'c2', guard: (_, _) => true)],
+            ),
+            .choice(
+              id: 'c2',
+              defaultTransition: .to(target: 'c1'),
+            ),
+          ],
+        ),
+      );
+
+      final (machine, errors) = blueprint.compile();
+      expect(machine, isNull);
+      expect(
+        errors,
+        contains(
+          isA<TransitionError<String>>()
+              .having((e) => e.baseId, 'baseId', 'c2')
+              .having((e) => e.targetId, 'targetId', 'c1')
+              .having((e) => e.details, 'details', contains('cycle')),
+        ),
+      );
+    });
+
+    test('rejects direct and multi-hop ForkBlueprint cycles', () {
+      final directFork = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          children: [
+            .parallel(
+              id: 'p',
+              children: [
+                .composite(
+                  id: 'r1',
+                  children: [
+                    .fork(
+                      id: 'f1',
+                      transitions: [
+                        .to(target: 'f1'),
+                        .to(target: 'r2'),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: 'r2'),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final (directMachine, directErrors) = directFork.compile();
+      expect(directMachine, isNull);
+      expect(
+        directErrors,
+        contains(
+          isA<ForkValidationError<String>>()
+              .having((e) => e.forkId, 'forkId', 'f1')
+              .having((e) => e.details, 'details', contains('cycle')),
+        ),
+      );
+
+      final multiHopFork = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          children: [
+            .parallel(
+              id: 'p',
+              children: [
+                .composite(
+                  id: 'r1',
+                  children: [
+                    .choice(
+                      id: 'c1',
+                      defaultTransition: .to(target: 'f1'),
+                    ),
+                  ],
+                ),
+                .composite(id: 'r2'),
+              ],
+            ),
+            .fork(
+              id: 'f1',
+              transitions: [
+                .to(target: 'c1'),
+                .to(target: 'r2'),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final (multiMachine, multiErrors) = multiHopFork.compile();
+      expect(multiMachine, isNull);
+      expect(
+        multiErrors,
+        contains(
+          isA<ValidationError>().having(
+            (e) => e.message,
+            'message',
+            contains('cycle'),
+          ),
+        ),
+      );
+    });
+
+    test('allows acyclic diamond ChoiceBlueprint DAG', () {
+      final blueprint = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          initial: 's1',
+          children: [
+            .composite(
+              id: 's1',
+              on: {'go': .to(target: 'c1')},
+            ),
+            .composite(id: 's2'),
+            .choice(
+              id: 'c1',
+              defaultTransition: .to(target: 'c3'),
+              options: [.to(target: 'c2', guard: (_, _) => true)],
+            ),
+            .choice(
+              id: 'c2',
+              defaultTransition: .to(target: 'c4'),
+            ),
+            .choice(
+              id: 'c3',
+              defaultTransition: .to(target: 'c4'),
+            ),
+            .choice(
+              id: 'c4',
+              defaultTransition: .to(target: 's2'),
+            ),
+          ],
+        ),
+      );
+
+      final (machine, errors) = blueprint.compile();
+      expect(errors, isEmpty);
+      expect(machine, isNotNull);
+    });
+
+    test(
+      'normalizes TransitionKind to external for self and sibling transitions '
+      'while preserving local for ancestor-descendant transitions',
+      () async {
+        final transitions = <String>[];
+        final observer = _KindRecordingObserver(transitions);
+
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'a',
+            children: [
+              .composite(
+                id: 'a',
+                initial: 'a1',
+                on: {
+                  'self': .to(target: 'a'),
+                  'sibling': .to(target: 'b'),
+                  'down': .to(target: 'a2'),
+                  'choose': .to(target: 'c'),
+                },
+                children: [
+                  .composite(
+                    id: 'a1',
+                    on: {'up': .to(target: 'a')},
+                  ),
+                  .composite(id: 'a2'),
+                  .choice(
+                    id: 'c',
+                    defaultTransition: .to(target: 'b'),
+                    options: [
+                      .to(target: 'a', guard: (_, d) => d == 'to_parent'),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(id: 'b'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile(observer: observer);
+        expect(errors, isEmpty);
+        machine!.start();
+
+        transitions.clear();
+        await machine.handle('self');
+        expect(transitions, contains('a->a:external'));
+
+        transitions.clear();
+        await machine.handle('down');
+        expect(transitions, ['a->a2:local']);
+
+        transitions.clear();
+        await machine.handle('self');
+        transitions.clear();
+        await machine.handle('up');
+        expect(transitions, contains('a1->a:local'));
+
+        transitions.clear();
+        await machine.handle('choose', 'to_parent');
+        expect(transitions, contains('a->c:local'));
+        expect(transitions, contains('c->a:local'));
+
+        transitions.clear();
+        await machine.handle('choose');
+        expect(transitions, contains('c->b:external'));
+
+        transitions.clear();
+        // Reset to a via fresh machine to verify direct sibling transition
+        final (m2, e2) = blueprint.compile(observer: observer);
+        expect(e2, isEmpty);
+        m2!.start();
+        transitions.clear();
+        await m2.handle('sibling');
+        expect(transitions, ['a->b:external']);
+      },
+    );
+  });
+}
+
+final class _KindRecordingObserver extends MachineObserver<String, String> {
+  final List<String> transitions;
+  _KindRecordingObserver(this.transitions);
+
+  @override
+  void onTransition(
+    HsmState<String, String> source,
+    HsmState<String, String> target,
+    String? event,
+    Object? data,
+    TransitionKind kind,
+  ) {
+    transitions.add('${source.id}->${target.id}:${kind.name}');
+  }
 }

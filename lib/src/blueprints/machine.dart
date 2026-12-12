@@ -21,6 +21,7 @@ final class MachineBlueprint<S, E> {
   }) {
     final errors = <ValidationError>[];
     final statesMap = <S, BaseState<S, E>>{};
+    final defToState = Map<BasicBlueprint<S, E>, BaseState<S, E>>.identity();
 
     final machine = Machine<S, E>._uninitialized(
       name: name ?? '',
@@ -29,15 +30,24 @@ final class MachineBlueprint<S, E> {
     );
 
     // Pass 1: Create all state objects and build the tree structure.
-    final runtimeRoot = _createState(root, null, machine, statesMap, errors);
+    final runtimeRoot = _createState(
+      root,
+      null,
+      machine,
+      statesMap,
+      defToState,
+      errors,
+    );
 
     if (runtimeRoot is! State<S, E>) {
       errors.add(InvalidRootError());
       return (null, errors);
     }
 
-    // Pass 2: Resolve transition targets and initial states.
-    _resolveHierarchy(root, statesMap, errors);
+    // Pass 2: Resolve transition targets, initial states, and pseudostate cycles.
+    final resolvedStates = Set<BaseState<S, E>>.identity();
+    _resolveHierarchy(root, statesMap, defToState, resolvedStates, errors);
+    _detectPseudostateCycles(defToState, errors);
 
     if (errors.isNotEmpty) {
       return (null, errors);
@@ -49,8 +59,10 @@ final class MachineBlueprint<S, E> {
   }
 
   BaseState<S, E> _recordState(
+    BasicBlueprint<S, E> def,
     BaseState<S, E> newState,
     Map<S, BaseState<S, E>> statesMap,
+    Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     List<ValidationError> errors,
   ) {
     final oldState = statesMap[newState.id];
@@ -58,6 +70,7 @@ final class MachineBlueprint<S, E> {
       errors.add(DuplicateStateIdError(newState.id));
     } else {
       statesMap[newState.id] = newState;
+      defToState[def] = newState;
     }
     return newState;
   }
@@ -67,6 +80,7 @@ final class MachineBlueprint<S, E> {
     State<S, E>? parent,
     Machine<S, E> hsm,
     Map<S, BaseState<S, E>> statesMap,
+    Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     List<ValidationError> errors,
   ) {
     final BaseState<S, E> state;
@@ -81,7 +95,7 @@ final class MachineBlueprint<S, E> {
           onExit: def.exit,
         );
         // record state before visiting the children.
-        _recordState(parallel, statesMap, errors);
+        _recordState(def, parallel, statesMap, defToState, errors);
         if (def.children.isEmpty) {
           errors.add(InvalidRegionError<S>(null, def.id));
         }
@@ -94,7 +108,7 @@ final class MachineBlueprint<S, E> {
             errors.add(InvalidRegionError(childDef.id, def.id));
             continue;
           }
-          _createState(childDef, parallel, hsm, statesMap, errors);
+          _createState(childDef, parallel, hsm, statesMap, defToState, errors);
         }
       case CompositeBlueprint<S, E>():
         final composite = state = State<S, E>(
@@ -108,23 +122,23 @@ final class MachineBlueprint<S, E> {
           composite.addDeferral(event);
         }
         // record state before visiting the children.
-        _recordState(composite, statesMap, errors);
+        _recordState(def, composite, statesMap, defToState, errors);
         for (final childDef in def.children) {
-          _createState(childDef, composite, hsm, statesMap, errors);
+          _createState(childDef, composite, hsm, statesMap, defToState, errors);
         }
       case FinalBlueprint<S, E>():
         state = FinalState<S, E>(def.id, hsm, parent: parent);
-        _recordState(state, statesMap, errors);
+        _recordState(def, state, statesMap, defToState, errors);
       case TerminateBlueprint<S, E>():
         state = TerminateState<S, E>(def.id, hsm, parent: parent);
-        _recordState(state, statesMap, errors);
+        _recordState(def, state, statesMap, defToState, errors);
       case ChoiceBlueprint<S, E>():
         state = ChoiceState<S, E>(def.id, hsm, parent: parent);
-        _recordState(state, statesMap, errors);
+        _recordState(def, state, statesMap, defToState, errors);
       case ForkBlueprint<S, E>():
         // children will be filled in resolve.
         state = ForkState<S, E>(def.id, hsm, parent: parent, children: []);
-        _recordState(state, statesMap, errors);
+        _recordState(def, state, statesMap, defToState, errors);
     }
     return state;
   }
@@ -132,17 +146,34 @@ final class MachineBlueprint<S, E> {
   void _resolveHierarchy(
     BasicBlueprint<S, E> def,
     Map<S, BaseState<S, E>> statesMap,
+    Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
+    Set<BaseState<S, E>> resolvedStates,
     List<ValidationError> errors,
   ) {
-    final state = statesMap[def.id];
+    final state = defToState[def];
+    if (state == null || !resolvedStates.add(state)) return;
     switch ((def, state)) {
       case (final CompositeBlueprint<S, E> composite, final State<S, E> s):
-        _resolveComposite(composite, s, statesMap, errors);
+        _resolveComposite(
+          composite,
+          s,
+          statesMap,
+          defToState,
+          resolvedStates,
+          errors,
+        );
       case (
         final ParallelBlueprint<S, E> parallel,
         final ParallelState<S, E> s,
       ):
-        _resolveParallel(parallel, s, statesMap, errors);
+        _resolveParallel(
+          parallel,
+          s,
+          statesMap,
+          defToState,
+          resolvedStates,
+          errors,
+        );
       case (final ForkBlueprint<S, E> fork, final ForkState<S, E> s):
         _resolveFork(fork, s, statesMap, errors);
       case (final ChoiceBlueprint<S, E> choice, final ChoiceState<S, E> s):
@@ -165,10 +196,15 @@ final class MachineBlueprint<S, E> {
         MissingStateError(defaultTransDef.target, def.id, 'default transition'),
       );
     } else {
+      final effectiveKind = _effectiveKind(
+        choice,
+        defaultTarget,
+        defaultTransDef.kind,
+      );
       choice.defaultChoice = EventHandler<S, E>(
         target: defaultTarget,
         action: defaultTransDef.action,
-        kind: defaultTransDef.kind,
+        kind: effectiveKind,
         history: defaultTransDef.history,
       );
       _validateParallelHistory(
@@ -179,7 +215,7 @@ final class MachineBlueprint<S, E> {
         prefix: 'choice default transition',
       );
 
-      final lca = _resolveLca(choice, defaultTarget, defaultTransDef.kind);
+      final lca = _resolveLca(choice, defaultTarget, effectiveKind);
       choice.defaultChoice.lca = lca;
       _validateOrthogonalTransition(choice, defaultTarget, lca, errors);
     }
@@ -218,11 +254,12 @@ final class MachineBlueprint<S, E> {
       return;
     }
 
+    final effectiveKind = _effectiveKind(choice, target, optionDef.kind);
     final handler = EventHandler<S, E>(
       target: target,
       guard: optionDef.guard,
       action: optionDef.action,
-      kind: optionDef.kind,
+      kind: effectiveKind,
       history: optionDef.history,
     );
     _validateParallelHistory(
@@ -233,7 +270,7 @@ final class MachineBlueprint<S, E> {
       prefix: 'choice optional transition',
     );
 
-    final lca = _resolveLca(choice, target, optionDef.kind);
+    final lca = _resolveLca(choice, target, effectiveKind);
     handler.lca = lca;
     _validateOrthogonalTransition(choice, target, lca, errors);
     choice.choiceOptions.add(handler);
@@ -363,6 +400,8 @@ final class MachineBlueprint<S, E> {
     CompositeBlueprint<S, E> def,
     State<S, E> state,
     Map<S, BaseState<S, E>> statesMap,
+    Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
+    Set<BaseState<S, E>> resolvedStates,
     List<ValidationError> errors,
   ) {
     if (def.initial case final initialId?) {
@@ -381,7 +420,13 @@ final class MachineBlueprint<S, E> {
     _resolveCompletions(def.id, state, def.completion, statesMap, errors);
 
     for (final childDef in def.children) {
-      _resolveHierarchy(childDef, statesMap, errors);
+      _resolveHierarchy(
+        childDef,
+        statesMap,
+        defToState,
+        resolvedStates,
+        errors,
+      );
     }
   }
 
@@ -389,13 +434,21 @@ final class MachineBlueprint<S, E> {
     ParallelBlueprint<S, E> def,
     ParallelState<S, E> state,
     Map<S, BaseState<S, E>> statesMap,
+    Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
+    Set<BaseState<S, E>> resolvedStates,
     List<ValidationError> errors,
   ) {
     _resolveTransitions(def.id, state, def.on, statesMap, errors);
     _resolveCompletions(def.id, state, def.completion, statesMap, errors);
 
     for (final childDef in def.children) {
-      _resolveHierarchy(childDef, statesMap, errors);
+      _resolveHierarchy(
+        childDef,
+        statesMap,
+        defToState,
+        resolvedStates,
+        errors,
+      );
     }
   }
 
@@ -437,15 +490,18 @@ final class MachineBlueprint<S, E> {
       if (targetId != null && target == null) {
         errors.add(MissingStateError(targetId, stateId, 'completion handler'));
       }
+      final effectiveKind = target != null
+          ? _effectiveKind(state, target, compDef.kind)
+          : compDef.kind;
       state.addCompletionHandler(
         target: target,
         guard: compDef.guard,
         action: compDef.action,
-        kind: compDef.kind,
+        kind: effectiveKind,
         history: compDef.history,
       );
       if (target != null) {
-        final lca = _resolveLca(state, target, compDef.kind);
+        final lca = _resolveLca(state, target, effectiveKind);
         state.completionHandlers.last.lca = lca;
         _validateParallelHistory(
           state,
@@ -475,15 +531,18 @@ final class MachineBlueprint<S, E> {
       );
     }
 
+    final effectiveKind = target != null
+        ? _effectiveKind(state, target, transDef.kind)
+        : transDef.kind;
     final lca = target != null
-        ? _resolveLca(state, target, transDef.kind)
+        ? _resolveLca(state, target, effectiveKind)
         : null;
     final handlers = state.addHandler(
       event,
       target: target,
       guard: transDef.guard,
       action: transDef.action,
-      kind: transDef.kind,
+      kind: effectiveKind,
       history: transDef.history,
     );
 
@@ -492,6 +551,89 @@ final class MachineBlueprint<S, E> {
     if (target != null) {
       _validateParallelHistory(state, target, transDef.history, errors);
       _validateOrthogonalTransition(state, target, lca, errors);
+    }
+  }
+
+  void _detectPseudostateCycles(
+    Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
+    List<ValidationError> errors,
+  ) {
+    final pseudostates = <S, BasicBlueprint<S, E>>{
+      for (final def in defToState.keys)
+        if (def is ChoiceBlueprint<S, E> || def is ForkBlueprint<S, E>)
+          def.id: def,
+    };
+    final visiting = <S>{};
+    final visited = <S>{};
+    for (final id in pseudostates.keys) {
+      if (!visited.contains(id)) {
+        _visitPseudostate(id, pseudostates, visiting, visited, errors);
+      }
+    }
+  }
+
+  void _visitPseudostate(
+    S id,
+    Map<S, BasicBlueprint<S, E>> pseudostates,
+    Set<S> visiting,
+    Set<S> visited,
+    List<ValidationError> errors,
+  ) {
+    visiting.add(id);
+    final def = pseudostates[id]!;
+    for (final targetId in _pseudostateTargets(def)) {
+      if (!pseudostates.containsKey(targetId)) continue;
+      if (visiting.contains(targetId)) {
+        _addPseudostateCycleError(def, targetId, errors);
+      } else if (!visited.contains(targetId)) {
+        _visitPseudostate(targetId, pseudostates, visiting, visited, errors);
+      }
+    }
+    visiting.remove(id);
+    visited.add(id);
+  }
+
+  Set<S> _pseudostateTargets(BasicBlueprint<S, E> def) => switch (def) {
+    ChoiceBlueprint<S, E>() => {
+      def.defaultTransition.target,
+      for (final option in def.options)
+        for (final branch in option.transitions) ?branch.target,
+    },
+    ForkBlueprint<S, E>() => {
+      for (final trans in def.transitions) trans.target,
+    },
+    CompositeBlueprint<S, E>() ||
+    ParallelBlueprint<S, E>() ||
+    FinalBlueprint<S, E>() ||
+    TerminateBlueprint<S, E>() => const {},
+  };
+
+  void _addPseudostateCycleError(
+    BasicBlueprint<S, E> def,
+    S targetId,
+    List<ValidationError> errors,
+  ) {
+    switch (def) {
+      case ChoiceBlueprint<S, E>():
+        errors.add(
+          TransitionError(
+            def.id,
+            targetId,
+            'pseudostate cycle detected involving "${def.id}" and "$targetId"',
+          ),
+        );
+      case ForkBlueprint<S, E>():
+        errors.add(
+          ForkValidationError(
+            def.id,
+            'Fork cycle detected involving "${def.id}" and "$targetId".',
+          ),
+        );
+      case CompositeBlueprint<S, E>() ||
+          ParallelBlueprint<S, E>() ||
+          FinalBlueprint<S, E>() ||
+          TerminateBlueprint<S, E>():
+        break;
     }
   }
 
@@ -510,18 +652,28 @@ final class MachineBlueprint<S, E> {
     }
   }
 
-  BaseState<S, E>? _resolveLca(
+  // Normalize non-lineage and self transitions to TransitionKind.external per
+  // UML 2.5.1 §14.2.3.8.1 (local semantics apply only between a proper
+  // ancestor and descendant).
+  TransitionKind _effectiveKind(
     BaseState<S, E> source,
     BaseState<S, E> target,
     TransitionKind kind,
   ) {
-    // Store either the true LCA or, for local transitions between a proper
-    // ancestor and descendant, the ancestor endpoint so it is neither exited
-    // nor re-entered. Self-transitions (source == target) are always external
-    // per UML 2.5.1 §14.2.3.8.1 (use target: null for internal transitions).
     if (kind == .local &&
         !identical(source, target) &&
         target.hasLineage(source)) {
+      return .local;
+    }
+    return .external;
+  }
+
+  BaseState<S, E>? _resolveLca(
+    BaseState<S, E> source,
+    BaseState<S, E> target,
+    TransitionKind effectiveKind,
+  ) {
+    if (effectiveKind == .local) {
       return source.isAncestorOf(target) ? source : target;
     }
     return lowestCommonAncestor(source, target);
