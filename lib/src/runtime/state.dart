@@ -21,6 +21,11 @@ base class State<S, E> extends BaseState<S, E> {
   /// List of completion handlers associated with this state.
   final completionHandlers = <CompletionHandler<S, E>>[];
 
+  /// Relative time-triggered handlers grouped by delay duration.
+  final afterHandlers = <Duration, List<AfterHandler<S, E>>>{};
+
+  final List<Timer> _activeTimers = [];
+
   /// The currently active descendent, this state, or null.
   ///
   /// If this state is anywhere in the active path, this field will be set. If
@@ -143,6 +148,27 @@ base class State<S, E> extends BaseState<S, E> {
         history: history,
       ),
     );
+  }
+
+  /// Adds an `after` time-triggered handler grouped by [duration].
+  AfterHandler<S, E> addAfterHandler({
+    required Duration duration,
+    BaseState<S, E>? target,
+    bool Function()? guard,
+    void Function()? action,
+    TransitionKind kind = .local,
+    HistoryType history = .none,
+  }) {
+    final handler = AfterHandler<S, E>(
+      duration: duration,
+      target: target,
+      guard: guard,
+      action: action,
+      kind: kind,
+      history: history,
+    );
+    (afterHandlers[duration] ??= []).add(handler);
+    return handler;
   }
 
   /// Called by a child state when its region reaches completion.
@@ -339,6 +365,7 @@ base class State<S, E> extends BaseState<S, E> {
     // and already exited this state.
     if (!isActive || _exiting) return;
 
+    _cancelTimers();
     _cancelActivity();
     // Re-check in case a whenCancelled callback called stop() and already
     // exited this state bottom-up.
@@ -380,11 +407,11 @@ base class State<S, E> extends BaseState<S, E> {
     );
   }
 
+  bool _isCurrentGeneration(int gen) =>
+      isActive && _stateGeneration == gen && hsm.isRunning;
+
   void _onActivityDone(CancellationToken token, int gen) {
-    if (token.isCancelled ||
-        !isActive ||
-        _stateGeneration != gen ||
-        !hsm.isRunning) {
+    if (token.isCancelled || !_isCurrentGeneration(gen)) {
       return;
     }
     _activityToken = null;
@@ -409,6 +436,57 @@ base class State<S, E> extends BaseState<S, E> {
     token?._cancel(
       onError: (error, stackTrace) =>
           hsm.observer.onActivityError(this, error, stackTrace),
+    );
+  }
+
+  void _startTimers() {
+    if (afterHandlers.isEmpty) return;
+    final gen = _stateGeneration;
+    for (final MapEntry(key: duration, value: handlers)
+        in afterHandlers.entries) {
+      late final Timer timer;
+      timer = Timer(duration, () {
+        _activeTimers.remove(timer);
+        if (!_isCurrentGeneration(gen)) return;
+        hsm._scheduleTimerWork(this, () => _fireAfterHandlers(handlers, gen));
+      });
+      _activeTimers.add(timer);
+    }
+  }
+
+  void _cancelTimers() {
+    if (_activeTimers.isEmpty) return;
+    for (final timer in _activeTimers) {
+      timer.cancel();
+    }
+    _activeTimers.clear();
+  }
+
+  void _fireAfterHandlers(List<AfterHandler<S, E>> handlers, int gen) {
+    if (!_isCurrentGeneration(gen)) return;
+    for (final handler in handlers) {
+      final passed = handler.guard?.call() ?? true;
+      if (!_isCurrentGeneration(gen)) return;
+      if (!passed) continue;
+      _fireAfterHandler(handler);
+      return;
+    }
+  }
+
+  void _fireAfterHandler(AfterHandler<S, E> handler) {
+    final target = handler.target;
+    if (target == null) {
+      hsm._notifyInternalTransition(this, null, null);
+      handler.action?.call();
+      return;
+    }
+    final action = handler.action;
+    _transition(
+      target,
+      kind: handler.kind,
+      action: action != null ? (_, _) => action() : null,
+      history: handler.history,
+      lca: handler.lca,
     );
   }
 
@@ -448,6 +526,9 @@ base class State<S, E> extends BaseState<S, E> {
     onEnter?.call();
     if (isActive && hsm.isRunning) {
       _startActivity();
+    }
+    if (isActive && hsm.isRunning) {
+      _startTimers();
     }
   }
 
