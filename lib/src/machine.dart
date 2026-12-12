@@ -136,70 +136,58 @@ final class Machine<S, E> {
       'Machine.stop() cannot be called from a MachineObserver state or '
       'transition callback.',
     );
-    if (!isRunning) return false;
-    // Mark stopped before running exit callbacks so re-entrant handle() calls,
-    // transitions, and deferred-event replays halt immediately.
-    _lifecycle = .stopped;
-    try {
-      _root._exit();
-    } finally {
-      // Permanently release queued work, active flags, history, and deferred
-      // queues even if an onExit callback throws.
-      _drainQueueAsUnhandled();
-      _clearRuntimeState();
-      // Notify observer before emitting/closing onSettled so stop hooks finish
-      // before settled listeners wake.
-      try {
-        observer.onMachineStopped(this);
-      } finally {
-        // Emit onSettled and close _settling now when called outside an event
-        // loop; otherwise _finishEventLoop() does it once dispatch unwinds.
-        if (!_handlingEvent) {
-          _notifySettled();
-        }
-      }
-    }
-    return true;
+    return _halt(
+      beforeClear: _root._exit,
+      notify: () => observer.onMachineStopped(this),
+    );
   }
 
   /// Immediately halts the machine permanently, clearing runtime state.
   void _terminate() {
-    if (!isRunning) return;
-    // Transition directly to stopped without running remaining exit callbacks,
-    // then release queued work, active flags, history, and deferred queues.
-    _lifecycle = .stopped;
-    _drainQueueAsUnhandled();
-    _clearRuntimeState();
-    // Notify observer and termination callback before emitting/closing
-    // onSettled so termination hooks finish before settled listeners wake.
-    try {
-      try {
-        observer.onMachineTerminated(this);
-      } finally {
-        onTerminated?.call();
-      }
-    } finally {
-      // Defer settling notification if an active event dispatch is unwinding.
-      if (!_handlingEvent) {
-        _notifySettled();
-      }
-    }
+    _halt(
+      notify: () {
+        try {
+          observer.onMachineTerminated(this);
+        } finally {
+          onTerminated?.call();
+        }
+      },
+    );
   }
 
   /// Halts the machine when the root state completes with no firing completion
   /// transition (PSSM Final 001), without running `root.onExit`.
   void _completeMachine() {
-    if (!isRunning) return;
+    _halt(notify: () => observer.onMachineStopped(this));
+  }
+
+  /// Shared permanent teardown used by [stop], [_terminate], and
+  /// [_completeMachine]. Isolates teardown errors so queues drain, lifecycle
+  /// hooks fire, and [onSettled] closes even if an exit or observer throws.
+  bool _halt({void Function()? beforeClear, required void Function() notify}) {
+    if (!isRunning) return false;
+    // Mark stopped before running exit callbacks so re-entrant handle() calls,
+    // transitions, and deferred-event replays halt immediately.
     _lifecycle = .stopped;
-    _drainQueueAsUnhandled();
-    _clearRuntimeState();
     try {
-      observer.onMachineStopped(this);
+      beforeClear?.call();
     } finally {
-      if (!_handlingEvent) {
-        _notifySettled();
+      try {
+        _clearRuntimeState();
+      } finally {
+        _drainQueueAsUnhandled();
+        try {
+          notify();
+        } finally {
+          // Emit onSettled and close _settling now when called outside an event
+          // loop; otherwise _finishEventLoop() does it once dispatch unwinds.
+          if (!_handlingEvent) {
+            _notifySettled();
+          }
+        }
       }
     }
+    return true;
   }
 
   /// Clears active flags, pointers, history, completion state, activities, and
@@ -208,12 +196,15 @@ final class Machine<S, E> {
     _completionQueue.clear();
     _queuedCompletions.clear();
     _pendingJunctionChains = null;
+    final activitiesToCancel = <State<S, E>>[];
     for (final state in _states.values) {
       if (state is JoinState<S, E>) {
         state._arrived.clear();
       } else if (state is State<S, E>) {
         state._cancelTimers();
-        state._cancelActivity();
+        if (state._activityToken != null) {
+          activitiesToCancel.add(state);
+        }
         state._stateGeneration++;
         state._activityCompleted = true;
         state.isActive = false;
@@ -224,6 +215,25 @@ final class Machine<S, E> {
         state._history = null;
         state.deferredQueue.clear();
       }
+    }
+    _cancelPendingActivities(activitiesToCancel);
+  }
+
+  void _cancelPendingActivities(List<State<S, E>> states) {
+    Object? firstError;
+    StackTrace? firstStackTrace;
+    for (final state in states) {
+      try {
+        state._cancelActivity();
+      } catch (error, stackTrace) {
+        if (firstError == null) {
+          firstError = error;
+          firstStackTrace = stackTrace;
+        }
+      }
+    }
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError, firstStackTrace!);
     }
   }
 
@@ -268,6 +278,7 @@ final class Machine<S, E> {
   final Set<State<S, E>> _queuedCompletions = {};
   Map<JunctionState<S, E>, List<EventHandler<S, E>>>? _pendingJunctionChains;
   StreamController<Machine<S, E>>? _settling;
+  bool _hasJunctions = false;
 
   /// Enqueues [state] for completion evaluation at the end of the current RTC
   /// step with deduplication.
@@ -421,15 +432,18 @@ final class Machine<S, E> {
       } else {
         // Halt the machine if startup or wake-up threw so it cannot limp on in
         // a half-entered state configuration.
-        if (threw && isRunning) {
-          _lifecycle = .stopped;
-          _clearRuntimeState();
+        try {
+          if (threw && isRunning) {
+            _lifecycle = .stopped;
+            _clearRuntimeState();
+          }
+        } finally {
+          // Release leftover work if body() stopped the machine or threw, then
+          // clear the lock and notify settled waiters.
+          _drainQueueAsUnhandled();
+          _handlingEvent = false;
+          _notifySettled();
         }
-        // Release leftover work if body() stopped the machine or threw, then
-        // clear the lock and notify settled waiters.
-        _drainQueueAsUnhandled();
-        _handlingEvent = false;
-        _notifySettled();
       }
     }
   }

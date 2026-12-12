@@ -1443,6 +1443,73 @@ void main() {
           expect(m2.getState('p')!.isActive, isFalse);
         },
       );
+
+      test('reopening a completed region resets enclosing ParallelState '
+          'completion dispatch flag for FinalState and upward local', () async {
+        for (final useUpwardLocal in [false, true]) {
+          var allowComplete = false;
+          final bp = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'p',
+              children: [
+                .parallel(
+                  id: 'p',
+                  completion: [.to(target: 'done', guard: () => allowComplete)],
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'r1_work',
+                      on: {'reopen': .to(target: 'r1_work', kind: .local)},
+                      children: [
+                        .composite(
+                          id: 'r1_work',
+                          on: {
+                            'finish1': useUpwardLocal
+                                ? .to(target: 'r1', kind: .local)
+                                : .to(target: 'r1_fin'),
+                          },
+                        ),
+                        if (!useUpwardLocal) .finish(id: 'r1_fin'),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'r2_work',
+                      children: [
+                        .composite(
+                          id: 'r2_work',
+                          on: {'finish2': .to(target: 'r2_fin')},
+                        ),
+                        .finish(id: 'r2_fin'),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: 'done'),
+              ],
+            ),
+          );
+
+          final (machine, errors) = bp.compile();
+          expect(errors, isEmpty);
+          machine!.start();
+
+          await machine.handle('finish1');
+          await machine.handle('finish2');
+          // Guard was false -> p stayed active with _completionDispatched.
+          expect(machine.getState('p')!.isActive, isTrue);
+          expect(machine.getState('done')!.isActive, isFalse);
+
+          // Reopen r1 locally, flip guard true, and re-complete r1.
+          await machine.handle('reopen');
+          expect(machine.getState('r1_work')!.isActive, isTrue);
+          allowComplete = true;
+          await machine.handle('finish1');
+          expect(machine.getState('done')!.isActive, isTrue);
+          expect(machine.getState('p')!.isActive, isFalse);
+        }
+      });
     },
   );
 }

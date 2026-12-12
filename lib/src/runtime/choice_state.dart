@@ -39,6 +39,7 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
   }) {
     // Evaluate guarded choice transitions in declaration order; fall back to
     // defaultChoice if no guard passes.
+    BaseState<S, E>? deadEndTarget;
     for (final handler in choiceOptions) {
       final guardPassed =
           handler.guard?.call(eventData?.event, eventData?.data) ?? true;
@@ -56,7 +57,10 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
         eventData,
       );
       if (!hsm.isRunning) return;
-      if (resolution == null) continue;
+      if (resolution == null) {
+        deadEndTarget ??= target;
+        continue;
+      }
 
       hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
       _executeResolvedTransition(
@@ -71,6 +75,16 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
       return;
     }
 
+    if (deadEndTarget != null) {
+      throw StateError(
+        'ChoiceState($id) matched a guarded transition to $deadEndTarget, '
+        'but a downstream JunctionBlueprint had no passing guard or '
+        'defaultTransition after the source state already exited. Add a '
+        'defaultTransition to the downstream junction, or use a '
+        'JunctionBlueprint instead of ChoiceBlueprint for static lookahead.',
+      );
+    }
+
     final defaultTarget = defaultChoice.target!;
     final resolution = _resolveStaticTransition(
       this,
@@ -79,7 +93,16 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
       defaultChoice.history,
       eventData,
     );
-    if (!hsm.isRunning || resolution == null) return;
+    if (!hsm.isRunning) return;
+    if (resolution == null) {
+      throw StateError(
+        'ChoiceState($id) defaultTransition to $defaultTarget could not reach a '
+        'valid state because a downstream JunctionBlueprint had no passing '
+        'guard or defaultTransition after the source state already exited. Add '
+        'a defaultTransition to the downstream junction, or use a '
+        'JunctionBlueprint instead of ChoiceBlueprint for static lookahead.',
+      );
+    }
 
     hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
     _executeResolvedTransition(

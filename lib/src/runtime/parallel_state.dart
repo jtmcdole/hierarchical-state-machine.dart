@@ -151,6 +151,10 @@ final class ParallelState<S, E> extends State<S, E> {
   bool _conflictsWithSiblings(_SelectedTransition<S, E> selected) {
     final target = selected.effectiveTarget;
     if (target == null) return false;
+    if (target is ForkState<S, E>) {
+      final forkLca = target.lca;
+      if (forkLca == null || forkLca.path.length < path.length) return true;
+    }
     final (kind, lca) = selected.effectiveGeometry();
     // Upward local transition to this ParallelState without history
     // completes only the source region and leaves sibling regions untouched.
@@ -161,6 +165,24 @@ final class ParallelState<S, E> extends State<S, E> {
     }
     if (lca == null || lca.path.length < path.length) return true;
     return identical(lca, this) && target.path.length <= path.length;
+  }
+
+  /// Removes recorded join arrivals belonging to [region].
+  void _pruneJoinsForRegion(State<S, E> region) {
+    for (final join in _joins) {
+      if (join._arrived.isEmpty) continue;
+      join._arrived.removeWhere(
+        (source) => identical(source, region) || source.isDescendantOf(region),
+      );
+    }
+  }
+
+  /// Clears all recorded join arrivals across every join fed by this parallel
+  /// state.
+  void _clearJoins() {
+    for (final join in _joins) {
+      join._arrived.clear();
+    }
   }
 
   (HandledStatus, Set<EventData<E>>?) _commitDeferrals(
@@ -226,9 +248,7 @@ final class ParallelState<S, E> extends State<S, E> {
       _regionCompleted = false;
       _completionDispatched = false;
       _activityCompleted = true;
-      for (final join in _joins) {
-        join._arrived.clear();
-      }
+      _clearJoins();
     }
 
     _collectReleasedDeferrals(released);

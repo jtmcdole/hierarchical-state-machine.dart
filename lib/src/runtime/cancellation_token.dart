@@ -66,12 +66,32 @@ final class CancellationToken {
     _callbacks = null;
     if (callbacks == null) return;
 
+    Object? firstError;
+    StackTrace? firstStackTrace;
     for (final callback in callbacks) {
-      try {
-        callback();
-      } catch (error, stackTrace) {
-        onError?.call(error, stackTrace);
+      final failure = _invokeCallback(callback, onError);
+      if (failure != null && firstError == null) {
+        (firstError, firstStackTrace) = failure;
       }
     }
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError, firstStackTrace!);
+    }
+  }
+
+  static (Object, StackTrace)? _invokeCallback(
+    void Function() callback,
+    void Function(Object error, StackTrace stackTrace)? onError,
+  ) {
+    try {
+      callback();
+    } catch (error, stackTrace) {
+      try {
+        onError?.call(error, stackTrace);
+      } catch (observerError, observerStack) {
+        return (observerError, observerStack);
+      }
+    }
+    return null;
   }
 }

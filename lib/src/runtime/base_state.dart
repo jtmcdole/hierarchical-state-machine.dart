@@ -376,14 +376,22 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
         final regionIndex = lca.path.length;
         if (regionIndex < nextPath.length) {
           if (nextPath[regionIndex] case final State<S, E> region) {
-            region._exit(released: released);
+            try {
+              region._exit(released: released);
+            } finally {
+              lca._pruneJoinsForRegion(region);
+            }
           }
         } else {
-          for (final region in lca._children) {
-            // Stop exiting further regions if an onExit callback stopped the
-            // machine.
-            if (!hsm.isRunning) return;
-            region._exit(released: released);
+          try {
+            for (final region in lca._children) {
+              // Stop exiting further regions if an onExit callback stopped the
+              // machine.
+              if (!hsm.isRunning) return;
+              region._exit(released: released);
+            }
+          } finally {
+            lca._clearJoins();
           }
         }
       case State<S, E>():

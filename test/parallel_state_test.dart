@@ -1976,6 +1976,79 @@ void main() {
             expect(uml, contains(r'  p : defer:\l  hold,\l  wait,'));
           },
         );
+
+        test('earlier intra-region transition blocks later region escaping via '
+            'local ForkState or Junction -> ForkState', () async {
+          for (final viaJunction in [false, true]) {
+            final bp = MachineBlueprint<String, String>(
+              root: .composite(
+                id: 'root',
+                initial: 'p1',
+                children: [
+                  .parallel(
+                    id: 'p1',
+                    children: [
+                      .composite(
+                        id: 'r1',
+                        initial: 'r1a',
+                        children: [
+                          .composite(
+                            id: 'r1a',
+                            on: {'go': .to(target: 'r1b')},
+                          ),
+                          .composite(id: 'r1b'),
+                        ],
+                      ),
+                      .composite(
+                        id: 'r2',
+                        initial: 'r2a',
+                        children: [
+                          .composite(
+                            id: 'r2a',
+                            on: {
+                              'go': .to(
+                                target: viaJunction ? 'j_to_fork' : 'f_out',
+                              ),
+                            },
+                          ),
+                          if (viaJunction)
+                            .junction(
+                              id: 'j_to_fork',
+                              transitions: [.to(target: 'f_out')],
+                            ),
+                          .fork(
+                            id: 'f_out',
+                            transitions: [
+                              .to(target: 'p2_r1'),
+                              .to(target: 'p2_r2'),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  .parallel(
+                    id: 'p2',
+                    children: [
+                      .composite(id: 'p2_r1'),
+                      .composite(id: 'p2_r2'),
+                    ],
+                  ),
+                ],
+              ),
+            );
+
+            final (machine, errors) = bp.compile();
+            expect(errors, isEmpty);
+            machine!.start();
+
+            expect(await machine.handle('go'), isTrue);
+            expect(machine.getState('p1')!.isActive, isTrue);
+            expect(machine.getState('r1b')!.isActive, isTrue);
+            expect(machine.getState('r2a')!.isActive, isTrue);
+            expect(machine.getState('p2')!.isActive, isFalse);
+          }
+        });
       },
     );
   });
