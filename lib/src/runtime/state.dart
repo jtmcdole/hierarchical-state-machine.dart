@@ -204,12 +204,24 @@ base class State<S, E> extends BaseState<S, E> {
     }
     _completionDispatched = true;
 
-    if (_findMatchingCompletion() case (final handler, final resolution)) {
+    if (_findMatchingCompletion() case (
+      final handler,
+      final resolution,
+      final joinDispatch,
+    )) {
       final target = handler.target;
       final action = handler.action;
       if (target == null) {
         hsm._notifyInternalTransition(this, null, null);
         action?.call();
+      } else if (joinDispatch != null) {
+        _transitionToJoin(
+          joinDispatch.join,
+          action: action == null ? null : (_, _) => action(),
+          outgoing: joinDispatch.outgoing,
+          outgoingResolution: resolution,
+        );
+        return;
       } else {
         _executeResolvedTransition(
           target,
@@ -226,28 +238,48 @@ base class State<S, E> extends BaseState<S, E> {
     _propagateOrHaltCompletion();
   }
 
-  (CompletionHandler<S, E>, _JunctionResolution<S, E>?)?
+  (CompletionHandler<S, E>, _JunctionResolution<S, E>?, _JoinDispatch<S, E>?)?
   _findMatchingCompletion() {
     for (final handler in completionHandlers) {
-      final guardPassed = handler.guard?.call() ?? true;
-      // A completion guard can stop the machine; abort before transitioning.
+      final matched = _matchCompletionHandler(handler);
       if (!hsm.isRunning || !isActive) return null;
-      if (!guardPassed) continue;
-
-      final target = handler.target;
-      if (target == null) return (handler, null);
-
-      final resolution = _resolveStaticTransition(
-        this,
-        target,
-        handler.kind,
-        handler.history,
-        null,
-      );
-      if (!hsm.isRunning || !isActive) return null;
-      if (resolution != null) return (handler, resolution);
+      if (matched != null) return matched;
     }
     return null;
+  }
+
+  (CompletionHandler<S, E>, _JunctionResolution<S, E>?, _JoinDispatch<S, E>?)?
+  _matchCompletionHandler(CompletionHandler<S, E> handler) {
+    final guardPassed = handler.guard?.call() ?? true;
+    // A completion guard can stop the machine; abort before transitioning.
+    if (!hsm.isRunning || !isActive || !guardPassed) return null;
+
+    final target = handler.target;
+    if (target == null) return (handler, null, null);
+    if (target is JoinState<S, E>) {
+      return _matchJoinCompletion(handler, target);
+    }
+
+    final resolution = _resolveStaticTransition(
+      this,
+      target,
+      handler.kind,
+      handler.history,
+      null,
+    );
+    if (!hsm.isRunning || !isActive || resolution == null) return null;
+    return (handler, resolution, null);
+  }
+
+  (CompletionHandler<S, E>, _JunctionResolution<S, E>?, _JoinDispatch<S, E>)?
+  _matchJoinCompletion(CompletionHandler<S, E> handler, JoinState<S, E> join) {
+    if (!join._isFinalArrival(this)) {
+      return (handler, null, _JoinDispatch(join));
+    }
+    final selected = join._selectOutgoingOnFinalArrival(this);
+    if (selected == null) return null;
+    final (outgoing, resolution) = selected;
+    return (handler, resolution, _JoinDispatch(join, outgoing: outgoing));
   }
 
   void _propagateOrHaltCompletion() {
@@ -310,6 +342,7 @@ base class State<S, E> extends BaseState<S, E> {
   // Evaluates active descendant first, then own handlers, then own deferrals,
   // without mutating deferredQueue, isActive, or notifying observers.
   _SelectionResult<S, E> _selectTransitions(EventData<E> eventData) {
+    if (!isActive) return const _UnhandledSelection();
     if (active?._selectTransitions(eventData) case final result?
         when result is! _UnhandledSelection<S, E>) {
       return result;

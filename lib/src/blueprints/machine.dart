@@ -44,9 +44,18 @@ final class MachineBlueprint<S, E> {
       return (null, errors);
     }
 
-    // Pass 2: Resolve transition targets, initial states, and pseudostate cycles.
+    // Pass 2: Resolve transition targets, initial states, joins, and cycles.
     final resolvedStates = Set<BaseState<S, E>>.identity();
-    _resolveHierarchy(root, statesMap, defToState, resolvedStates, errors);
+    final incomingByJoin = <JoinState<S, E>, List<State<S, E>>>{};
+    _resolveHierarchy(
+      root,
+      statesMap,
+      defToState,
+      resolvedStates,
+      incomingByJoin,
+      errors,
+    );
+    _finalizeJoins(defToState, statesMap, incomingByJoin, errors);
     _detectPseudostateCycles(defToState, errors);
 
     if (errors.isNotEmpty) {
@@ -143,6 +152,14 @@ final class MachineBlueprint<S, E> {
           defToState,
           errors,
         );
+      case JoinBlueprint<S, E>():
+        return _recordState(
+          def,
+          JoinState<S, E>(def.id, hsm, parent: parent),
+          statesMap,
+          defToState,
+          errors,
+        );
     }
   }
 
@@ -216,6 +233,7 @@ final class MachineBlueprint<S, E> {
     Map<S, BaseState<S, E>> statesMap,
     Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     Set<BaseState<S, E>> resolvedStates,
+    Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
     List<ValidationError> errors,
   ) {
     final state = defToState[def];
@@ -228,6 +246,7 @@ final class MachineBlueprint<S, E> {
           statesMap,
           defToState,
           resolvedStates,
+          incomingByJoin,
           errors,
         );
       case (
@@ -240,6 +259,7 @@ final class MachineBlueprint<S, E> {
           statesMap,
           defToState,
           resolvedStates,
+          incomingByJoin,
           errors,
         );
       case (final ForkBlueprint<S, E> fork, final ForkState<S, E> s):
@@ -269,6 +289,12 @@ final class MachineBlueprint<S, E> {
         MissingStateError(defaultTransDef.target, def.id, 'default transition'),
       );
     } else {
+      _rejectNonCompletionJoinTarget(
+        defaultTarget,
+        def.id,
+        'choice default',
+        errors,
+      );
       final effectiveKind = _effectiveKind(
         choice,
         defaultTarget,
@@ -326,6 +352,7 @@ final class MachineBlueprint<S, E> {
       errors.add(MissingStateError<S>(targetId, def.id, 'choice option'));
       return;
     }
+    _rejectNonCompletionJoinTarget(target, def.id, 'choice option', errors);
 
     final effectiveKind = _effectiveKind(choice, target, optionDef.kind);
     final handler = EventHandler<S, E>(
@@ -403,6 +430,7 @@ final class MachineBlueprint<S, E> {
       errors.add(MissingStateError<S>(targetId, def.id, 'junction transition'));
       return;
     }
+    _rejectNonCompletionJoinTarget(target, def.id, 'junction', errors);
 
     final effectiveKind = _effectiveKind(junction, target, branchDef.kind);
     final handler = EventHandler<S, E>(
@@ -443,6 +471,7 @@ final class MachineBlueprint<S, E> {
       );
       return;
     }
+    _rejectNonCompletionJoinTarget(target, def.id, 'junction default', errors);
     final effectiveKind = _effectiveKind(junction, target, defaultDef.kind);
     final handler = EventHandler<S, E>(
       target: target,
@@ -476,6 +505,7 @@ final class MachineBlueprint<S, E> {
         errors.add(MissingStateError(targetId, def.id, 'fork branch'));
         continue;
       }
+      _rejectNonCompletionJoinTarget(target, def.id, 'fork', errors);
 
       final forkTrans = ForkTransition(
         target: target,
@@ -589,6 +619,7 @@ final class MachineBlueprint<S, E> {
     Map<S, BaseState<S, E>> statesMap,
     Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     Set<BaseState<S, E>> resolvedStates,
+    Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
     List<ValidationError> errors,
   ) {
     if (def.initial case final initialId?) {
@@ -598,6 +629,7 @@ final class MachineBlueprint<S, E> {
       } else if (!initial.isDescendantOf(state)) {
         errors.add(InvalidInitialStateError(initialId, def.id));
       } else {
+        _rejectNonCompletionJoinTarget(initial, def.id, 'initial', errors);
         state.initialState = initial;
         state.onInitialState = def.initialAction;
       }
@@ -621,7 +653,14 @@ final class MachineBlueprint<S, E> {
     );
 
     _resolveTransitions(def.id, state, def.on, statesMap, errors);
-    _resolveCompletions(def.id, state, def.completion, statesMap, errors);
+    _resolveCompletions(
+      def.id,
+      state,
+      def.completion,
+      statesMap,
+      incomingByJoin,
+      errors,
+    );
     _resolveAfter(def.id, state, def.after, statesMap, errors);
 
     for (final childDef in def.children) {
@@ -630,6 +669,7 @@ final class MachineBlueprint<S, E> {
         statesMap,
         defToState,
         resolvedStates,
+        incomingByJoin,
         errors,
       );
     }
@@ -653,6 +693,7 @@ final class MachineBlueprint<S, E> {
       errors.add(InvalidInitialStateError(defaultDef.target, stateId));
       return null;
     }
+    _rejectNonCompletionJoinTarget(target, stateId, context, errors);
     return (target, defaultDef.action);
   }
 
@@ -662,10 +703,18 @@ final class MachineBlueprint<S, E> {
     Map<S, BaseState<S, E>> statesMap,
     Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     Set<BaseState<S, E>> resolvedStates,
+    Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
     List<ValidationError> errors,
   ) {
     _resolveTransitions(def.id, state, def.on, statesMap, errors);
-    _resolveCompletions(def.id, state, def.completion, statesMap, errors);
+    _resolveCompletions(
+      def.id,
+      state,
+      def.completion,
+      statesMap,
+      incomingByJoin,
+      errors,
+    );
     _resolveAfter(def.id, state, def.after, statesMap, errors);
 
     for (final childDef in def.children) {
@@ -674,6 +723,7 @@ final class MachineBlueprint<S, E> {
         statesMap,
         defToState,
         resolvedStates,
+        incomingByJoin,
         errors,
       );
     }
@@ -708,38 +758,70 @@ final class MachineBlueprint<S, E> {
     State<S, E> state,
     List<CompletionBlueprint<S, E>>? completions,
     Map<S, BaseState<S, E>> statesMap,
+    Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
     List<ValidationError> errors,
   ) {
     if (completions == null) return;
     for (final compDef in completions) {
-      final targetId = compDef.target;
-      final target = targetId != null ? statesMap[targetId] : null;
-      if (targetId != null && target == null) {
-        errors.add(MissingStateError(targetId, stateId, 'completion handler'));
-      }
-      final effectiveKind = target != null
-          ? _effectiveKind(state, target, compDef.kind)
-          : compDef.kind;
-      state.addCompletionHandler(
-        target: target,
-        guard: compDef.guard,
-        action: compDef.action,
-        kind: effectiveKind,
-        history: compDef.history,
+      _resolveCompletionDefinition(
+        compDef,
+        stateId,
+        state,
+        statesMap,
+        incomingByJoin,
+        errors,
       );
-      if (target != null) {
-        final lca = _resolveLca(state, target, effectiveKind);
-        state.completionHandlers.last.lca = lca;
-        _validateParallelHistory(
-          state,
-          target,
-          compDef.history,
-          errors,
-          prefix: 'completion',
-        );
-        _validateOrthogonalTransition(state, target, lca, errors);
-      }
     }
+  }
+
+  void _resolveCompletionDefinition(
+    CompletionBlueprint<S, E> compDef,
+    S stateId,
+    State<S, E> state,
+    Map<S, BaseState<S, E>> statesMap,
+    Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
+    List<ValidationError> errors,
+  ) {
+    final targetId = compDef.target;
+    final target = targetId != null ? statesMap[targetId] : null;
+    if (targetId != null && target == null) {
+      errors.add(MissingStateError(targetId, stateId, 'completion handler'));
+    }
+    final effectiveKind = target != null
+        ? _effectiveKind(state, target, compDef.kind)
+        : compDef.kind;
+    state.addCompletionHandler(
+      target: target,
+      guard: compDef.guard,
+      action: compDef.action,
+      kind: effectiveKind,
+      history: compDef.history,
+    );
+    if (target == null) return;
+
+    if (target is JoinState<S, E>) {
+      if (compDef.guard != null) {
+        errors.add(
+          JoinValidationError(
+            target.id,
+            'Incoming completion transition from "$stateId" cannot have a guard.',
+          ),
+        );
+      }
+      (incomingByJoin[target] ??= []).add(state);
+      return;
+    }
+
+    final lca = _resolveLca(state, target, effectiveKind);
+    state.completionHandlers.last.lca = lca;
+    _validateParallelHistory(
+      state,
+      target,
+      compDef.history,
+      errors,
+      prefix: 'completion',
+    );
+    _validateOrthogonalTransition(state, target, lca, errors);
   }
 
   void _resolveAfter(
@@ -788,6 +870,7 @@ final class MachineBlueprint<S, E> {
       history: afterDef.history,
     );
     if (target != null) {
+      _rejectNonCompletionJoinTarget(target, stateId, 'after', errors);
       final lca = _resolveLca(state, target, effectiveKind);
       handler.lca = lca;
       _validateParallelHistory(
@@ -835,9 +918,222 @@ final class MachineBlueprint<S, E> {
     handlers.last.lca = lca;
 
     if (target != null) {
+      _rejectNonCompletionJoinTarget(target, stateId, 'event "$event"', errors);
       _validateParallelHistory(state, target, transDef.history, errors);
       _validateOrthogonalTransition(state, target, lca, errors);
     }
+  }
+
+  void _rejectNonCompletionJoinTarget(
+    BaseState<S, E> target,
+    S sourceId,
+    String edgeKind,
+    List<ValidationError> errors,
+  ) {
+    if (target is! JoinState<S, E>) return;
+    errors.add(
+      JoinValidationError(
+        target.id,
+        'Incoming $edgeKind transition from "$sourceId" cannot target a '
+        'JoinState; joins only accept unguarded completion transitions.',
+      ),
+    );
+  }
+
+  void _finalizeJoins(
+    Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
+    Map<S, BaseState<S, E>> statesMap,
+    Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
+    List<ValidationError> errors,
+  ) {
+    for (final MapEntry(key: def, value: state) in defToState.entries) {
+      if (def is JoinBlueprint<S, E> && state is JoinState<S, E>) {
+        final incoming = incomingByJoin[state] ?? <State<S, E>>[];
+        final sourceParallel = _validateJoinIncoming(state, incoming, errors);
+        _resolveJoinOutgoing(def, state, sourceParallel, statesMap, errors);
+      }
+    }
+  }
+
+  ParallelState<S, E>? _validateJoinIncoming(
+    JoinState<S, E> join,
+    List<State<S, E>> incoming,
+    List<ValidationError> errors,
+  ) {
+    if (incoming.length < 2) {
+      errors.add(
+        JoinValidationError(
+          join.id,
+          'A join must have at least two incoming completion transitions.',
+        ),
+      );
+    }
+    if (incoming.isEmpty) return null;
+
+    final lca = incoming.lca();
+    if (lca is! ParallelState<S, E>) {
+      errors.add(
+        JoinValidationError(
+          join.id,
+          'The Lowest Common Ancestor of all join incoming sources must be a '
+          'ParallelState. Found: $lca',
+        ),
+      );
+      return null;
+    }
+
+    if (join.isDescendantOf(lca) || identical(join, lca)) {
+      errors.add(
+        JoinValidationError(
+          join.id,
+          'Join cannot be placed inside its own source parallel state ${lca.id}.',
+        ),
+      );
+      return null;
+    }
+
+    _validateJoinRegions(join, lca, incoming, errors);
+    join.sourceParallel = lca;
+    join.incomingSources.addAll(incoming);
+    lca._joins.add(join);
+    return lca;
+  }
+
+  void _validateJoinRegions(
+    JoinState<S, E> join,
+    ParallelState<S, E> sourceParallel,
+    List<State<S, E>> incoming,
+    List<ValidationError> errors,
+  ) {
+    final regionMap = <BaseState<S, E>, BaseState<S, E>>{};
+    for (final source in incoming) {
+      final path = source.path;
+      final pIndex = path.indexOf(sourceParallel);
+      if (pIndex == -1 || pIndex == path.length - 1) {
+        errors.add(
+          JoinValidationError(
+            join.id,
+            'Incoming source $source is not a proper descendant of '
+            '$sourceParallel.',
+          ),
+        );
+        continue;
+      }
+
+      final region = path[pIndex + 1];
+      final other = regionMap[region];
+      if (other != null) {
+        errors.add(
+          JoinValidationError(
+            join.id,
+            'Multiple incoming transitions detected for the same orthogonal '
+            'region: $region previous source: $other, failing source: $source.',
+          ),
+        );
+        continue;
+      }
+      regionMap[region] = source;
+    }
+  }
+
+  void _resolveJoinOutgoing(
+    JoinBlueprint<S, E> def,
+    JoinState<S, E> join,
+    ParallelState<S, E>? sourceParallel,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors,
+  ) {
+    if (def.transitions.isEmpty && def.defaultTransition == null) {
+      errors.add(
+        JoinValidationError(
+          join.id,
+          'A join must define at least one outgoing transition or '
+          'defaultTransition.',
+        ),
+      );
+      return;
+    }
+
+    for (final outDef in def.transitions) {
+      final handler = _resolveJoinOutgoingBranch(
+        outDef,
+        def.id,
+        join,
+        sourceParallel,
+        statesMap,
+        errors,
+        context: 'join outgoing transition',
+      );
+      if (handler != null) join.outgoing.add(handler);
+    }
+
+    if (def.defaultTransition case final defaultDef?) {
+      join.defaultOutgoing = _resolveJoinOutgoingBranch(
+        defaultDef,
+        def.id,
+        join,
+        sourceParallel,
+        statesMap,
+        errors,
+        context: 'join default transition',
+      );
+    }
+  }
+
+  CompletionHandler<S, E>? _resolveJoinOutgoingBranch(
+    CompletionBlueprint<S, E> outDef,
+    S joinId,
+    JoinState<S, E> join,
+    ParallelState<S, E>? sourceParallel,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors, {
+    required String context,
+  }) {
+    final targetId = outDef.target;
+    if (targetId == null) {
+      errors.add(
+        JoinValidationError(
+          joinId,
+          'Join outgoing transition must specify a target state.',
+        ),
+      );
+      return null;
+    }
+
+    final target = statesMap[targetId];
+    if (target == null) {
+      errors.add(MissingStateError(targetId, joinId, context));
+      return null;
+    }
+    _rejectNonCompletionJoinTarget(target, joinId, context, errors);
+
+    // Leaving a join always exits sourceParallel, so downward targets inside
+    // sourceParallel must be external (while upward targets keep local A3).
+    final effectiveKind = switch (sourceParallel) {
+      null => outDef.kind,
+      final p when p.isAncestorOf(target) => TransitionKind.external,
+      final p => _effectiveKind(p, target, outDef.kind),
+    };
+    final handler = CompletionHandler<S, E>(
+      target: target,
+      guard: outDef.guard,
+      action: outDef.action,
+      kind: effectiveKind,
+      history: outDef.history,
+    );
+    _validateParallelHistory(
+      join,
+      target,
+      outDef.history,
+      errors,
+      prefix: context,
+    );
+    if (sourceParallel != null) {
+      final lca = _resolveLca(sourceParallel, target, effectiveKind);
+      handler.lca = lca;
+      _validateOrthogonalTransition(sourceParallel, target, lca, errors);
+    }
+    return handler;
   }
 
   void _detectPseudostateCycles(
@@ -848,7 +1144,8 @@ final class MachineBlueprint<S, E> {
       for (final def in defToState.keys)
         if (def is ChoiceBlueprint<S, E> ||
             def is JunctionBlueprint<S, E> ||
-            def is ForkBlueprint<S, E>)
+            def is ForkBlueprint<S, E> ||
+            def is JoinBlueprint<S, E>)
           def.id: def,
     };
     final visiting = <S>{};
@@ -895,6 +1192,10 @@ final class MachineBlueprint<S, E> {
     ForkBlueprint<S, E>() => {
       for (final trans in def.transitions) trans.target,
     },
+    JoinBlueprint<S, E>() => {
+      ?def.defaultTransition?.target,
+      for (final trans in def.transitions) ?trans.target,
+    },
     CompositeBlueprint<S, E>() ||
     ParallelBlueprint<S, E>() ||
     FinalBlueprint<S, E>() ||
@@ -920,6 +1221,13 @@ final class MachineBlueprint<S, E> {
           ForkValidationError(
             def.id,
             'Fork cycle detected involving "${def.id}" and "$targetId".',
+          ),
+        );
+      case JoinBlueprint<S, E>():
+        errors.add(
+          JoinValidationError(
+            def.id,
+            'Join cycle detected involving "${def.id}" and "$targetId".',
           ),
         );
       case CompositeBlueprint<S, E>() ||

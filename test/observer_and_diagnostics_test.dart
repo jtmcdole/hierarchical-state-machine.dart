@@ -9,6 +9,7 @@ enum States {
   choice,
   junction,
   fork,
+  join,
   parallel,
   region1,
   region2,
@@ -136,8 +137,14 @@ void main() {
               .parallel(
                 id: States.parallel,
                 children: [
-                  .composite(id: States.region1),
-                  .composite(id: States.region2),
+                  .composite(
+                    id: States.region1,
+                    completion: [.to(target: States.join)],
+                  ),
+                  .composite(
+                    id: States.region2,
+                    completion: [.to(target: States.join)],
+                  ),
                 ],
               ),
               .choice(
@@ -155,6 +162,10 @@ void main() {
                   .to(target: States.region2),
                 ],
               ),
+              .join(
+                id: States.join,
+                transitions: [.to(target: States.sub)],
+              ),
               .finish(id: States.ending),
               .terminate(id: States.term),
             ],
@@ -170,6 +181,7 @@ void main() {
         expect(machine.getState(States.choice)!.type, StateType.choice);
         expect(machine.getState(States.junction)!.type, StateType.junction);
         expect(machine.getState(States.fork)!.type, StateType.fork);
+        expect(machine.getState(States.join)!.type, StateType.join);
         expect(machine.getState(States.ending)!.type, StateType.finish);
         expect(machine.getState(States.term)!.type, StateType.terminate);
 
@@ -177,6 +189,7 @@ void main() {
         expect(machine.getState(States.choice)!.isActive, isFalse);
         expect(machine.getState(States.junction)!.isActive, isFalse);
         expect(machine.getState(States.fork)!.isActive, isFalse);
+        expect(machine.getState(States.join)!.isActive, isFalse);
         expect(machine.getState(States.term)!.isActive, isFalse);
       },
     );
