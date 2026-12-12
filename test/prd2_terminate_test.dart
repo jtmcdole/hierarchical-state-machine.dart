@@ -339,6 +339,43 @@ void main() {
         await callbackSub?.cancel();
       },
     );
+
+    test(
+      'Reading machine.settled inside onTerminated completes without throwing',
+      () async {
+        late final Machine<States, Events> machine;
+        Future<void>? settledFromCallback;
+        final machineDef = MachineBlueprint<States, Events>(
+          root: .composite(
+            id: States.root,
+            initial: States.s1,
+            children: [
+              .composite(
+                id: States.s1,
+                on: {Events.terminate: .to(target: States.t1)},
+              ),
+              .terminate(id: States.t1),
+            ],
+          ),
+        );
+
+        final (compiled, errors) = machineDef.compile(
+          observer: const TestPrintObserver(),
+          onTerminated: () {
+            settledFromCallback = machine.settled;
+          },
+        );
+        expect(errors, isEmpty);
+        machine = compiled!;
+        machine.start();
+
+        expect(await machine.handle(Events.terminate), isTrue);
+        await settledFromCallback!.timeout(const Duration(seconds: 1));
+        await machine.settled.timeout(const Duration(seconds: 1));
+        expect(machine.isRunning, isFalse);
+        expect(machine.isHandlingEvent, isFalse);
+      },
+    );
   });
 }
 
