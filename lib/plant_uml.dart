@@ -675,6 +675,28 @@ final class _StateAliases<S> {
   static final _edgeUnderscores = RegExp(r'^_+|_+$');
   // matches a leading ascii digit
   static final _leadingDigit = RegExp(r'^[0-9]');
+  static const _reservedKeywords = {
+    'state',
+    'as',
+    'end',
+    'note',
+    'title',
+    'hide',
+    'show',
+    'skinparam',
+    'scale',
+    'left',
+    'right',
+    'up',
+    'down',
+    'top',
+    'bottom',
+    'direction',
+    'header',
+    'footer',
+    'legend',
+    'caption',
+  };
 
   final Map<S, String> _aliases = {};
   final Set<String> _usedAliases = {};
@@ -687,9 +709,13 @@ final class _StateAliases<S> {
     }
   }
 
+  bool _isBareIdentifier(String raw) =>
+      _identifierPattern.hasMatch(raw) &&
+      !_reservedKeywords.contains(raw.toLowerCase());
+
   void _collectIds(BasicBlueprint<S, Object?> node, List<S> nonIdentifiers) {
     final raw = '${node.id}';
-    if (_identifierPattern.hasMatch(raw) && !_usedAliases.contains(raw)) {
+    if (_isBareIdentifier(raw) && !_usedAliases.contains(raw)) {
       _aliases.putIfAbsent(node.id, () {
         _usedAliases.add(raw);
         return raw;
@@ -717,7 +743,7 @@ final class _StateAliases<S> {
   String aliasFor(S id) {
     if (_aliases[id] case final existing?) return existing;
     final raw = '$id';
-    if (_identifierPattern.hasMatch(raw) && !_usedAliases.contains(raw)) {
+    if (_isBareIdentifier(raw) && !_usedAliases.contains(raw)) {
       _usedAliases.add(raw);
       return _aliases[id] = raw;
     }
@@ -739,6 +765,7 @@ final class _StateAliases<S> {
     final escaped = raw
         .replaceAll(r'\', r'\\')
         .replaceAll('"', r'\"')
+        .replaceAll('\r', r'\r')
         .replaceAll('\n', r'\n');
     return '"$escaped" as $alias';
   }
@@ -747,8 +774,9 @@ final class _StateAliases<S> {
     var cleaned = raw
         .replaceAll(_nonIdentifierPattern, '_')
         .replaceAll(_edgeUnderscores, '');
-    if (cleaned.isEmpty) return 'state';
-    if (_leadingDigit.hasMatch(cleaned)) {
+    if (cleaned.isEmpty) return 's_state';
+    if (_leadingDigit.hasMatch(cleaned) ||
+        _reservedKeywords.contains(cleaned.toLowerCase())) {
       cleaned = 's_$cleaned';
     }
     return cleaned;

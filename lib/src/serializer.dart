@@ -238,8 +238,13 @@ final class Serializer<S, E> {
     // machine stays clean for fallback start().
     try {
       hsm._nextEventDataId = nextEventId;
-      _restoreStates(hsm, snapshot['states'], eventPool, stateFactory);
-      _backfillParallelActiveFlags(hsm);
+      final explicitInactive = _restoreStates(
+        hsm,
+        snapshot['states'],
+        eventPool,
+        stateFactory,
+      );
+      _backfillParallelActiveFlags(hsm, explicitInactive);
       _validateRestoredTree(hsm);
     } catch (_) {
       hsm._nextEventDataId = 0;
@@ -284,30 +289,42 @@ final class Serializer<S, E> {
     }
 
     for (final entry in deferred) {
-      if (entry case {
-        'id': final int id,
-        'event': final Object rawEvent,
-        'data': final Object? data,
-        'handled': final bool handled,
-      }) {
-        if (eventPool.containsKey(id)) {
-          throw FormatException('Duplicate deferred event id "$id"');
-        }
-        final hydrated = EventData<E>(
-          eventFactory(rawEvent),
-          data != null ? dataFactory(data) : null,
-          id,
-        ).._handled = handled;
-        eventPool[id] = hydrated;
-      } else {
-        throw const FormatException('Malformed deferred event entry');
-      }
+      _hydrateDeferredEntry(entry, eventPool, eventFactory, dataFactory);
     }
 
     return eventPool;
   }
 
-  void _restoreStates(
+  void _hydrateDeferredEntry(
+    Object? entry,
+    Map<int, EventData<E>> eventPool,
+    E Function(Object) eventFactory,
+    Object? Function(Object) dataFactory,
+  ) {
+    if (entry case {
+      'id': final int id,
+      'event': final Object rawEvent,
+      'data': final Object? data,
+      'handled': final bool handled,
+    }) {
+      if (id < 0) {
+        throw FormatException('Deferred event id "$id" cannot be negative');
+      }
+      if (eventPool.containsKey(id)) {
+        throw FormatException('Duplicate deferred event id "$id"');
+      }
+      final hydrated = EventData<E>(
+        eventFactory(rawEvent),
+        data != null ? dataFactory(data) : null,
+        id,
+      ).._handled = handled;
+      eventPool[id] = hydrated;
+      return;
+    }
+    throw const FormatException('Malformed deferred event entry');
+  }
+
+  Set<State<S, E>> _restoreStates(
     Machine<S, E> hsm,
     Object? states,
     Map<int, EventData<E>> eventPool,
@@ -318,12 +335,21 @@ final class Serializer<S, E> {
     }
 
     final seenStateIds = <S>{};
+    final explicitInactive = <State<S, E>>{};
     for (final entry in states) {
       if (entry is! Map<String, Object?>) {
         throw const FormatException('Snapshot state entry must be an object');
       }
-      _restoreState(hsm, entry, eventPool, stateFactory, seenStateIds);
+      _restoreState(
+        hsm,
+        entry,
+        eventPool,
+        stateFactory,
+        seenStateIds,
+        explicitInactive,
+      );
     }
+    return explicitInactive;
   }
 
   void _restoreState(
@@ -332,6 +358,7 @@ final class Serializer<S, E> {
     Map<int, EventData<E>> eventPool,
     S Function(Object) stateFactory,
     Set<S> seenStateIds,
+    Set<State<S, E>> explicitInactive,
   ) {
     final rawId = stateData['id'];
     if (rawId == null) {
@@ -356,6 +383,9 @@ final class Serializer<S, E> {
     if (rawActive != null && rawActive is! bool) {
       throw FormatException('Invalid "active" flag for ${state.id}');
     }
+    if (rawActive == false) {
+      explicitInactive.add(state);
+    }
     state.isActive = rawActive == true;
 
     final rawCompleted = stateData['completed'];
@@ -370,6 +400,15 @@ final class Serializer<S, E> {
     // snapshots so inactive ParallelStates cannot retain stale child links.
     if (state is ParallelState<S, E>) return;
 
+    _restoreChildLinks(hsm, state, stateData, stateFactory);
+  }
+
+  void _restoreChildLinks(
+    Machine<S, E> hsm,
+    State<S, E> state,
+    Map<String, Object?> stateData,
+    S Function(Object) stateFactory,
+  ) {
     if (stateData['activeId'] case final Object rawActiveId) {
       state._active = _resolveDirectChild(
         hsm,
@@ -457,18 +496,24 @@ final class Serializer<S, E> {
     }
   }
 
-  void _backfillParallelActiveFlags(Machine<S, E> hsm) {
+  void _backfillParallelActiveFlags(
+    Machine<S, E> hsm,
+    Set<State<S, E>> explicitInactive,
+  ) {
     // Backwards compatibility: v2.x ParallelState._enter did not set isActive,
     // so snapshots saved inside a ParallelState may omit "active": true on it.
+    // Only backfill omitted flags; never overwrite explicit "active": false.
     for (final state in hsm._states.values) {
-      if (state.isActive &&
-          state is State<S, E> &&
-          state._active is ParallelState<S, E>) {
+      if (!state.isActive) continue;
+      if (state is State<S, E> &&
+          state._active is ParallelState<S, E> &&
+          !explicitInactive.contains(state._active)) {
         state._active!.isActive = true;
       }
-      if (!state.isActive) continue;
       for (var p = state.parent; p != null; p = p.parent) {
-        if (p is ParallelState<S, E>) p.isActive = true;
+        if (p is ParallelState<S, E> && !explicitInactive.contains(p)) {
+          p.isActive = true;
+        }
       }
     }
   }
@@ -479,34 +524,36 @@ final class Serializer<S, E> {
         'Snapshot root state "${hsm._root.id}" must be active',
       );
     }
+    final arrivedRegionsByParallel =
+        <ParallelState<S, E>, Map<State<S, E>, JoinState<S, E>>>{};
     for (final state in hsm._states.values) {
       if (state is State<S, E>) {
         _validateRestoredState(state);
       } else if (state is JoinState<S, E>) {
-        _validateRestoredJoin(state);
+        _validateRestoredJoin(state, arrivedRegionsByParallel);
       }
     }
   }
 
   void _validateRestoredState(State<S, E> state) {
     if (!state.isActive) {
-      if (state._regionCompleted) {
-        throw FormatException(
-          'Inactive state "${state.id}" cannot be marked completed',
-        );
-      }
-      if (state.deferredQueue.isNotEmpty) {
-        throw FormatException(
-          'Inactive state "${state.id}" cannot have deferred events',
-        );
-      }
-    }
-    if (state.isActive && state.parent != null && !state.parent!.isActive) {
+      _validateInactiveState(state);
+    } else if (state.parent != null && !state.parent!.isActive) {
       throw FormatException(
         'Active state "${state.id}" has inactive parent "${state.parent!.id}"',
       );
     }
-    if (state is ParallelState<S, E>) return;
+    if (state is ParallelState<S, E>) {
+      _validateRestoredParallel(state);
+      return;
+    }
+    if (state._regionCompleted &&
+        (state is FinalState<S, E> ||
+            (state.isSimple && state.parent is! ParallelState<S, E>))) {
+      throw FormatException(
+        'Simple state "${state.id}" cannot be marked completed',
+      );
+    }
 
     final activeChild = _findSoleActiveChild(state);
     if (!identical(state._active, activeChild)) {
@@ -525,6 +572,73 @@ final class Serializer<S, E> {
     }
   }
 
+  void _validateInactiveState(State<S, E> state) {
+    if (state._regionCompleted) {
+      throw FormatException(
+        'Inactive state "${state.id}" cannot be marked completed',
+      );
+    }
+    if (state.deferredQueue.isNotEmpty) {
+      throw FormatException(
+        'Inactive state "${state.id}" cannot have deferred events',
+      );
+    }
+  }
+
+  void _validateRestoredParallel(ParallelState<S, E> state) {
+    if (!state.isActive) return;
+    if (state._regionCompleted) {
+      if (state.parent is! ParallelState<S, E> ||
+          state._children.any((child) => child.isActive)) {
+        throw FormatException(
+          'Parallel state "${state.id}" cannot be marked completed unless it '
+          'is a completed region of an enclosing parallel state with inactive '
+          'children',
+        );
+      }
+      return;
+    }
+    if (_hasEnclosingJoinArrival(state)) {
+      if (state._children.any((child) => child.isActive)) {
+        throw FormatException(
+          'Parallel state "${state.id}" cannot have active children while a '
+          'descendant is arrived at an enclosing join',
+        );
+      }
+      return;
+    }
+    for (final child in state._children) {
+      if (!child.isActive && !_isRegionArrivedAtJoin(state, child)) {
+        throw FormatException(
+          'Active parallel state "${state.id}" has inactive region '
+          '"${child.id}" without a join arrival',
+        );
+      }
+    }
+  }
+
+  bool _hasEnclosingJoinArrival(ParallelState<S, E> state) {
+    for (var anc = state.parent; anc != null; anc = anc.parent) {
+      if (anc is ParallelState<S, E> &&
+          anc._joins.any(
+            (join) =>
+                join._arrived.any((source) => source.isDescendantOf(state)),
+          )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _isRegionArrivedAtJoin(
+    ParallelState<S, E> parallel,
+    State<S, E> region,
+  ) => parallel._joins.any(
+    (join) => join._arrived.any(
+      (source) => identical(source.path[parallel.path.length], region),
+    ),
+  );
+
   State<S, E>? _findSoleActiveChild(State<S, E> state) {
     State<S, E>? activeChild;
     for (final child in state._children) {
@@ -539,7 +653,11 @@ final class Serializer<S, E> {
     return activeChild;
   }
 
-  void _validateRestoredJoin(JoinState<S, E> join) {
+  void _validateRestoredJoin(
+    JoinState<S, E> join,
+    Map<ParallelState<S, E>, Map<State<S, E>, JoinState<S, E>>>
+    arrivedRegionsByParallel,
+  ) {
     if (join._arrived.isEmpty) return;
     final sourceParallel = join.sourceParallel;
     if (!sourceParallel.isActive) {
@@ -548,23 +666,50 @@ final class Serializer<S, E> {
         '"${sourceParallel.id}" is inactive',
       );
     }
+    final arrivedRegions = arrivedRegionsByParallel.putIfAbsent(
+      sourceParallel,
+      () => {},
+    );
     final regionIndex = sourceParallel.path.length;
     for (final source in join._arrived) {
-      if (source.isActive) {
-        throw FormatException(
-          'Arrived source "${source.id}" of join "${join.id}" cannot be active',
-        );
-      }
-      final region = source.path[regionIndex] as State<S, E>;
-      if (identical(source, region)) continue;
-      if (!region.isActive ||
-          region._active != null ||
-          region._children.any((child) => child.isActive)) {
-        throw FormatException(
-          'Region "${region.id}" for arrived source "${source.id}" of join '
-          '"${join.id}" cannot have active children',
-        );
-      }
+      _validateJoinArrival(join, source, regionIndex, arrivedRegions);
+    }
+  }
+
+  void _validateJoinArrival(
+    JoinState<S, E> join,
+    BaseState<S, E> source,
+    int regionIndex,
+    Map<State<S, E>, JoinState<S, E>> arrivedRegions,
+  ) {
+    if (source.isActive) {
+      throw FormatException(
+        'Arrived source "${source.id}" of join "${join.id}" cannot be active',
+      );
+    }
+    final region = source.path[regionIndex] as State<S, E>;
+    final existingJoin = arrivedRegions[region];
+    if (existingJoin != null) {
+      throw FormatException(
+        'Region "${region.id}" cannot be arrived at multiple joins '
+        '("${existingJoin.id}" and "${join.id}")',
+      );
+    }
+    arrivedRegions[region] = join;
+    if (region._regionCompleted) {
+      throw FormatException(
+        'Arrived region "${region.id}" of join "${join.id}" cannot be marked '
+        'completed',
+      );
+    }
+    if (identical(source, region)) return;
+    if (!region.isActive ||
+        region._active != null ||
+        region._children.any((child) => child.isActive)) {
+      throw FormatException(
+        'Region "${region.id}" for arrived source "${source.id}" of join '
+        '"${join.id}" cannot have active children',
+      );
     }
   }
 
