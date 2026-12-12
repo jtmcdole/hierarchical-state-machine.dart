@@ -160,6 +160,56 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     hsm._enqueueCompletion(completingState);
   }
 
+  /// Handles completion arrival at a [JoinState] (PSSM `Join 001–003`).
+  ///
+  /// When [outgoing] is `null` (non-final arrival), exits [this] and any
+  /// intermediate composites up to the owning direct region of
+  /// `join.sourceParallel` while leaving sibling regions active. When
+  /// [outgoing] is non-null (final arrival), exits remaining active regions
+  /// and `sourceParallel` up to the outgoing LCA, runs incoming and outgoing
+  /// actions, and enters the outgoing target.
+  void _transitionToJoin(
+    JoinState<S, E> join, {
+    ActionFunction<E?, Object?>? action,
+    CompletionHandler<S, E>? outgoing,
+    _JunctionResolution<S, E>? outgoingResolution,
+  }) {
+    if (outgoing == null) {
+      hsm._notifyTransition(this, join, null, null, .external);
+      final region = path[join.sourceParallel.path.length] as State<S, E>;
+      if (identical(this, region)) {
+        final released = <EventData<E>>{};
+        region._exit(released: released);
+        hsm._flushDeferredReplays(released);
+      } else {
+        _exitToLca(region, region.path);
+      }
+      if (!hsm.isRunning) return;
+      action?.call(null, null);
+      if (!hsm.isRunning) return;
+      join._arrived.add(this);
+      return;
+    }
+
+    final sourceParallel = join.sourceParallel;
+    final outgoingAction = outgoing.action;
+    void combinedAction(E? event, Object? data) {
+      action?.call(event, data);
+      if (!hsm.isRunning) return;
+      join._arrived.clear();
+      outgoingAction?.call();
+    }
+
+    sourceParallel._executeResolvedTransition(
+      outgoing.target!,
+      outgoingResolution!,
+      kind: outgoing.kind,
+      history: outgoing.history,
+      lca: outgoing.lca,
+      action: combinedAction,
+    );
+  }
+
   void _runWithJunctionResolution(
     _JunctionResolution<S, E> resolution,
     void Function() body,
@@ -345,6 +395,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
       case ChoiceState<S, E>() ||
           JunctionState<S, E>() ||
           ForkState<S, E>() ||
+          JoinState<S, E>() ||
           TerminateState<S, E>():
         break;
     }

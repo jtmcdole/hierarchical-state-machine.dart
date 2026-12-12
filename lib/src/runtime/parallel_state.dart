@@ -15,6 +15,11 @@ final class ParallelState<S, E> extends State<S, E> {
   // isActive ends up true again under a new generation.
   int _entryGeneration = 0;
 
+  // Join pseudostates fed by orthogonal regions of this parallel state.
+  // Cleared whenever this parallel state exits so stale partial arrivals never
+  // leak across re-entries.
+  final List<JoinState<S, E>> _joins = [];
+
   /// A state in which all direct descendants are active at the same time.
   ///
   /// States can handle events by registering [EventHandler] via [addHandler].
@@ -100,6 +105,7 @@ final class ParallelState<S, E> extends State<S, E> {
     // Scan every region in declaration order so PSSM Deferred 004-A/B holds
     // regardless of region ordering and guard side-effects (e.g. stop()) run.
     for (final child in _children) {
+      if (!child.isActive) continue;
       final result = child._selectTransitions(eventData);
       if (_isEntryInterrupted(generation)) {
         return const _UnhandledSelection();
@@ -220,6 +226,9 @@ final class ParallelState<S, E> extends State<S, E> {
       _regionCompleted = false;
       _completionDispatched = false;
       _activityCompleted = true;
+      for (final join in _joins) {
+        join._arrived.clear();
+      }
     }
 
     _collectReleasedDeferrals(released);

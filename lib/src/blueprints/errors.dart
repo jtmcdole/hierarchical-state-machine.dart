@@ -50,6 +50,19 @@ final class ForkValidationError<S> extends ValidationError {
     : super('ForkState "$forkId" validation failed: $details');
 }
 
+/// Thrown when a JoinState fails structural validation.
+final class JoinValidationError<S> extends ValidationError {
+  /// The identifier of the invalid join state.
+  final S joinId;
+
+  /// Additional details about the validation failure.
+  final String details;
+
+  /// Thrown when a JoinState fails structural validation.
+  JoinValidationError(this.joinId, this.details)
+    : super('JoinState "$joinId" validation failed: $details');
+}
+
 /// Thrown when a transition configuration is invalid.
 final class TransitionError<S> extends ValidationError {
   /// The identifier of the source state.

@@ -34,6 +34,10 @@ enum StateType {
   /// A pseudostate that splits a transition into multiple simultaneous paths.
   fork,
 
+  /// A pseudostate that synchronizes completion transitions from orthogonal
+  /// regions of a parallel state.
+  join,
+
   /// A state representing a final node in a region.
   finish,
 
@@ -51,6 +55,7 @@ extension StateTypeExtension<S, E> on HsmState<S, E> {
     ChoiceState<S, E> _ => .choice,
     JunctionState<S, E> _ => .junction,
     ForkState<S, E> _ => .fork,
+    JoinState<S, E> _ => .join,
     TerminateState<S, E> _ => .terminate,
   };
 }
