@@ -140,6 +140,42 @@ final class CompletionHandler<S, E> {
   });
 }
 
+/// A handler for relative time-triggered transitions (`after`).
+final class AfterHandler<S, E> {
+  /// The delay after state entry before this handler fires.
+  final Duration duration;
+
+  /// The destination state for this transition, or `null` for an internal
+  /// time-triggered transition.
+  final BaseState<S, E>? target;
+
+  /// The lowest common ancestor between source and [target], pre-calculated
+  /// during compilation.
+  BaseState<S, E>? lca;
+
+  /// An optional guard function that must return true for the transition to be taken.
+  final bool Function()? guard;
+
+  /// An optional effect behavior executed when this transition is taken.
+  final void Function()? action;
+
+  /// Whether the transition is local or external.
+  final TransitionKind kind;
+
+  /// The type of history restoration to apply when entering [target].
+  final HistoryType history;
+
+  /// Creates a new [AfterHandler] with the specified configuration.
+  AfterHandler({
+    required this.duration,
+    this.target,
+    this.guard,
+    this.action,
+    this.history = .none,
+    this.kind = .local,
+  });
+}
+
 /// Function signature for state entrance/exit behaviors.
 typedef StateFunction = void Function();
 

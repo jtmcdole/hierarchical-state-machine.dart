@@ -198,6 +198,7 @@ final class ParallelState<S, E> extends State<S, E> {
     // cleared this parallel state.
     if (!isActive || _exiting) return;
 
+    _cancelTimers();
     _cancelActivity();
     // Re-check in case a whenCancelled callback called stop() and already
     // exited this parallel state bottom-up.

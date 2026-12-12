@@ -467,6 +467,9 @@ final class Serializer<S, E> {
     if (state.isActive && hsm.isRunning) {
       state._startActivity();
     }
+    if (state.isActive && hsm.isRunning) {
+      state._startTimers();
+    }
   }
 }
 

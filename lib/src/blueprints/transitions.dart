@@ -191,6 +191,55 @@ final class CompletionBlueprint<S, E> {
        );
 }
 
+/// Defines a relative time-triggered transition (`after`) on a state.
+///
+/// Timers start after the owning state completes `entry` and are cancelled
+/// synchronously before `exit` or when the machine stops or terminates.
+/// Multiple [AfterBlueprint] entries with the same [duration] share one timer
+/// and evaluate guards in declaration order.
+final class AfterBlueprint<S, E> {
+  /// Relative delay after entering the owning state before firing.
+  final Duration duration;
+
+  /// Optional unique identifier of the destination state.
+  ///
+  /// When `null`, this transition is internal and leaves the state's active
+  /// timers and `doActivity` running.
+  final S? target;
+
+  /// Optional guard evaluated when the timer expires.
+  final bool Function()? guard;
+
+  /// Optional effect executed when this transition is taken.
+  final void Function()? action;
+
+  /// Whether the transition is local or external.
+  final TransitionKind kind;
+
+  /// The history restoration strategy to use when entering [target].
+  final HistoryType history;
+
+  /// Creates a relative time-triggered transition.
+  const AfterBlueprint({
+    required this.duration,
+    this.target,
+    this.guard,
+    this.action,
+    this.kind = .local,
+    this.history = .none,
+  });
+
+  /// Shorthand for defining a relative time-triggered transition.
+  const AfterBlueprint.to(
+    this.duration, {
+    this.target,
+    this.guard,
+    this.action,
+    this.kind = .local,
+    this.history = .none,
+  });
+}
+
 /// Extension to provide [copyWith] for [TransitionBlueprint].
 extension TransitionBlueprintX<S, E> on TransitionBlueprint<S, E> {
   /// Creates a copy of this [TransitionBlueprint] with the specified fields
@@ -279,6 +328,32 @@ extension CompletionBlueprintX<S, E> on CompletionBlueprint<S, E> {
     HistoryType? history,
   }) {
     return CompletionBlueprint(
+      target: target != null ? target.to : this.target,
+      guard: guard != null ? guard.to : this.guard,
+      action: action != null ? action.to : this.action,
+      kind: kind ?? this.kind,
+      history: history ?? this.history,
+    );
+  }
+}
+
+/// Extension to provide [copyWith] for [AfterBlueprint].
+extension AfterBlueprintX<S, E> on AfterBlueprint<S, E> {
+  /// Creates a copy of this [AfterBlueprint] with the specified fields
+  /// replaced.
+  ///
+  /// Nullable fields use a Record with a named `to` field to allow setting
+  /// the field to `null`.
+  AfterBlueprint<S, E> copyWith({
+    Duration? duration,
+    ({S? to})? target,
+    ({bool Function()? to})? guard,
+    ({void Function()? to})? action,
+    TransitionKind? kind,
+    HistoryType? history,
+  }) {
+    return AfterBlueprint(
+      duration: duration ?? this.duration,
       target: target != null ? target.to : this.target,
       guard: guard != null ? guard.to : this.guard,
       action: action != null ? action.to : this.action,
