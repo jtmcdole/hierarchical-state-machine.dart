@@ -15,7 +15,7 @@ enum ParallelSeparator {
 }
 
 /// An encoder that converts a [MachineBlueprint] into a PlantUML string.
-class PlantUmlEncoder<S, E> {
+final class PlantUmlEncoder<S, E> {
   /// Options for configuring the layout direction (e.g., 'left to right').
   final String? direction;
 
@@ -26,7 +26,7 @@ class PlantUmlEncoder<S, E> {
   final ParallelSeparator parallelSeparator;
 
   /// Creates a new [PlantUmlEncoder] with the specified options.
-  PlantUmlEncoder({
+  const PlantUmlEncoder({
     this.direction,
     this.skinparams = const [],
     this.parallelSeparator = .horizontal,
@@ -69,10 +69,11 @@ class PlantUmlEncoder<S, E> {
 
   bool _containsFork(BasicBlueprint<S, E> blueprint) => switch (blueprint) {
     ForkBlueprint<S, E>() => true,
-    CompositeBlueprint<S, E>(:final children) => children.any(
-      (child) => _containsFork(child),
-    ),
-    _ => false,
+    CompositeBlueprint<S, E>(:final children) ||
+    ParallelBlueprint<S, E>(:final children) => children.any(_containsFork),
+    ChoiceBlueprint<S, E>() ||
+    FinalBlueprint<S, E>() ||
+    TerminateBlueprint<S, E>() => false,
   };
 
   void _encodeState(
@@ -106,8 +107,6 @@ class PlantUmlEncoder<S, E> {
           spaces,
           hasForks: hasForks,
         );
-      default:
-        buffer.writeln('${spaces}state ${definition.id}');
     }
   }
 
@@ -119,7 +118,16 @@ class PlantUmlEncoder<S, E> {
     required bool hasForks,
   }) {
     buffer.writeln('${spaces}state ${definition.id} {');
-    _encodeStateDetails(definition, buffer, indent + 1);
+    _encodeStateDetails(
+      id: definition.id,
+      entry: definition.entry,
+      exit: definition.exit,
+      on: definition.on,
+      completion: definition.completion,
+      defer: const {},
+      buffer: buffer,
+      indent: indent + 1,
+    );
     for (var i = 0; i < definition.children.length; i++) {
       // Omit region separators when the blueprint contains a fork so PlantUML
       // can render cross-region fork arrows without syntax errors.
@@ -144,7 +152,16 @@ class PlantUmlEncoder<S, E> {
     required bool hasForks,
   }) {
     buffer.writeln('${spaces}state ${definition.id} {');
-    _encodeStateDetails(definition, buffer, indent + 1);
+    _encodeStateDetails(
+      id: definition.id,
+      entry: definition.entry,
+      exit: definition.exit,
+      on: definition.on,
+      completion: definition.completion,
+      defer: definition.defer,
+      buffer: buffer,
+      indent: indent + 1,
+    );
     if (definition.initial != null) {
       buffer.write('$spaces  [*] --> ${definition.initial}');
       if (definition.initialAction != null) {
@@ -158,29 +175,33 @@ class PlantUmlEncoder<S, E> {
     buffer.writeln('$spaces}');
   }
 
-  void _encodeStateDetails(
-    CompositeBlueprint<S, E> definition,
-    StringBuffer buffer,
-    int indent,
-  ) {
+  void _encodeStateDetails({
+    required S id,
+    required StateFunction? entry,
+    required StateFunction? exit,
+    required Map<E, TransitionBlueprint<S, E>>? on,
+    required List<CompletionBlueprint<S, E>>? completion,
+    required Set<E> defer,
+    required StringBuffer buffer,
+    required int indent,
+  }) {
     final spaces = '  ' * indent;
-    final id = definition.id;
 
-    if (definition.entry != null) {
+    if (entry != null) {
       buffer.writeln('$spaces$id : onEnter: Action()');
     }
-    if (definition.exit != null) {
+    if (exit != null) {
       buffer.writeln('$spaces$id : onExit: Action()');
     }
 
     // Render targetless event handlers and completions inside the state body;
     // transitions with a target are emitted as arrows in Pass 3.
-    _encodeInternalTransitions(definition, buffer, spaces);
-    _encodeInternalCompletions(definition, buffer, spaces);
+    _encodeInternalTransitions(id, on, buffer, spaces);
+    _encodeInternalCompletions(id, completion, buffer, spaces);
 
-    if (definition.defer.isNotEmpty) {
+    if (defer.isNotEmpty) {
       buffer.write('$spaces$id : defer:');
-      for (final event in definition.defer) {
+      for (final event in defer) {
         buffer.write('\\l  $event,');
       }
       buffer.writeln();
@@ -188,11 +209,11 @@ class PlantUmlEncoder<S, E> {
   }
 
   void _encodeInternalTransitions(
-    CompositeBlueprint<S, E> definition,
+    S id,
+    Map<E, TransitionBlueprint<S, E>>? on,
     StringBuffer buffer,
     String spaces,
   ) {
-    final on = definition.on;
     if (on == null) return;
 
     for (final MapEntry(key: event, value: trans) in on.entries) {
@@ -201,7 +222,7 @@ class PlantUmlEncoder<S, E> {
           _writeInternalTransition(
             buffer,
             spaces,
-            definition.id,
+            id,
             eventLabel: '$event',
             hasGuard: branch.guard != null,
             hasAction: branch.action != null,
@@ -212,11 +233,11 @@ class PlantUmlEncoder<S, E> {
   }
 
   void _encodeInternalCompletions(
-    CompositeBlueprint<S, E> definition,
+    S id,
+    List<CompletionBlueprint<S, E>>? completions,
     StringBuffer buffer,
     String spaces,
   ) {
-    final completions = definition.completion;
     if (completions == null) return;
 
     for (final comp in completions) {
@@ -224,7 +245,7 @@ class PlantUmlEncoder<S, E> {
         _writeInternalTransition(
           buffer,
           spaces,
-          definition.id,
+          id,
           hasGuard: comp.guard != null,
           hasAction: comp.action != null,
         );
@@ -274,7 +295,23 @@ class PlantUmlEncoder<S, E> {
           );
         }
       case CompositeBlueprint<S, E>():
-        _encodeCompositeTransitions(definition, buffer);
+        _encodeStateTransitions(
+          definition.id,
+          definition.on,
+          definition.completion,
+          definition.children,
+          buffer,
+        );
+      case ParallelBlueprint<S, E>():
+        _encodeStateTransitions(
+          definition.id,
+          definition.on,
+          definition.completion,
+          definition.children,
+          buffer,
+        );
+      case FinalBlueprint<S, E>() || TerminateBlueprint<S, E>():
+        break;
     }
   }
 
@@ -308,32 +345,36 @@ class PlantUmlEncoder<S, E> {
     }
   }
 
-  void _encodeCompositeTransitions(
-    CompositeBlueprint<S, E> definition,
+  void _encodeStateTransitions(
+    S id,
+    Map<E, TransitionBlueprint<S, E>>? on,
+    List<CompletionBlueprint<S, E>>? completion,
+    List<BasicBlueprint<S, E>> children,
     StringBuffer buffer,
   ) {
     // Expand event handlers (including TransitionBlueprint.any multi-branches)
     // and external completion transitions, then recurse into child states.
-    final onEntries = definition.on?.entries ?? const [];
-    for (final MapEntry(key: event, value: trans) in onEntries) {
-      for (final branch in trans.transitions) {
-        _writeTransition(
-          buffer,
-          definition.id,
-          target: branch.target,
-          history: branch.history,
-          hasGuard: branch.guard != null,
-          hasAction: branch.action != null,
-          eventLabel: '$event',
-        );
+    if (on != null) {
+      for (final MapEntry(key: event, value: trans) in on.entries) {
+        for (final branch in trans.transitions) {
+          _writeTransition(
+            buffer,
+            id,
+            target: branch.target,
+            history: branch.history,
+            hasGuard: branch.guard != null,
+            hasAction: branch.action != null,
+            eventLabel: '$event',
+          );
+        }
       }
     }
 
-    if (definition.completion case final completions?) {
-      for (final comp in completions) {
+    if (completion != null) {
+      for (final comp in completion) {
         _writeTransition(
           buffer,
-          definition.id,
+          id,
           target: comp.target,
           history: comp.history,
           hasGuard: comp.guard != null,
@@ -342,7 +383,7 @@ class PlantUmlEncoder<S, E> {
       }
     }
 
-    for (final child in definition.children) {
+    for (final child in children) {
       _encodeTransitions(child, buffer);
     }
   }
