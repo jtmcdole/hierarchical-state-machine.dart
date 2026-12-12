@@ -2100,7 +2100,266 @@ void main() {
         expect(log, ['exit:b', 'exit:root', 'action', 'enter:root', 'enter:a']);
       },
     );
+
+    test(
+      'isActive stays true during onExit and re-entrant stop inside child or parent onExit exits cleanly once',
+      () async {
+        final activeDuringExit = <String, bool>{};
+        final exitLog = <String>[];
+        late Machine<String, String> machine;
+
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'parent',
+            exit: () {
+              activeDuringExit['root'] = machine.getState('root')!.isActive;
+              exitLog.add('exit:root');
+            },
+            children: [
+              .composite(
+                id: 'parent',
+                initial: 'child',
+                exit: () {
+                  activeDuringExit['parent'] = machine
+                      .getState('parent')!
+                      .isActive;
+                  exitLog.add('exit:parent');
+                },
+                children: [
+                  .composite(
+                    id: 'child',
+                    on: {'leave': .to(target: 'other')},
+                    exit: () {
+                      activeDuringExit['child'] = machine
+                          .getState('child')!
+                          .isActive;
+                      exitLog.add('exit:child');
+                      expect(machine.stop(), isTrue);
+                    },
+                  ),
+                ],
+              ),
+              .composite(id: 'other'),
+            ],
+          ),
+        );
+
+        final (compiled, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine = compiled!;
+        machine.start();
+
+        await machine.handle('leave');
+        expect(machine.isRunning, isFalse);
+        expect(activeDuringExit, {'child': true, 'parent': true, 'root': true});
+        expect(exitLog, ['exit:child', 'exit:parent', 'exit:root']);
+        expect(machine.getState('child')!.isActive, isFalse);
+        expect(machine.getState('parent')!.isActive, isFalse);
+        expect(machine.getState('root')!.isActive, isFalse);
+
+        // Also test re-entrant stop() inside parent's own onExit.
+        final parentExitLog = <String>[];
+        final parentActiveDuringExit = <String, bool>{};
+        late Machine<String, String> m2;
+        final bp2 = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'parent',
+            exit: () {
+              parentActiveDuringExit['root'] = m2.getState('root')!.isActive;
+              parentExitLog.add('exit:root');
+            },
+            children: [
+              .composite(
+                id: 'parent',
+                initial: 'child',
+                on: {'leave': .to(target: 'other')},
+                exit: () {
+                  parentActiveDuringExit['parent'] = m2
+                      .getState('parent')!
+                      .isActive;
+                  parentExitLog.add('exit:parent');
+                  expect(m2.stop(), isTrue);
+                },
+                children: [
+                  .composite(
+                    id: 'child',
+                    exit: () {
+                      parentActiveDuringExit['child'] = m2
+                          .getState('child')!
+                          .isActive;
+                      parentExitLog.add('exit:child');
+                    },
+                  ),
+                ],
+              ),
+              .composite(id: 'other'),
+            ],
+          ),
+        );
+        final (c2, e2) = bp2.compile();
+        expect(e2, isEmpty);
+        m2 = c2!;
+        m2.start();
+
+        await m2.handle('leave');
+        expect(m2.isRunning, isFalse);
+        expect(parentActiveDuringExit, {
+          'child': true,
+          'parent': true,
+          'root': true,
+        });
+        expect(parentExitLog, ['exit:child', 'exit:parent', 'exit:root']);
+      },
+    );
+
+    test(
+      're-entrant start inside onMachineStarting returns false and throw reverts to unstarted',
+      () {
+        final log = <String>[];
+        var shouldThrow = true;
+        final observer = _StartingHookObserver((m) {
+          log.add('starting');
+          if (shouldThrow) {
+            shouldThrow = false;
+            throw StateError('starting boom');
+          }
+          expect(m.start(), isFalse);
+        });
+
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(id: 'root', entry: () => log.add('enter:root')),
+        );
+        final (machine, errors) = blueprint.compile(observer: observer);
+        expect(errors, isEmpty);
+
+        expect(() => machine!.start(), throwsStateError);
+        expect(machine!.isRunning, isFalse);
+
+        // After reverting to unstarted, start() succeeds once without re-entry.
+        expect(machine.start(), isTrue);
+        expect(machine.isRunning, isTrue);
+        expect(log, ['starting', 'starting', 'enter:root']);
+      },
+    );
+
+    test(
+      'onTerminated runs even when observer.onMachineTerminated throws',
+      () async {
+        var onTerminatedCalled = false;
+        final observer = _ThrowingTerminateObserver();
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'a',
+            children: [
+              .composite(
+                id: 'a',
+                on: {'halt': .to(target: 'term')},
+              ),
+              .terminate(id: 'term'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile(
+          observer: observer,
+          onTerminated: () => onTerminatedCalled = true,
+        );
+        expect(errors, isEmpty);
+        machine!.start();
+
+        await expectLater(machine.handle('halt'), throwsStateError);
+        expect(onTerminatedCalled, isTrue);
+        expect(machine.isRunning, isFalse);
+      },
+    );
+
+    test(
+      'onEventQueued is skipped when stopped and stop inside onEventDeferred does not leak into deferredQueue',
+      () async {
+        final queued = <String>[];
+        late Machine<String, String> machine;
+        final observer = _DeferralStopObserver(
+          onQueued: (e) => queued.add(e),
+          onDeferred: () => machine.stop(),
+        );
+
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'a',
+            children: [
+              .composite(id: 'a', defer: {'hold'}),
+            ],
+          ),
+        );
+
+        final (compiled, errors) = blueprint.compile(observer: observer);
+        expect(errors, isEmpty);
+        machine = compiled!;
+
+        // Unstarted machine must not emit onEventQueued.
+        expect(await machine.handle('before_start'), isFalse);
+        expect(queued, isEmpty);
+
+        machine.start();
+        expect(await machine.handle('hold'), isFalse);
+        expect(machine.isRunning, isFalse);
+        expect(
+          (machine.getState('a') as State<String, String>).deferredQueue,
+          isEmpty,
+        );
+
+        // Stopped machine must not emit onEventQueued.
+        queued.clear();
+        expect(await machine.handle('after_stop'), isFalse);
+        expect(queued, isEmpty);
+      },
+    );
   });
+}
+
+final class _StartingHookObserver extends MachineObserver<String, String> {
+  final void Function(Machine<String, String>) onStarting;
+  _StartingHookObserver(this.onStarting);
+
+  @override
+  void onMachineStarting(Machine<String, String> machine) =>
+      onStarting(machine);
+}
+
+final class _ThrowingTerminateObserver extends MachineObserver<String, String> {
+  @override
+  void onMachineTerminated(Machine<String, String> machine) {
+    throw StateError('terminated observer boom');
+  }
+}
+
+final class _DeferralStopObserver extends MachineObserver<String, String> {
+  final void Function(String) onQueued;
+  final void Function() onDeferred;
+
+  _DeferralStopObserver({required this.onQueued, required this.onDeferred});
+
+  @override
+  void onEventQueued(
+    Machine<String, String> machine,
+    String event,
+    Object? data,
+  ) {
+    onQueued(event);
+  }
+
+  @override
+  void onEventDeferred(
+    HsmState<String, String> state,
+    String event,
+    Object? data,
+  ) {
+    onDeferred();
+  }
 }
 
 enum TestEvents { one, two, three, four }
