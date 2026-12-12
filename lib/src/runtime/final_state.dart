@@ -6,7 +6,7 @@ part of '../machine.dart';
 /// triggers a completion check on the parent state.
 final class FinalState<S, E> extends State<S, E> {
   /// Creates a new [FinalState] with the specified [id].
-  FinalState(super.id, super.hsm, {super.parent});
+  FinalState(super.id, super.hsm, {super.parent}) : super(isSimple: false);
 
   @override
   (HandledStatus, Set<EventData<E>>?) _handle(EventData<E> eventData) {

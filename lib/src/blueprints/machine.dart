@@ -188,6 +188,7 @@ final class MachineBlueprint<S, E> {
       parent: parent,
       onEnter: def.entry,
       onExit: def.exit,
+      isSimple: def.children.isEmpty,
     );
     for (final event in def.defer) {
       composite.addDeferral(event);
