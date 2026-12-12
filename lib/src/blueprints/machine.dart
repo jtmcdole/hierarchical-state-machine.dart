@@ -25,7 +25,7 @@ class MachineBlueprint<S, E> {
     final machine = Machine<S, E>._uninitialized(
       name: name ?? '',
       onTerminated: onTerminated,
-      observer: observer ?? NoOpObserver<S, E>(),
+      observer: observer,
     );
 
     // Pass 1: Create all state objects and build the tree structure.
@@ -37,15 +37,10 @@ class MachineBlueprint<S, E> {
     }
 
     // Pass 2: Resolve transition targets and initial states.
-    _resolveHierarchy(root, machine, statesMap, errors);
+    _resolveHierarchy(root, statesMap, errors);
 
     if (errors.isNotEmpty) {
       return (null, errors);
-    }
-
-    // Pass 3: Pre-calculate paths for optimization.
-    for (final state in statesMap.values) {
-      state.path;
     }
 
     machine._setRoot(runtimeRoot, statesMap);
@@ -139,26 +134,25 @@ class MachineBlueprint<S, E> {
 
   void _resolveHierarchy(
     BasicBlueprint<S, E> def,
-    Machine<S, E> hsm,
     Map<S, BaseState<S, E>> statesMap,
     List<ValidationError> errors,
   ) {
     final state = statesMap[def.id];
-    if (state == null) return;
-
-    if (def is CompositeBlueprint<S, E> && state is State<S, E>) {
-      _resolveComposite(def, state, hsm, statesMap, errors);
-    } else if (def is ForkBlueprint<S, E> && state is ForkState<S, E>) {
-      _resolveFork(def, state, hsm, statesMap, errors);
-    } else if (def is ChoiceBlueprint<S, E> && state is ChoiceState<S, E>) {
-      _resolveChoice(def, state, hsm, statesMap, errors);
+    switch ((def, state)) {
+      case (final CompositeBlueprint<S, E> composite, final State<S, E> s):
+        _resolveComposite(composite, s, statesMap, errors);
+      case (final ForkBlueprint<S, E> fork, final ForkState<S, E> s):
+        _resolveFork(fork, s, statesMap, errors);
+      case (final ChoiceBlueprint<S, E> choice, final ChoiceState<S, E> s):
+        _resolveChoice(choice, s, statesMap, errors);
+      case _:
+        break;
     }
   }
 
   void _resolveChoice(
     ChoiceBlueprint<S, E> def,
     ChoiceState<S, E> choice,
-    Machine<S, E> hsm,
     Map<S, BaseState<S, E>> statesMap,
     List<ValidationError> errors,
   ) {
@@ -175,16 +169,13 @@ class MachineBlueprint<S, E> {
         kind: defaultTransDef.kind,
         history: defaultTransDef.history,
       );
-      if (defaultTarget is ParallelState<S, E> &&
-          defaultTransDef.history == .shallow) {
-        errors.add(
-          TransitionError(
-            choice.id,
-            defaultTarget.id,
-            'choice default transition cannot target parallel state with shallow history',
-          ),
-        );
-      }
+      _validateParallelHistory(
+        choice,
+        defaultTarget,
+        defaultTransDef.history,
+        errors,
+        prefix: 'choice default transition',
+      );
 
       final lca = _resolveLca(choice, defaultTarget, defaultTransDef.kind);
       choice.defaultChoice.lca = lca;
@@ -232,15 +223,13 @@ class MachineBlueprint<S, E> {
       kind: optionDef.kind,
       history: optionDef.history,
     );
-    if (target is ParallelState<S, E> && optionDef.history == .shallow) {
-      errors.add(
-        TransitionError(
-          choice.id,
-          target.id,
-          'choice optional transition cannot target parallel state with shallow history',
-        ),
-      );
-    }
+    _validateParallelHistory(
+      choice,
+      target,
+      optionDef.history,
+      errors,
+      prefix: 'choice optional transition',
+    );
 
     final lca = _resolveLca(choice, target, optionDef.kind);
     handler.lca = lca;
@@ -251,7 +240,6 @@ class MachineBlueprint<S, E> {
   void _resolveFork(
     ForkBlueprint<S, E> def,
     ForkState<S, E> fork,
-    Machine<S, E> hsm,
     Map<S, BaseState<S, E>> statesMap,
     List<ValidationError> errors,
   ) {
@@ -269,17 +257,14 @@ class MachineBlueprint<S, E> {
         history: transDef.history,
       );
 
-      if (target is ParallelState<S, E> && forkTrans.history == .shallow) {
-        errors.add(
-          TransitionError(
-            fork.id,
-            target.id,
-            'fork transition cannot target parallel state with shallow history',
-          ),
-        );
-      }
+      _validateParallelHistory(
+        fork,
+        target,
+        forkTrans.history,
+        errors,
+        prefix: 'fork transition',
+      );
 
-      forkTrans.lca = lowestCommonAncestor(fork, target);
       fork.children.add(forkTrans);
     }
 
@@ -341,7 +326,7 @@ class MachineBlueprint<S, E> {
 
     // 4. Each orthogonal region targeted at most once.
     final regionMap = <BaseState<S, E>, BaseState<S, E>>{};
-    for (var target in targets) {
+    for (final target in targets) {
       final path = target.path;
       final pIndex = path.indexOf(p);
 
@@ -375,7 +360,6 @@ class MachineBlueprint<S, E> {
   void _resolveComposite(
     CompositeBlueprint<S, E> def,
     State<S, E> state,
-    Machine<S, E> hsm,
     Map<S, BaseState<S, E>> statesMap,
     List<ValidationError> errors,
   ) {
@@ -393,53 +377,54 @@ class MachineBlueprint<S, E> {
 
     // Expand TransitionBlueprint.any branches in declaration order and resolve
     // each event handler's target, LCA, and orthogonal boundary rules.
-    for (final MapEntry(key: event, value: transDef)
-        in (def.on ?? {}).entries) {
-      for (final subDef in transDef.transitions) {
-        _resolveTransitionDefinition(
-          subDef,
-          statesMap,
-          errors,
-          def,
-          event,
-          state,
-        );
+    if (def.on case final on?) {
+      for (final MapEntry(key: event, value: transDef) in on.entries) {
+        for (final subDef in transDef.transitions) {
+          _resolveTransitionDefinition(
+            subDef,
+            statesMap,
+            errors,
+            def,
+            event,
+            state,
+          );
+        }
       }
     }
 
     // Map completion handlers
-    for (final compDef in (def.completion ?? <CompletionBlueprint<S, E>>[])) {
-      final targetId = compDef.target;
-      final target = targetId != null ? statesMap[targetId] : null;
-      if (targetId != null && target == null) {
-        errors.add(MissingStateError(targetId, def.id, 'completion handler'));
-      }
-      state.addCompletionHandler(
-        target: target,
-        guard: compDef.guard,
-        action: compDef.action,
-        kind: compDef.kind,
-        history: compDef.history,
-      );
-      if (target != null) {
-        final lca = _resolveLca(state, target, compDef.kind);
-        state.completionHandlers.last.lca = lca;
-        if (target is ParallelState<S, E> && compDef.history == .shallow) {
-          errors.add(
-            TransitionError(
-              state.id,
-              target.id,
-              'completion cannot target parallel state with shallow history',
-            ),
-          );
+    if (def.completion case final completions?) {
+      for (final compDef in completions) {
+        final targetId = compDef.target;
+        final target = targetId != null ? statesMap[targetId] : null;
+        if (targetId != null && target == null) {
+          errors.add(MissingStateError(targetId, def.id, 'completion handler'));
         }
-        _validateOrthogonalTransition(state, target, lca, errors);
+        state.addCompletionHandler(
+          target: target,
+          guard: compDef.guard,
+          action: compDef.action,
+          kind: compDef.kind,
+          history: compDef.history,
+        );
+        if (target != null) {
+          final lca = _resolveLca(state, target, compDef.kind);
+          state.completionHandlers.last.lca = lca;
+          _validateParallelHistory(
+            state,
+            target,
+            compDef.history,
+            errors,
+            prefix: 'completion',
+          );
+          _validateOrthogonalTransition(state, target, lca, errors);
+        }
       }
     }
 
     // Recurse
     for (final childDef in def.children) {
-      _resolveHierarchy(childDef, hsm, statesMap, errors);
+      _resolveHierarchy(childDef, statesMap, errors);
     }
   }
 
@@ -472,16 +457,23 @@ class MachineBlueprint<S, E> {
     handlers.last.lca = lca;
 
     if (target != null) {
-      if (target is ParallelState<S, E> && transDef.history == .shallow) {
-        errors.add(
-          TransitionError(
-            state.id,
-            target.id,
-            'cannot target parallel state with shallow history',
-          ),
-        );
-      }
+      _validateParallelHistory(state, target, transDef.history, errors);
       _validateOrthogonalTransition(state, target, lca, errors);
+    }
+  }
+
+  void _validateParallelHistory(
+    BaseState<S, E> source,
+    BaseState<S, E> target,
+    HistoryType history,
+    List<ValidationError> errors, {
+    String? prefix,
+  }) {
+    if (target is ParallelState<S, E> && history == .shallow) {
+      final details = prefix == null
+          ? 'cannot target parallel state with shallow history'
+          : '$prefix cannot target parallel state with shallow history';
+      errors.add(TransitionError(source.id, target.id, details));
     }
   }
 

@@ -14,11 +14,8 @@ part of '../machine.dart';
 /// > [!IMPORTANT] Choice states may be the target of completions and thus carry
 /// > no event or data.
 final class ChoiceState<S, E> extends BaseState<S, E> {
-  EventHandler<S, E>? _defaultChoice;
-
   /// The transition to take if none of the [choiceOptions] guards evaluate to true.
-  EventHandler<S, E> get defaultChoice => _defaultChoice!;
-  set defaultChoice(EventHandler<S, E> value) => _defaultChoice = value;
+  late EventHandler<S, E> defaultChoice;
 
   /// List of choice handlers that have guards.
   ///
@@ -30,30 +27,7 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
   bool get isActive => false;
 
   /// Creates a new [ChoiceState] with the specified configuration.
-  ChoiceState(
-    super.id,
-    super.hsm, {
-    BaseState<S, E>? defaultTarget,
-    ActionFunction<E?, Object?>? action,
-    TransitionKind kind = TransitionKind.local,
-    HistoryType history = HistoryType.none,
-    super.parent,
-  }) {
-    if (defaultTarget != null) {
-      _defaultChoice = EventHandler<S, E>(
-        guard: null,
-        action: action,
-        target: defaultTarget,
-        kind: kind,
-        history: history,
-      );
-    }
-  }
-
-  /// Adds a non-default completion handler to this choice state.
-  void addCompletionHandler(EventHandler<S, E> handler) {
-    choiceOptions.add(handler);
-  }
+  ChoiceState(super.id, super.hsm, {super.parent});
 
   @override
   void _enter(
@@ -61,11 +35,11 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
     int index, {
     EventData<E>? eventData,
     // ignore: unused_element_parameter
-    HistoryType history = HistoryType.none,
+    HistoryType history = .none,
   }) {
     // Evaluate guarded choice options in declaration order; fall back to
     // defaultChoice if no guard passes.
-    for (var handler in choiceOptions) {
+    for (final handler in choiceOptions) {
       final guardPassed =
           handler.guard?.call(eventData?.event, eventData?.data) ?? true;
       // Stop immediately if a guard called stop() so later guards and

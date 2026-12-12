@@ -68,8 +68,6 @@ abstract class BasicBlueprint<S, E> {
   }) = ForkBlueprint;
 
   /// A state representing a final node in a region.
-  ///
-  /// grumble: .final cannot be used?
   factory BasicBlueprint.finish({required S id}) = FinalBlueprint;
 
   /// A state representing a terminate node for the whole machine.
@@ -169,7 +167,7 @@ extension BasicBlueprintHelpers<S, E> on BasicBlueprint<S, E> {
         final child = children[i];
         final updated = child.replaceState(id, transform);
         if (!identical(updated, child)) {
-          final newChildren = List<BasicBlueprint<S, E>>.from(children);
+          final newChildren = [...children];
           newChildren[i] = updated;
           return switch (current) {
             ParallelBlueprint<S, E> parallel => parallel.copyWith(
