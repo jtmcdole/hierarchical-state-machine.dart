@@ -37,7 +37,7 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
     // ignore: unused_element_parameter
     HistoryType history = .none,
   }) {
-    // Evaluate guarded choice options in declaration order; fall back to
+    // Evaluate guarded choice transitions in declaration order; fall back to
     // defaultChoice if no guard passes.
     for (final handler in choiceOptions) {
       final guardPassed =

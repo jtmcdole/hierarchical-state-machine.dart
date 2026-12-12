@@ -486,7 +486,7 @@ base class State<S, E> extends BaseState<S, E> {
     Future<void>.sync(() => activity(token)).then(
       (_) => _onActivityDone(token, gen),
       onError: (Object error, StackTrace stackTrace) =>
-          _onActivityError(token, gen, error, stackTrace),
+          _handleActivityError(token, gen, error, stackTrace),
     );
   }
 
@@ -502,7 +502,7 @@ base class State<S, E> extends BaseState<S, E> {
     hsm._scheduleAsyncCompletion(this);
   }
 
-  void _onActivityError(
+  void _handleActivityError(
     CancellationToken token,
     int gen,
     Object error,
@@ -510,7 +510,7 @@ base class State<S, E> extends BaseState<S, E> {
   ) {
     if (token.isCancelled || _stateGeneration != gen) return;
     _activityToken = null;
-    hsm.observer.onActivityError(this, error, stackTrace);
+    hsm.observer.onAsyncError(this, error, stackTrace);
   }
 
   void _cancelActivity() {
@@ -518,7 +518,7 @@ base class State<S, E> extends BaseState<S, E> {
     _activityToken = null;
     token?._cancel(
       onError: (error, stackTrace) =>
-          hsm.observer.onActivityError(this, error, stackTrace),
+          hsm.observer.onAsyncError(this, error, stackTrace),
     );
   }
 

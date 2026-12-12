@@ -229,6 +229,33 @@ void main() {
       expect(copyNull.action, isNull);
     });
 
+    test('DefaultCompletionBlueprintX.copyWith', () {
+      void act() {}
+      const original =
+          DefaultCompletionBlueprint<_BlueprintStates, BlueprintEvents>.to(
+            target: _BlueprintStates.sub,
+          );
+
+      final copy = original.copyWith(
+        target: _BlueprintStates.ending,
+        action: (to: act),
+        kind: TransitionKind.external,
+        history: HistoryType.deep,
+      );
+      expect(copy.target, _BlueprintStates.ending);
+      expect(copy.action, same(act));
+      expect(copy.kind, TransitionKind.external);
+      expect(copy.history, HistoryType.deep);
+
+      final preserved = copy.copyWith();
+      expect(preserved.target, copy.target);
+      expect(preserved.action, same(copy.action));
+      expect(preserved.kind, copy.kind);
+      expect(preserved.history, copy.history);
+
+      expect(copy.copyWith(action: (to: null)).action, isNull);
+    });
+
     group('CompositeBlueprint.copyWith', () {
       test('should copy simple fields', () {
         final original = CompositeBlueprint<String, String>(
@@ -295,38 +322,45 @@ void main() {
         );
 
         final preservedIdAndDefault = original.copyWith(
-          options: [TransitionBlueprint.to(target: _BlueprintStates.parallel)],
+          transitions: [
+            TransitionBlueprint.to(target: _BlueprintStates.parallel),
+          ],
         );
         expect(preservedIdAndDefault.id, _BlueprintStates.choice);
         expect(
           preservedIdAndDefault.defaultTransition,
           same(original.defaultTransition),
         );
-        expect(preservedIdAndDefault.options, hasLength(1));
+        expect(preservedIdAndDefault.transitions, hasLength(1));
 
         final updatedDefault =
             DefaultTransitionBlueprint<_BlueprintStates, BlueprintEvents>.to(
               target: _BlueprintStates.ending,
             );
-        final preservedOptions = preservedIdAndDefault.copyWith(
+        final preservedTransitions = preservedIdAndDefault.copyWith(
           id: _BlueprintStates.root,
           defaultTransition: updatedDefault,
         );
-        expect(preservedOptions.id, _BlueprintStates.root);
+        expect(preservedTransitions.id, _BlueprintStates.root);
         expect(
-          preservedOptions.defaultTransition.target,
+          preservedTransitions.defaultTransition.target,
           _BlueprintStates.ending,
         );
-        expect(preservedOptions.options, same(preservedIdAndDefault.options));
+        expect(
+          preservedTransitions.transitions,
+          same(preservedIdAndDefault.transitions),
+        );
 
         final copy = original.copyWith(
           id: _BlueprintStates.root,
           defaultTransition: updatedDefault,
-          options: [TransitionBlueprint.to(target: _BlueprintStates.parallel)],
+          transitions: [
+            TransitionBlueprint.to(target: _BlueprintStates.parallel),
+          ],
         );
         expect(copy.id, _BlueprintStates.root);
         expect(copy.defaultTransition.target, _BlueprintStates.ending);
-        expect(copy.options.length, 1);
+        expect(copy.transitions.length, 1);
       });
     });
 

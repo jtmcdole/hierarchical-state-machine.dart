@@ -333,7 +333,7 @@ void main() {
               .composite(
                 id: 'wait',
                 on: {'retry': .to(target: 'wait')},
-                after: [.to(const Duration(seconds: 2), target: 'J')],
+                after: [.to(duration: const Duration(seconds: 2), target: 'J')],
               ),
               .junction(
                 id: 'J',
@@ -563,7 +563,9 @@ void main() {
               ),
               .choice(
                 id: 'C',
-                options: [.to(target: 'yes', guard: (_, _) => xChoice == 1)],
+                transitions: [
+                  .to(target: 'yes', guard: (_, _) => xChoice == 1),
+                ],
                 defaultTransition: .to(target: 'no'),
               ),
               .composite(id: 'yes'),

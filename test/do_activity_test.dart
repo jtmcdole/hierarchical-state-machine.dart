@@ -7,11 +7,11 @@ import 'package:test/test.dart';
 
 import 'fake_async_helpers.dart';
 
-final class _ActivityErrorObserver extends MachineObserver<String, String> {
+final class _AsyncErrorObserver extends MachineObserver<String, String> {
   final List<(String stateId, Object error)> errors = [];
 
   @override
-  void onActivityError(
+  void onAsyncError(
     HsmState<String, String> state,
     Object error,
     StackTrace stackTrace,
@@ -316,12 +316,12 @@ void main() {
     });
 
     test(
-      'sync/async activity errors, cancellation callback errors, and async completion throws route to onActivityError with no uncaught Zone error',
+      'sync/async activity errors, cancellation callback errors, and async completion throws route to onAsyncError with no uncaught Zone error',
       () async {
         final uncaught = <Object>[];
 
         await runZonedGuarded(() async {
-          final observer = _ActivityErrorObserver();
+          final observer = _AsyncErrorObserver();
 
           // 1. Synchronous throw inside doActivity.
           final bpSync = MachineBlueprint<String, String>(
@@ -395,7 +395,7 @@ void main() {
           await m3.handle('leave');
           expect(secondCallbackRan, isTrue);
 
-          // 4. Async completion transition action throwing routes to onActivityError.
+          // 4. Async completion transition action throwing routes to onAsyncError.
           final gate = Completer<void>();
           final bpCompErr = MachineBlueprint<String, String>(
             root: .composite(
@@ -756,7 +756,7 @@ void main() {
     );
 
     test(
-      'throwing observer.onActivityError during async completion releases event lock',
+      'throwing observer.onAsyncError during async completion releases event lock',
       () {
         final caught = <Object>[];
         runZonedGuarded(() {
@@ -784,7 +784,7 @@ void main() {
             );
 
             final (machine, errors) = blueprint.compile(
-              observer: _ThrowingActivityErrorObserver(),
+              observer: _ThrowingAsyncErrorObserver(),
             );
             expect(errors, isEmpty);
             machine!.start();
@@ -851,10 +851,10 @@ final class _CompleteOnStartedObserver extends MachineObserver<String, String> {
   }
 }
 
-final class _ThrowingActivityErrorObserver
+final class _ThrowingAsyncErrorObserver
     extends MachineObserver<String, String> {
   @override
-  void onActivityError(
+  void onAsyncError(
     HsmState<String, String> state,
     Object error,
     StackTrace stackTrace,

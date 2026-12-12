@@ -308,7 +308,7 @@ final class Machine<S, E> {
   }
 
   /// Drains pending async completion events, routing errors to
-  /// [MachineObserver.onActivityError] without escaping `Future.doWhile`.
+  /// [MachineObserver.onAsyncError] without escaping `Future.doWhile`.
   void _drainAsyncCompletions() {
     while (isRunning && _completionQueue.isNotEmpty) {
       final state = _completionQueue.removeFirst();
@@ -316,7 +316,7 @@ final class Machine<S, E> {
       try {
         state._checkCompletion();
       } catch (error, stackTrace) {
-        observer.onActivityError(state, error, stackTrace);
+        observer.onAsyncError(state, error, stackTrace);
       }
     }
   }
@@ -485,7 +485,7 @@ final class Machine<S, E> {
       callback();
       _drainCompletionQueue();
     } catch (error, stackTrace) {
-      observer.onActivityError(state, error, stackTrace);
+      observer.onAsyncError(state, error, stackTrace);
     }
   }
 
