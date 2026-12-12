@@ -123,15 +123,18 @@ class Serializer<S, E> {
     return output.events.first.toString();
   }
 
-  /// Hydrates [source] into the non-running [hsm] and sets it running.
+  /// Hydrates [source] into an unstarted [hsm] and starts it running.
   ///
-  /// Validates the definitions haven't changed for the machine or throws a
-  /// [FingerprintException]. This could be harmless in the case you have added
-  /// new states. To bypass this, set [ignoreFingerPrint] to true.
+  /// Throws a [StateError] if [hsm] is already running or has been stopped or
+  /// terminated. Stopped machines cannot be rehydrated; compile a new [Machine]
+  /// from the blueprint instead.
   ///
-  /// The [S], [E], and [D] data types are not known to this library and require
-  /// providing [stateFactory], [eventFactory], and [dataFactory] to rehydrate
-  /// them.
+  /// Validates the definitions have not changed for the machine or throws a
+  /// [FingerprintException]. Set [ignoreFingerPrint] to `true` to skip this
+  /// check when adding compatible states.
+  ///
+  /// Provide [stateFactory], [eventFactory], and [dataFactory] to convert JSON
+  /// values back into [S], [E], and event data types.
   Future<void> decode(
     Machine<S, E> hsm,
     String source, {
@@ -140,7 +143,15 @@ class Serializer<S, E> {
     required E Function(Object) eventFactory,
     required Object? Function(Object) dataFactory,
   }) async {
-    if (hsm.isRunning) throw StateError('The machine is currently running');
+    // Decoding requires an unstarted machine; running or stopped machines
+    // cannot be rehydrated in place.
+    if (hsm._lifecycle != .unstarted) {
+      throw StateError(
+        hsm.isRunning
+            ? 'The machine is currently running'
+            : 'The machine has been stopped; compile a new Machine to decode',
+      );
+    }
 
     final snapshot = json.decode(source) as Map<String, Object?>;
 
@@ -225,9 +236,9 @@ class Serializer<S, E> {
   }
 
   void _awaken(Machine<S, E> hsm) {
-    // We're starting the machine through a special path - calling "enter()"
-    // would just corrupt the tree and trigger transitions.
-    hsm._running = true;
+    // Mark the machine running without calling _enter(), which would trigger
+    // initial transitions and overwrite the restored active tree.
+    hsm._lifecycle = .running;
 
     // Identify all active states and sort them by depth
     final activeStates = [
