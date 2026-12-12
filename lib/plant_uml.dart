@@ -237,7 +237,7 @@ final class PlantUmlEncoder<S, E> {
 
   void _encodeHistoryDefault(
     String pseudo,
-    HistoryDefaultBlueprint<S, E>? historyDefault,
+    HistoryDefaultBlueprint<S>? historyDefault,
     StringBuffer buffer,
     String spaces,
     _StateAliases<S> aliases,
@@ -258,8 +258,8 @@ final class PlantUmlEncoder<S, E> {
     required ActivityFunction? doActivity,
     required StateFunction? exit,
     required Map<E, TransitionBlueprint<S, E>>? on,
-    required List<CompletionBlueprint<S, E>>? completion,
-    required List<AfterBlueprint<S, E>>? after,
+    required List<CompletionBlueprint<S>>? completion,
+    required List<AfterBlueprint<S>>? after,
     required Set<E> defer,
     required StringBuffer buffer,
     required int indent,
@@ -319,7 +319,7 @@ final class PlantUmlEncoder<S, E> {
 
   void _encodeInternalCompletions(
     String stateId,
-    List<CompletionBlueprint<S, E>>? completions,
+    List<CompletionBlueprint<S>>? completions,
     StringBuffer buffer,
     String spaces,
   ) {
@@ -340,7 +340,7 @@ final class PlantUmlEncoder<S, E> {
 
   void _encodeInternalAfter(
     String stateId,
-    List<AfterBlueprint<S, E>>? after,
+    List<AfterBlueprint<S>>? after,
     StringBuffer buffer,
     String spaces,
   ) {
@@ -545,8 +545,8 @@ final class PlantUmlEncoder<S, E> {
   void _encodeStateTransitions(
     S id,
     Map<E, TransitionBlueprint<S, E>>? on,
-    List<CompletionBlueprint<S, E>>? completion,
-    List<AfterBlueprint<S, E>>? after,
+    List<CompletionBlueprint<S>>? completion,
+    List<AfterBlueprint<S>>? after,
     List<BasicBlueprint<S, E>> children,
     StringBuffer buffer,
     _StateAliases<S> aliases,
@@ -593,7 +593,7 @@ final class PlantUmlEncoder<S, E> {
 
   void _encodeAfterTransitions(
     S id,
-    List<AfterBlueprint<S, E>>? after,
+    List<AfterBlueprint<S>>? after,
     StringBuffer buffer,
     _StateAliases<S> aliases,
   ) {

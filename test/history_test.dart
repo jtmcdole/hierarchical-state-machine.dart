@@ -1054,7 +1054,7 @@ void main() {
       'copyWith supports history defaults and PlantUmlEncoder emits [H] / [H*]',
       () {
         void act() {}
-        final h1 = const HistoryDefaultBlueprint<String, String>.to(
+        final h1 = const HistoryDefaultBlueprint<String>.to(
           target: 'a',
         ).copyWith(target: 'b', action: (to: act));
         expect(h1.target, 'b');
@@ -1064,9 +1064,7 @@ void main() {
         expect(preserved.action, same(h1.action));
         expect(h1.copyWith(action: (to: null)).action, isNull);
 
-        final h2 = const HistoryDefaultBlueprint<String, String>.to(
-          target: 'c space',
-        );
+        final h2 = const HistoryDefaultBlueprint<String>.to(target: 'c space');
 
         final comp =
             CompositeBlueprint<String, String>(

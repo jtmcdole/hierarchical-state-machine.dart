@@ -1475,6 +1475,50 @@ void main() {
           expect(transitions, ['a->b:external']);
         },
       );
+
+      test('rejects orphaned initialAction when initial is null and allows '
+          'clearing both via copyWith', () {
+        final orphaned = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initialAction: () {},
+            children: [.composite(id: 'a')],
+          ),
+        );
+        final (m1, e1) = orphaned.compile();
+        expect(m1, isNull);
+        expect(
+          e1,
+          contains(
+            isA<TransitionError<String>>()
+                .having((e) => e.baseId, 'baseId', 'root')
+                .having((e) => e.targetId, 'targetId', isNull)
+                .having(
+                  (e) => e.details,
+                  'details',
+                  'initialAction cannot be set without an initial state',
+                ),
+          ),
+        );
+
+        final valid = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'a',
+            initialAction: () {},
+            children: [.composite(id: 'a')],
+          ),
+        );
+        final cleared = valid.copyWith(
+          root: valid.root.asComposite.copyWith(
+            initial: (to: null),
+            initialAction: (to: null),
+          ),
+        );
+        final (m2, e2) = cleared.compile();
+        expect(e2, isEmpty);
+        expect(m2, isNotNull);
+      });
     },
   );
 }

@@ -656,86 +656,75 @@ void main() {
       });
     });
 
-    test('supports Duration.to extension and const AfterBlueprint.to with enum '
-        'dot-shorthand inference', () {
-      fakeAsync((async) {
-        final log = <String>[];
-        var allowRetry = false;
+    test(
+      'supports const AfterBlueprint.to with enum dot-shorthand inference',
+      () {
+        fakeAsync((async) {
+          final log = <String>[];
+          var allowRetry = false;
 
-        final bp = MachineBlueprint<_TimerState, _TimerEvent>(
-          root: .composite(
-            id: .root,
-            initial: .waiting,
-            children: [
-              .composite(
-                id: .waiting,
-                on: {.reset: .to(target: .waiting)},
-                after: [
-                  const Duration(seconds: 2).to(action: () => log.add('warn')),
-                  const Duration(
-                    seconds: 5,
-                  ).to(target: .retrying, guard: () => allowRetry),
-                  const AfterBlueprint.to(
-                    duration: Duration(seconds: 5),
-                    target: .timedOut,
-                  ),
-                ],
-              ),
-              .composite(id: .retrying),
-              .composite(id: .timedOut),
-            ],
-          ),
-        );
+          final bp = MachineBlueprint<_TimerState, _TimerEvent>(
+            root: .composite(
+              id: .root,
+              initial: .waiting,
+              children: [
+                .composite(
+                  id: .waiting,
+                  on: {.reset: .to(target: .waiting)},
+                  after: [
+                    .to(
+                      duration: const Duration(seconds: 2),
+                      action: () => log.add('warn'),
+                    ),
+                    .to(
+                      duration: const Duration(seconds: 5),
+                      target: .retrying,
+                      guard: () => allowRetry,
+                    ),
+                    const .to(
+                      duration: Duration(seconds: 5),
+                      target: .timedOut,
+                    ),
+                  ],
+                ),
+                .composite(id: .retrying),
+                .composite(id: .timedOut),
+              ],
+            ),
+          );
 
-        final (machine, errors) = bp.compile();
-        expect(errors, isEmpty);
-        machine!.start();
+          final (machine, errors) = bp.compile();
+          expect(errors, isEmpty);
+          machine!.start();
 
-        async.elapse(const Duration(seconds: 2));
-        async.resolve(machine.settled);
-        expect(log, ['warn']);
-        expect(machine.getState(.waiting)!.isActive, isTrue);
+          async.elapse(const Duration(seconds: 2));
+          async.resolve(machine.settled);
+          expect(log, ['warn']);
+          expect(machine.getState(.waiting)!.isActive, isTrue);
 
-        async.elapse(const Duration(seconds: 3));
-        async.resolve(machine.settled);
-        expect(log, ['warn']);
-        expect(machine.getState(.timedOut)!.isActive, isTrue);
+          async.elapse(const Duration(seconds: 3));
+          async.resolve(machine.settled);
+          expect(log, ['warn']);
+          expect(machine.getState(.timedOut)!.isActive, isTrue);
 
-        // Second run: guard passes on Duration.to entry before const fallback.
-        allowRetry = true;
-        final (m2, e2) = bp.compile();
-        expect(e2, isEmpty);
-        m2!.start();
-        async.elapse(const Duration(seconds: 1));
-        expect(async.resolve(m2.handle(.reset)), isTrue);
-        async.elapse(const Duration(seconds: 5));
-        async.resolve(m2.settled);
-        expect(m2.getState(.retrying)!.isActive, isTrue);
-
-        // Verify AfterDurationExtension forwards all parameters directly.
-        bool guardFn() => true;
-        void actionFn() {}
-        final ext = const Duration(milliseconds: 500)
-            .to<_TimerState, _TimerEvent>(
-              target: .retrying,
-              guard: guardFn,
-              action: actionFn,
-              kind: .external,
-              history: .deep,
-            );
-        expect(ext.duration, const Duration(milliseconds: 500));
-        expect(ext.target, _TimerState.retrying);
-        expect(ext.guard, same(guardFn));
-        expect(ext.action, same(actionFn));
-        expect(ext.kind, TransitionKind.external);
-        expect(ext.history, HistoryType.deep);
-      });
-    });
+          // Second run: guard passes on first 5s entry before const fallback.
+          allowRetry = true;
+          final (m2, e2) = bp.compile();
+          expect(e2, isEmpty);
+          m2!.start();
+          async.elapse(const Duration(seconds: 1));
+          expect(async.resolve(m2.handle(.reset)), isTrue);
+          async.elapse(const Duration(seconds: 5));
+          async.resolve(m2.settled);
+          expect(m2.getState(.retrying)!.isActive, isTrue);
+        });
+      },
+    );
 
     test(
       'copyWith supports after and PlantUmlEncoder emits after(<duration>)',
       () {
-        final base = const AfterBlueprint<String, String>.to(
+        final base = const AfterBlueprint<String>.to(
           duration: Duration(seconds: 5),
           target: 'done',
         );
@@ -776,11 +765,14 @@ void main() {
             ).copyWith(
               after: (
                 to: [
-                  Duration.zero.to(target: 'done'),
-                  const Duration(minutes: 2).to(target: 'done'),
-                  const Duration(hours: 1).to(target: 'done'),
-                  const Duration(days: 3).to(target: 'done'),
-                  const Duration(microseconds: 500).to(target: 'done'),
+                  const .to(duration: Duration.zero, target: 'done'),
+                  const .to(duration: Duration(minutes: 2), target: 'done'),
+                  const .to(duration: Duration(hours: 1), target: 'done'),
+                  const .to(duration: Duration(days: 3), target: 'done'),
+                  const .to(
+                    duration: Duration(microseconds: 500),
+                    target: 'done',
+                  ),
                 ],
               ),
             );

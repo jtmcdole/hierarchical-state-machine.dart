@@ -63,7 +63,6 @@ export 'src/machine.dart'
         DefaultCompletionBlueprintX,
         AfterBlueprint,
         AfterBlueprintX,
-        AfterDurationExtension,
         HistoryDefaultBlueprint,
         HistoryDefaultBlueprintX,
         ForkTransitionBlueprint,

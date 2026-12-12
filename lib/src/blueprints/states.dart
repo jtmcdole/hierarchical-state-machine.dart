@@ -20,16 +20,16 @@ sealed class BasicBlueprint<S, E> {
     required S id,
     Map<E, TransitionBlueprint<S, E>>? on,
     Set<E> defer,
-    List<CompletionBlueprint<S, E>>? completion,
-    List<AfterBlueprint<S, E>>? after,
+    List<CompletionBlueprint<S>>? completion,
+    List<AfterBlueprint<S>>? after,
     StateFunction? entry,
     ActivityFunction? doActivity,
     StateFunction? exit,
     List<BasicBlueprint<S, E>> children,
     S? initial,
     StateFunction? initialAction,
-    HistoryDefaultBlueprint<S, E>? shallowHistoryDefault,
-    HistoryDefaultBlueprint<S, E>? deepHistoryDefault,
+    HistoryDefaultBlueprint<S>? shallowHistoryDefault,
+    HistoryDefaultBlueprint<S>? deepHistoryDefault,
   }) = CompositeBlueprint;
 
   /// A compound state in which each direct child forms a region.
@@ -41,8 +41,8 @@ sealed class BasicBlueprint<S, E> {
     required S id,
     Map<E, TransitionBlueprint<S, E>>? on,
     Set<E> defer,
-    List<CompletionBlueprint<S, E>>? completion,
-    List<AfterBlueprint<S, E>>? after,
+    List<CompletionBlueprint<S>>? completion,
+    List<AfterBlueprint<S>>? after,
     StateFunction? entry,
     ActivityFunction? doActivity,
     StateFunction? exit,
@@ -95,8 +95,8 @@ sealed class BasicBlueprint<S, E> {
   /// `(compileFailed, testFailed) -> rollback`).
   const factory BasicBlueprint.join({
     required S id,
-    List<CompletionBlueprint<S, E>> transitions,
-    DefaultCompletionBlueprint<S, E>? defaultTransition,
+    List<CompletionBlueprint<S>> transitions,
+    DefaultCompletionBlueprint<S>? defaultTransition,
   }) = JoinBlueprint;
 
   /// A state representing a UML `FinalState` in a region.
@@ -280,11 +280,11 @@ final class CompositeBlueprint<S, E> extends BasicBlueprint<S, E> {
 
   /// Completion handlers are evaluated when a substate enters this state's
   /// [FinalBlueprint] child.
-  final List<CompletionBlueprint<S, E>>? completion;
+  final List<CompletionBlueprint<S>>? completion;
 
   /// Relative time-triggered transitions started after [entry] and cancelled
   /// before [exit].
-  final List<AfterBlueprint<S, E>>? after;
+  final List<AfterBlueprint<S>>? after;
 
   /// The effect behavior executed when this state is entered.
   final StateFunction? entry;
@@ -308,11 +308,11 @@ final class CompositeBlueprint<S, E> extends BasicBlueprint<S, E> {
 
   /// Optional default transition taken when entering this composite via
   /// [HistoryType.shallow] with no recorded history.
-  final HistoryDefaultBlueprint<S, E>? shallowHistoryDefault;
+  final HistoryDefaultBlueprint<S>? shallowHistoryDefault;
 
   /// Optional default transition taken when entering this composite via
   /// [HistoryType.deep] with no recorded history.
-  final HistoryDefaultBlueprint<S, E>? deepHistoryDefault;
+  final HistoryDefaultBlueprint<S>? deepHistoryDefault;
 
   /// Creates a new [CompositeBlueprint] with the specified configuration.
   ///
@@ -354,11 +354,11 @@ final class ParallelBlueprint<S, E> extends BasicBlueprint<S, E> {
   final Set<E> defer;
 
   /// Completion handlers evaluated when all orthogonal regions have completed.
-  final List<CompletionBlueprint<S, E>>? completion;
+  final List<CompletionBlueprint<S>>? completion;
 
   /// Relative time-triggered transitions started after [entry] and cancelled
   /// before [exit].
-  final List<AfterBlueprint<S, E>>? after;
+  final List<AfterBlueprint<S>>? after;
 
   /// The effect behavior executed when this state is entered.
   final StateFunction? entry;
@@ -490,11 +490,11 @@ final class ForkBlueprint<S, E> extends BasicBlueprint<S, E> {
 final class JoinBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// Outgoing completion transitions evaluated in declaration order on final
   /// arrival.
-  final List<CompletionBlueprint<S, E>> transitions;
+  final List<CompletionBlueprint<S>> transitions;
 
   /// Optional fallback (`[else]`) outgoing transition evaluated only when every
   /// guard in [transitions] evaluates to `false`.
-  final DefaultCompletionBlueprint<S, E>? defaultTransition;
+  final DefaultCompletionBlueprint<S>? defaultTransition;
 
   /// Creates a new [JoinBlueprint].
   const JoinBlueprint({
@@ -526,14 +526,14 @@ extension CompositeBlueprintX<S, E> on CompositeBlueprint<S, E> {
     List<BasicBlueprint<S, E>>? children,
     ({S? to})? initial,
     ({Map<E, TransitionBlueprint<S, E>>? to})? on,
-    ({List<CompletionBlueprint<S, E>>? to})? completion,
-    ({List<AfterBlueprint<S, E>>? to})? after,
+    ({List<CompletionBlueprint<S>>? to})? completion,
+    ({List<AfterBlueprint<S>>? to})? after,
     ({StateFunction? to})? entry,
     ({ActivityFunction? to})? doActivity,
     ({StateFunction? to})? exit,
     ({StateFunction? to})? initialAction,
-    ({HistoryDefaultBlueprint<S, E>? to})? shallowHistoryDefault,
-    ({HistoryDefaultBlueprint<S, E>? to})? deepHistoryDefault,
+    ({HistoryDefaultBlueprint<S>? to})? shallowHistoryDefault,
+    ({HistoryDefaultBlueprint<S>? to})? deepHistoryDefault,
   }) {
     return CompositeBlueprint(
       id: id ?? this.id,
@@ -568,8 +568,8 @@ extension ParallelBlueprintX<S, E> on ParallelBlueprint<S, E> {
     Set<E>? defer,
     List<BasicBlueprint<S, E>>? children,
     ({Map<E, TransitionBlueprint<S, E>>? to})? on,
-    ({List<CompletionBlueprint<S, E>>? to})? completion,
-    ({List<AfterBlueprint<S, E>>? to})? after,
+    ({List<CompletionBlueprint<S>>? to})? completion,
+    ({List<AfterBlueprint<S>>? to})? after,
     ({StateFunction? to})? entry,
     ({ActivityFunction? to})? doActivity,
     ({StateFunction? to})? exit,
@@ -650,8 +650,8 @@ extension JoinBlueprintX<S, E> on JoinBlueprint<S, E> {
   /// field to `null`.
   JoinBlueprint<S, E> copyWith({
     S? id,
-    List<CompletionBlueprint<S, E>>? transitions,
-    ({DefaultCompletionBlueprint<S, E>? to})? defaultTransition,
+    List<CompletionBlueprint<S>>? transitions,
+    ({DefaultCompletionBlueprint<S>? to})? defaultTransition,
   }) {
     return JoinBlueprint(
       id: id ?? this.id,
