@@ -197,8 +197,9 @@ _JunctionResolution<S, E>? _resolveStaticTransition<S, E>(
   BaseState<S, E> target,
   TransitionKind kind,
   HistoryType history,
-  EventData<E>? eventData,
-) {
+  EventData<E>? eventData, {
+  int? startIndex,
+}) {
   if (!source.hsm._hasJunctions) return const _JunctionResolution();
 
   // Upward local transitions complete the enclosing region without
@@ -219,6 +220,7 @@ _JunctionResolution<S, E>? _resolveStaticTransition<S, E>(
     history,
     eventData,
     null,
+    startIndex: startIndex,
   );
 }
 
@@ -289,14 +291,54 @@ bool _resolveUntargetedRegions<S, E>(
   return true;
 }
 
+ParallelState<S, E>? _reenteringParallelLca<S, E>(
+  List<BaseState<S, E>> path,
+  int index,
+) {
+  if (index <= 0 || index >= path.length) return null;
+  if (path[index - 1] case final ParallelState<S, E> lcaParallel
+      when lcaParallel.isActive) {
+    final targetRegion = path[index];
+    for (final region in lcaParallel._children) {
+      if (!identical(region, targetRegion) &&
+          !region.isActive &&
+          !lcaParallel._isArrivedAtJoin(region)) {
+        return lcaParallel;
+      }
+    }
+  }
+  return null;
+}
+
+bool _resolveInactiveParallelSiblings<S, E>(
+  ParallelState<S, E> parallel,
+  BaseState<S, E> targetedRegion,
+  EventData<E>? eventData,
+  Set<BaseState<S, E>>? visiting,
+  Map<JunctionState<S, E>, List<EventHandler<S, E>>> chains,
+) {
+  for (final region in parallel._children) {
+    if (identical(region, targetedRegion) ||
+        region.isActive ||
+        parallel._isArrivedAtJoin(region)) {
+      continue;
+    }
+    final sub = _resolveStaticTarget(region, eventData, visiting: visiting);
+    if (!parallel.hsm.isRunning || sub == null) return false;
+    chains.addAll(sub.initialChains);
+  }
+  return true;
+}
+
 _JunctionResolution<S, E>? _resolveTargetWithAncestors<S, E>(
   BaseState<S, E> source,
   BaseState<S, E> target,
   TransitionKind kind,
   HistoryType history,
   EventData<E>? eventData,
-  Set<BaseState<S, E>>? visiting,
-) {
+  Set<BaseState<S, E>>? visiting, {
+  int? startIndex,
+}) {
   final downstream = _resolveStaticTarget(
     target,
     eventData,
@@ -305,17 +347,28 @@ _JunctionResolution<S, E>? _resolveTargetWithAncestors<S, E>(
   );
   if (!source.hsm.isRunning || downstream == null) return null;
 
-  final startIndex = _transitionStartIndex(source, target, kind);
-  if (!_hasParallelAncestor(target.path, startIndex)) {
+  final index = startIndex ?? _transitionStartIndex(source, target, kind);
+  final lcaParallel = _reenteringParallelLca(target.path, index);
+  if (!_hasParallelAncestor(target.path, index) && lcaParallel == null) {
     return downstream;
   }
 
   final chains = Map<JunctionState<S, E>, List<EventHandler<S, E>>>.of(
     downstream.initialChains,
   );
+  if (lcaParallel != null &&
+      !_resolveInactiveParallelSiblings(
+        lcaParallel,
+        target.path[index],
+        eventData,
+        visiting,
+        chains,
+      )) {
+    return null;
+  }
   if (!_resolveEnteredParallelSiblings(
     target,
-    startIndex,
+    index,
     eventData,
     visiting,
     chains,
@@ -498,6 +551,7 @@ _JunctionResolution<S, E>? _resolveCompositeEntry<S, E>(
     nextHistory,
     eventData,
     visiting,
+    startIndex: state.path.length,
   );
 }
 

@@ -978,6 +978,139 @@ void main() {
         expect(siblingTimerFired, isFalse);
       });
     });
+
+    test(
+      'throwing observer.onAsyncError during transition exit still deactivates '
+      'exiting state and clears joins',
+      () {
+        fakeAsync((async) {
+          // 1. Composite state exit.
+          final bpState = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'busy',
+              children: [
+                .composite(
+                  id: 'busy',
+                  doActivity: (token) {
+                    token.whenCancelled(() => throw StateError('cancel boom'));
+                    return Completer<void>().future;
+                  },
+                  on: {'leave': .to(target: 'done')},
+                ),
+                .composite(id: 'done'),
+              ],
+            ),
+          );
+
+          final (m1, e1) = bpState.compile(
+            observer: _ThrowingAsyncErrorObserver(),
+          );
+          expect(e1, isEmpty);
+          m1!.start();
+
+          Object? stateErr;
+          m1.handle('leave').catchError((Object e) {
+            stateErr = e;
+            return false;
+          });
+          async.flushMicrotasks();
+
+          expect(stateErr, isA<StateError>());
+          expect(m1.getState('busy')!.isActive, isFalse);
+          expect(m1.getState('done')!.isActive, isFalse);
+
+          // 2. ParallelState exit with partial join arrival.
+          var shouldThrow = true;
+          final bpParallel = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'p',
+              on: {'reenter': .to(target: 'p', kind: .local)},
+              children: [
+                .parallel(
+                  id: 'p',
+                  doActivity: (token) {
+                    token.whenCancelled(() {
+                      if (shouldThrow) {
+                        throw StateError('parallel cancel boom');
+                      }
+                    });
+                    return Completer<void>().future;
+                  },
+                  on: {'abort': .to(target: 'other')},
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 's11',
+                      children: [
+                        .composite(
+                          id: 's11',
+                          on: {'go1': .to(target: 's12')},
+                        ),
+                        .composite(
+                          id: 's12',
+                          completion: [.to(target: 'J')],
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 's21',
+                      children: [
+                        .composite(
+                          id: 's21',
+                          on: {'go2': .to(target: 's22')},
+                        ),
+                        .composite(
+                          id: 's22',
+                          completion: [.to(target: 'J')],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                .join(
+                  id: 'J',
+                  transitions: [.to(target: 'joined')],
+                ),
+                .composite(id: 'other'),
+                .composite(id: 'joined'),
+              ],
+            ),
+          );
+
+          final (m2, e2) = bpParallel.compile(
+            observer: _ThrowingAsyncErrorObserver(),
+          );
+          expect(e2, isEmpty);
+          m2!.start();
+
+          // Record non-final arrival s12 on J before aborting p.
+          async.resolve(m2.handle('go1'));
+          expect(m2.getState('s12')!.isActive, isFalse);
+
+          Object? parallelErr;
+          m2.handle('abort').catchError((Object e) {
+            parallelErr = e;
+            return false;
+          });
+          async.flushMicrotasks();
+
+          expect(parallelErr, isA<StateError>());
+          expect(m2.getState('p')!.isActive, isFalse);
+          expect(m2.getState('other')!.isActive, isFalse);
+
+          // Re-entering p and arriving only s22 must NOT fire J (stale s12
+          // arrival must have been cleared by ParallelState._exit's finally).
+          shouldThrow = false;
+          async.resolve(m2.handle('reenter'));
+          async.resolve(m2.handle('go2'));
+          expect(m2.getState('joined')!.isActive, isFalse);
+          expect(m2.getState('s11')!.isActive, isTrue);
+        });
+      },
+    );
   });
 }
 

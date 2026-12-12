@@ -98,6 +98,7 @@ final class ParallelState<S, E> extends State<S, E> {
 
   @override
   _SelectionResult<S, E> _selectTransitions(EventData<E> eventData) {
+    if (!isActive || !hsm.isRunning) return const _UnhandledSelection();
     final generation = _entryGeneration;
     List<State<S, E>>? deferringStates;
     List<_SelectedTransition<S, E>>? selected;
@@ -152,16 +153,41 @@ final class ParallelState<S, E> extends State<S, E> {
   bool _conflictsWithSiblings(_SelectedTransition<S, E> selected) {
     final target = selected.effectiveTarget;
     if (target == null) return false;
+    if (_targetEscapesParallel(
+      target,
+      selected.effectiveGeometry(),
+      selected.effectiveHistory,
+    )) {
+      return true;
+    }
+    for (final MapEntry(key: junction, value: chain)
+        in selected.resolution.initialChains.entries) {
+      final finalHandler = chain.last;
+      final source = junction.parent ?? junction;
+      if (_targetEscapesParallel(
+        finalHandler.target!,
+        junction._compoundJunctionGeometry(source, chain, .local),
+        finalHandler.history,
+      )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool _targetEscapesParallel(
+    BaseState<S, E> target,
+    (TransitionKind, BaseState<S, E>?) geometry,
+    HistoryType history,
+  ) {
     if (target is ForkState<S, E>) {
       final forkLca = target.lca;
       if (forkLca == null || forkLca.path.length < path.length) return true;
     }
-    final (kind, lca) = selected.effectiveGeometry();
+    final (kind, lca) = geometry;
     // Upward local transition to this ParallelState without history
     // completes only the source region and leaves sibling regions untouched.
-    if (identical(target, this) &&
-        kind == .local &&
-        selected.effectiveHistory == .none) {
+    if (identical(target, this) && kind == .local && history == .none) {
       return false;
     }
     if (lca == null || lca.path.length < path.length) return true;
@@ -231,28 +257,26 @@ final class ParallelState<S, E> extends State<S, E> {
     if (!isActive || _exiting) return;
 
     _cancelTimers();
-    _cancelActivity();
-    // Re-check in case a whenCancelled callback called stop() and already
-    // exited this parallel state bottom-up.
-    if (!isActive || _exiting) return;
-
-    _exiting = true;
     try {
+      _cancelActivity();
+      // Re-check in case a whenCancelled callback called stop() and already
+      // exited this parallel state bottom-up.
+      if (!isActive || _exiting) return;
+
+      _exiting = true;
       hsm._notifyStateExit(this);
       onExit?.call();
     } finally {
-      if (parent?.active == this) {
-        parent?._active = null;
-      }
-      isActive = false;
-      _exiting = false;
-      _regionCompleted = false;
-      _completionDispatched = false;
-      _activityCompleted = true;
-      _clearJoins();
+      _resetOnExit();
     }
 
     _collectReleasedDeferrals(released);
+  }
+
+  @override
+  void _resetOnExit() {
+    super._resetOnExit();
+    _clearJoins();
   }
 
   @override
@@ -343,6 +367,29 @@ final class ParallelState<S, E> extends State<S, E> {
       history: activeChild == null && history == .deep ? .deep : .none,
     );
   }
+
+  /// Enters the targeted region along [path] at [index] and default-enters any
+  /// inactive sibling regions that are not parked at a [JoinState] barrier.
+  void _enterRegionAndInactiveSiblings(
+    List<BaseState<S, E>> path,
+    int index, {
+    EventData<E>? eventData,
+    HistoryType history = .none,
+  }) {
+    final generation = _entryGeneration;
+    final targetRegion = path[index];
+    for (final child in _children) {
+      if (_isEntryInterrupted(generation)) break;
+      if (identical(child, targetRegion)) {
+        child._enter(path, index, eventData: eventData, history: history);
+      } else if (!child.isActive && !_isArrivedAtJoin(child)) {
+        child._enter(child.path, child.path.length - 1, eventData: eventData);
+      }
+    }
+  }
+
+  bool _isArrivedAtJoin(State<S, E> region) =>
+      _joins.any((join) => join._arrived.contains(region));
 
   /// Enters this parallel state with explicit target states for its regions.
   ///

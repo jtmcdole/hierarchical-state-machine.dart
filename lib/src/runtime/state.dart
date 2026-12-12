@@ -266,6 +266,7 @@ base class State<S, E> extends BaseState<S, E> {
       handler.kind,
       handler.history,
       null,
+      startIndex: handler.lca?.path.length ?? 0,
     );
     if (!hsm.isRunning || !isActive || resolution == null) return null;
     return (handler, resolution, null);
@@ -391,6 +392,7 @@ base class State<S, E> extends BaseState<S, E> {
         handler.kind,
         handler.history,
         eventData,
+        startIndex: handler.lca?.path.length ?? 0,
       );
       if (!hsm.isRunning) return null;
       if (resolution != null) {
@@ -449,27 +451,31 @@ base class State<S, E> extends BaseState<S, E> {
     if (!isActive || _exiting) return;
 
     _cancelTimers();
-    _cancelActivity();
-    // Re-check in case a whenCancelled callback called stop() and already
-    // exited this state bottom-up.
-    if (!isActive || _exiting) return;
-
-    _exiting = true;
     try {
+      _cancelActivity();
+      // Re-check in case a whenCancelled callback called stop() and already
+      // exited this state bottom-up.
+      if (!isActive || _exiting) return;
+
+      _exiting = true;
       hsm._notifyStateExit(this);
       onExit?.call();
     } finally {
-      if (parent?.active == this) {
-        parent?._active = null;
-      }
-      isActive = false;
-      _exiting = false;
-      _regionCompleted = false;
-      _completionDispatched = false;
-      _activityCompleted = true;
+      _resetOnExit();
     }
 
     _collectReleasedDeferrals(released);
+  }
+
+  void _resetOnExit() {
+    if (parent?.active == this) {
+      parent?._active = null;
+    }
+    isActive = false;
+    _exiting = false;
+    _regionCompleted = false;
+    _completionDispatched = false;
+    _activityCompleted = true;
   }
 
   void _startActivity() {
@@ -563,6 +569,7 @@ base class State<S, E> extends BaseState<S, E> {
         handler.kind,
         handler.history,
         null,
+        startIndex: handler.lca?.path.length ?? 0,
       );
       if (!_isCurrentGeneration(gen)) return;
       if (resolution == null) continue;
@@ -611,27 +618,7 @@ base class State<S, E> extends BaseState<S, E> {
     _regionCompleted = false;
     _completionDispatched = false;
     _activityCompleted = onActivity == null;
-    if (parent case final ParallelState<S, E> parallel) {
-      parallel._pruneJoinsForRegion(this);
-    } else if (parent case final parent? when !isRoot) {
-      parent._active = this;
-      if (parent.parent case final ParallelState<S, E> parallel) {
-        parallel._pruneJoinsForRegion(parent);
-      }
-      if (this is! FinalState<S, E>) {
-        parent._history = this;
-        parent._regionCompleted = false;
-        parent._completionDispatched = false;
-        for (
-          var anc = parent.parent;
-          anc is ParallelState<S, E>;
-          anc = anc.parent
-        ) {
-          anc._regionCompleted = false;
-          anc._completionDispatched = false;
-        }
-      }
-    }
+    _resetAncestorsOnEnter();
     hsm._notifyStateEnter(this);
     onEnter?.call();
     if (isActive && hsm.isRunning) {
@@ -639,6 +626,28 @@ base class State<S, E> extends BaseState<S, E> {
     }
     if (isActive && hsm.isRunning) {
       _startTimers();
+    }
+  }
+
+  void _resetAncestorsOnEnter() {
+    final parent = this.parent;
+    if (parent == null || isRoot) return;
+    final clearCompletion = this is! FinalState<S, E>;
+    if (parent is! ParallelState<S, E>) {
+      parent._active = this;
+      if (clearCompletion) {
+        parent._history = this;
+      }
+    }
+    State<S, E> child = this;
+    for (var anc = this.parent; anc != null; child = anc, anc = anc.parent) {
+      if (anc is ParallelState<S, E>) {
+        anc._pruneJoinsForRegion(child);
+      }
+      if (clearCompletion) {
+        anc._regionCompleted = false;
+        anc._completionDispatched = false;
+      }
     }
   }
 
