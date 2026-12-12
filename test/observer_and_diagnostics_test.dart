@@ -20,10 +20,6 @@ enum Events { next, alt }
 
 class TestObserver<S, E> extends MachineObserver<S, E> {}
 
-final class _CustomBlueprint<S, E> extends BasicBlueprint<S, E> {
-  _CustomBlueprint({required super.id});
-}
-
 Machine<States, Events> createTestMachine() {
   final blueprint = MachineBlueprint<States, Events>(
     root: .composite(
@@ -56,16 +52,6 @@ void main() {
       );
     });
 
-    test('UnknownDefinitionTypeError formatting and properties', () {
-      final error = UnknownDefinitionTypeError<States>(String, States.sub);
-      expect(error.type, String);
-      expect(error.id, States.sub);
-      expect(
-        error.toString(),
-        'ValidationError: Unknown definition type "String" for state "States.sub"',
-      );
-    });
-
     test('compile() rejects non-State root with InvalidRootError', () {
       final blueprint = MachineBlueprint<States, Events>(
         root: .terminate(id: States.term),
@@ -75,33 +61,6 @@ void main() {
       expect(machine, isNull);
       expect(errors, [isA<InvalidRootError>()]);
     });
-
-    test(
-      'compile() rejects custom BasicBlueprint with UnknownDefinitionTypeError',
-      () {
-        final blueprint = MachineBlueprint<States, Events>(
-          root: .composite(
-            id: States.root,
-            children: [_CustomBlueprint<States, Events>(id: States.sub)],
-          ),
-        );
-
-        final (machine, errors) = blueprint.compile();
-        expect(machine, isNull);
-        expect(
-          errors,
-          contains(
-            isA<UnknownDefinitionTypeError<States>>()
-                .having((e) => e.id, 'id', States.sub)
-                .having(
-                  (e) => e.type,
-                  'type',
-                  _CustomBlueprint<States, Events>,
-                ),
-          ),
-        );
-      },
-    );
 
     test(
       'compile() rejects missing completion target with MissingStateError',
@@ -214,6 +173,15 @@ void main() {
         expect(machine.getState(States.term)!.isActive, isFalse);
       },
     );
+
+    test('HsmState.path is unmodifiable', () {
+      final machine = createTestMachine();
+      final sub = machine.getState(States.sub)!;
+
+      expect(() => sub.path.clear(), throwsUnsupportedError);
+      expect(() => sub.path.add(machine.root), throwsUnsupportedError);
+      expect([for (final s in sub.path) s.id], [States.root, States.sub]);
+    });
   });
 
   group('toString() representations', () {
@@ -264,7 +232,6 @@ void main() {
         observer.onEventHandled(st, Events.next, null);
         observer.onEventUnhandled(st, Events.next, null);
         observer.onEventDeferred(st, Events.next, null);
-        observer.onEventDropped(st, Events.next, null);
         observer.onEventError(
           machine,
           Events.next,
@@ -332,7 +299,7 @@ void main() {
     });
 
     test(
-      'PrintObserver formats all 15 callbacks with default and custom formatters',
+      'PrintObserver formats all 14 callbacks with default and custom formatters',
       () {
         final machine = createTestMachine();
         final root = machine.getState(States.root)!;
@@ -353,7 +320,6 @@ void main() {
               observer.onEventHandled(root, Events.next, 'payload');
               observer.onEventUnhandled(root, Events.alt, null);
               observer.onEventDeferred(root, Events.alt, null);
-              observer.onEventDropped(root, Events.alt, null);
               observer.onEventError(
                 machine,
                 Events.next,
@@ -389,7 +355,6 @@ void main() {
           'State(States.root): handled event Events.next',
           'State(States.root): unhandled event Events.alt',
           'State(States.root): deferring event Events.alt',
-          'State(States.root): dropping deferral Events.alt',
           'Machine(): error handling Events.next: Bad state: boom\ntrace-line',
           'State(States.root): enter',
           'State(States.root): exit',

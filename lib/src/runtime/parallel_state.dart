@@ -79,7 +79,6 @@ final class ParallelState<S, E> extends State<S, E> {
       if (allDeferrals != null) {
         for (final deferrals in allDeferrals) {
           deferrals.remove(eventData);
-          hsm.observer.onEventDropped(this, eventData.event, eventData.data);
         }
       }
 

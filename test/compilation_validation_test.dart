@@ -26,7 +26,6 @@ String _describeValidationError(ValidationError error) => switch (error) {
   InvalidRegionError(:final childId, :final parallelId) =>
     'invalid-region:$childId:$parallelId',
   InvalidRootError() => 'invalid-root',
-  UnknownDefinitionTypeError(:final type, :final id) => 'unknown:$type:$id',
 };
 
 void main() {
@@ -1072,7 +1071,6 @@ void main() {
         InvalidInitialStateError('a', 'root'),
         InvalidRegionError('c', 'p'),
         InvalidRootError(),
-        UnknownDefinitionTypeError(String, 'x'),
       ];
 
       expect(
@@ -1085,7 +1083,6 @@ void main() {
           'initial:a:root',
           'invalid-region:c:p',
           'invalid-root',
-          'unknown:String:x',
         ],
       );
     });

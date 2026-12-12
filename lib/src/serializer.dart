@@ -1,7 +1,10 @@
 part of 'machine.dart';
 
 /// Serializes a hierarchical state machine for storage.
-class Serializer<S, E> {
+final class Serializer<S, E> {
+  /// Creates a [Serializer] for encoding and decoding [Machine] snapshots.
+  const Serializer();
+
   /// Serializes [hsm] to a string for offline storage.
   ///
   /// This call waits for the machine to be settled.
@@ -344,16 +347,16 @@ class Serializer<S, E> {
 
 /// Thrown when fingerprints of serialized machines and new blueprints do
 /// not match.
-class FingerprintException implements Exception {
+final class FingerprintException implements Exception {
   /// The fingerprint at rest.
-  String stored;
+  final String stored;
 
   /// The fingerprint of the machine.
-  String calculated;
+  final String calculated;
 
   /// Thrown when fingerprints of serialized machines and new blueprints do
   /// not match.
-  FingerprintException(this.stored, this.calculated);
+  const FingerprintException(this.stored, this.calculated);
 
   @override
   String toString() =>
