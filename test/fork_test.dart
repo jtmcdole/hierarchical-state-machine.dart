@@ -1,7 +1,10 @@
 // ignore_for_file: constant_identifier_names, non_constant_identifier_names
 
+import 'package:fake_async/fake_async.dart';
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 import 'package:test/test.dart';
+
+import 'fake_async_helpers.dart';
 
 enum _ForkStates {
   s,
@@ -773,156 +776,175 @@ void main() {
 
     test(
       'stop called inside fork branch action skips remaining branch actions and target entry',
-      () async {
-        final log = <String>[];
-        late Machine<String, String> machine;
-        final machineDef = MachineBlueprint<String, String>(
-          root: .composite(
-            id: 'root',
-            initial: 'idle',
-            exit: () => log.add('root:exit'),
-            children: [
-              .composite(
-                id: 'idle',
-                exit: () => log.add('idle:exit'),
-                on: {'go': .to(target: 'fork')},
-              ),
-              .fork(
-                id: 'fork',
-                transitions: [
-                  .to(
-                    target: 'r1b',
-                    action: (_, _) {
-                      log.add('fork:branch1');
-                      expect(machine.stop(), isTrue);
-                    },
-                  ),
-                  .to(target: 'r2b', action: (_, _) => log.add('fork:branch2')),
-                ],
-              ),
-              .parallel(
-                id: 'p',
-                entry: () => log.add('p:enter'),
-                children: [
-                  .composite(
-                    id: 'r1',
-                    initial: 'r1a',
-                    entry: () => log.add('r1:enter'),
-                    children: [
-                      .composite(id: 'r1a'),
-                      .composite(id: 'r1b', entry: () => log.add('r1b:enter')),
-                    ],
-                  ),
-                  .composite(
-                    id: 'r2',
-                    initial: 'r2a',
-                    entry: () => log.add('r2:enter'),
-                    children: [
-                      .composite(id: 'r2a'),
-                      .composite(id: 'r2b', entry: () => log.add('r2b:enter')),
-                    ],
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
+      () {
+        fakeAsync((async) {
+          final log = <String>[];
+          late Machine<String, String> machine;
+          final machineDef = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'idle',
+              exit: () => log.add('root:exit'),
+              children: [
+                .composite(
+                  id: 'idle',
+                  exit: () => log.add('idle:exit'),
+                  on: {'go': .to(target: 'fork')},
+                ),
+                .fork(
+                  id: 'fork',
+                  transitions: [
+                    .to(
+                      target: 'r1b',
+                      action: (_, _) {
+                        log.add('fork:branch1');
+                        expect(machine.stop(), isTrue);
+                      },
+                    ),
+                    .to(
+                      target: 'r2b',
+                      action: (_, _) => log.add('fork:branch2'),
+                    ),
+                  ],
+                ),
+                .parallel(
+                  id: 'p',
+                  entry: () => log.add('p:enter'),
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'r1a',
+                      entry: () => log.add('r1:enter'),
+                      children: [
+                        .composite(id: 'r1a'),
+                        .composite(
+                          id: 'r1b',
+                          entry: () => log.add('r1b:enter'),
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'r2a',
+                      entry: () => log.add('r2:enter'),
+                      children: [
+                        .composite(id: 'r2a'),
+                        .composite(
+                          id: 'r2b',
+                          entry: () => log.add('r2b:enter'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
 
-        final (compiled, errors) = machineDef.compile();
-        expect(errors, isEmpty);
-        machine = compiled!;
-        machine.start();
+          final (compiled, errors) = machineDef.compile();
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
 
-        expect(await machine.handle('go'), isTrue);
-        await machine.settled.timeout(const Duration(seconds: 1));
+          expect(async.resolve(machine.handle('go')), isTrue);
+          async.resolve(machine.settled);
 
-        expect(machine.isRunning, isFalse);
-        expect(machine.root.isActive, isFalse);
-        expect(machine.getState('idle')!.isActive, isFalse);
-        expect(machine.getState('p')!.isActive, isFalse);
-        expect(machine.getState('r1')!.isActive, isFalse);
-        expect(machine.getState('r1b')!.isActive, isFalse);
-        expect(machine.getState('r2')!.isActive, isFalse);
-        expect(machine.getState('r2b')!.isActive, isFalse);
-        expect(log, ['idle:exit', 'fork:branch1', 'root:exit']);
+          expect(machine.isRunning, isFalse);
+          expect(machine.root.isActive, isFalse);
+          expect(machine.getState('idle')!.isActive, isFalse);
+          expect(machine.getState('p')!.isActive, isFalse);
+          expect(machine.getState('r1')!.isActive, isFalse);
+          expect(machine.getState('r1b')!.isActive, isFalse);
+          expect(machine.getState('r2')!.isActive, isFalse);
+          expect(machine.getState('r2b')!.isActive, isFalse);
+          expect(log, ['idle:exit', 'fork:branch1', 'root:exit']);
+        });
       },
     );
 
     test(
       'stop called inside exit callback during fork transition skips branch actions and target entry',
-      () async {
-        final log = <String>[];
-        late Machine<String, String> machine;
-        final machineDef = MachineBlueprint<String, String>(
-          root: .composite(
-            id: 'root',
-            initial: 'idle',
-            exit: () => log.add('root:exit'),
-            children: [
-              .composite(
-                id: 'idle',
-                exit: () {
-                  log.add('idle:exit');
-                  expect(machine.stop(), isTrue);
-                },
-                on: {'go': .to(target: 'fork')},
-                children: [
-                  .fork(
-                    id: 'fork',
-                    transitions: [
-                      .to(
-                        target: 'r1b',
-                        action: (_, _) => log.add('fork:branch1'),
-                      ),
-                      .to(
-                        target: 'r2b',
-                        action: (_, _) => log.add('fork:branch2'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              .parallel(
-                id: 'p',
-                entry: () => log.add('p:enter'),
-                children: [
-                  .composite(
-                    id: 'r1',
-                    initial: 'r1a',
-                    children: [
-                      .composite(id: 'r1a'),
-                      .composite(id: 'r1b', entry: () => log.add('r1b:enter')),
-                    ],
-                  ),
-                  .composite(
-                    id: 'r2',
-                    initial: 'r2a',
-                    children: [
-                      .composite(id: 'r2a'),
-                      .composite(id: 'r2b', entry: () => log.add('r2b:enter')),
-                    ],
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
+      () {
+        fakeAsync((async) {
+          final log = <String>[];
+          late Machine<String, String> machine;
+          final machineDef = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'idle',
+              exit: () => log.add('root:exit'),
+              children: [
+                .composite(
+                  id: 'idle',
+                  exit: () {
+                    log.add('idle:exit');
+                    expect(machine.stop(), isTrue);
+                  },
+                  on: {'go': .to(target: 'fork')},
+                  children: [
+                    .fork(
+                      id: 'fork',
+                      transitions: [
+                        .to(
+                          target: 'r1b',
+                          action: (_, _) => log.add('fork:branch1'),
+                        ),
+                        .to(
+                          target: 'r2b',
+                          action: (_, _) => log.add('fork:branch2'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                .parallel(
+                  id: 'p',
+                  entry: () => log.add('p:enter'),
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'r1a',
+                      children: [
+                        .composite(id: 'r1a'),
+                        .composite(
+                          id: 'r1b',
+                          entry: () => log.add('r1b:enter'),
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'r2a',
+                      children: [
+                        .composite(id: 'r2a'),
+                        .composite(
+                          id: 'r2b',
+                          entry: () => log.add('r2b:enter'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
 
-        final (compiled, errors) = machineDef.compile();
-        expect(errors, isEmpty);
-        machine = compiled!;
-        machine.start();
+          final (compiled, errors) = machineDef.compile();
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
 
-        expect(await machine.handle('go'), isTrue);
-        await machine.settled.timeout(const Duration(seconds: 1));
+          expect(async.resolve(machine.handle('go')), isTrue);
+          async.resolve(machine.settled);
 
-        expect(machine.isRunning, isFalse);
-        expect(machine.root.isActive, isFalse);
-        expect(machine.getState('idle')!.isActive, isFalse);
-        expect(machine.getState('p')!.isActive, isFalse);
-        expect(machine.getState('r1b')!.isActive, isFalse);
-        expect(machine.getState('r2b')!.isActive, isFalse);
-        expect(log, ['idle:exit', 'root:exit']);
+          expect(machine.isRunning, isFalse);
+          expect(machine.root.isActive, isFalse);
+          expect(machine.getState('idle')!.isActive, isFalse);
+          expect(machine.getState('p')!.isActive, isFalse);
+          expect(machine.getState('r1b')!.isActive, isFalse);
+          expect(machine.getState('r2b')!.isActive, isFalse);
+          expect(log, ['idle:exit', 'root:exit']);
+        });
       },
     );
   });

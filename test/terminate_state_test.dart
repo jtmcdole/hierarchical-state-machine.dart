@@ -1,7 +1,10 @@
 import 'dart:async';
 
-import 'package:test/test.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:hierarchical_state_machine/src/machine.dart'; // For internal verification
+import 'package:test/test.dart';
+
+import 'fake_async_helpers.dart';
 
 enum Events { terminate, deferMe, next }
 
@@ -147,112 +150,113 @@ void main() {
 
     test(
       'Deferred event on s1 does not replay or transition after entering TerminateState',
-      () async {
-        var deferMeReplayed = false;
-        final machineDef = MachineBlueprint<States, Events>(
-          root: .composite(
-            id: States.root,
-            initial: States.s1,
-            on: {
-              Events.deferMe: .to(
-                target: States.s1,
-                action: (_, _) => deferMeReplayed = true,
-              ),
-            },
-            children: [
-              .composite(
-                id: States.s1,
-                defer: {Events.deferMe},
-                on: {Events.terminate: .to(target: States.t1)},
-              ),
-              .terminate(id: States.t1),
-            ],
-          ),
-        );
+      () {
+        fakeAsync((async) {
+          var deferMeReplayed = false;
+          final machineDef = MachineBlueprint<States, Events>(
+            root: .composite(
+              id: States.root,
+              initial: States.s1,
+              on: {
+                Events.deferMe: .to(
+                  target: States.s1,
+                  action: (_, _) => deferMeReplayed = true,
+                ),
+              },
+              children: [
+                .composite(
+                  id: States.s1,
+                  defer: {Events.deferMe},
+                  on: {Events.terminate: .to(target: States.t1)},
+                ),
+                .terminate(id: States.t1),
+              ],
+            ),
+          );
 
-        final (machine, errors) = machineDef.compile();
-        expect(errors, isEmpty);
-        machine!.start();
+          final (machine, errors) = machineDef.compile();
+          expect(errors, isEmpty);
+          machine!.start();
 
-        expect(await machine.handle(Events.deferMe), isTrue);
-        expect(await machine.handle(Events.terminate), isTrue);
-        await machine.settled.timeout(const Duration(seconds: 1));
-        await Future<void>.value();
+          expect(async.resolve(machine.handle(Events.deferMe)), isTrue);
+          expect(async.resolve(machine.handle(Events.terminate)), isTrue);
+          async.resolve(machine.settled);
 
-        expect(machine.isRunning, isFalse);
-        expect(deferMeReplayed, isFalse);
-        expect(machine.root.isActive, isFalse);
-        expect(machine.getState(States.s1)!.isActive, isFalse);
+          expect(machine.isRunning, isFalse);
+          expect(deferMeReplayed, isFalse);
+          expect(machine.root.isActive, isFalse);
+          expect(machine.getState(States.s1)!.isActive, isFalse);
+        });
       },
     );
 
     test(
       'Queued follow-up event does not execute after TerminateState and start refuses restart',
-      () async {
-        var rootEnterCount = 0;
-        var nextExecuted = false;
-        late Machine<States, Events> machine;
-        late Future<bool> queuedNextFuture;
-        late Future<void> settledDuringHandler;
+      () {
+        fakeAsync((async) {
+          var rootEnterCount = 0;
+          var nextExecuted = false;
+          late Machine<States, Events> machine;
+          late Future<bool> queuedNextFuture;
+          late Future<void> settledDuringHandler;
 
-        final machineDef = MachineBlueprint<States, Events>(
-          root: .composite(
-            id: States.root,
-            entry: () => rootEnterCount++,
-            initial: States.s1,
-            on: {Events.next: .to(action: (_, _) => nextExecuted = true)},
-            children: [
-              .composite(
-                id: States.s1,
-                on: {
-                  Events.terminate: .to(
-                    target: States.t1,
-                    action: (_, _) {
-                      queuedNextFuture = machine.handle(Events.next);
-                      settledDuringHandler = machine.settled;
-                    },
-                  ),
-                },
-              ),
-              .terminate(id: States.t1),
-            ],
-          ),
-        );
+          final machineDef = MachineBlueprint<States, Events>(
+            root: .composite(
+              id: States.root,
+              entry: () => rootEnterCount++,
+              initial: States.s1,
+              on: {Events.next: .to(action: (_, _) => nextExecuted = true)},
+              children: [
+                .composite(
+                  id: States.s1,
+                  on: {
+                    Events.terminate: .to(
+                      target: States.t1,
+                      action: (_, _) {
+                        queuedNextFuture = machine.handle(Events.next);
+                        settledDuringHandler = machine.settled;
+                      },
+                    ),
+                  },
+                ),
+                .terminate(id: States.t1),
+              ],
+            ),
+          );
 
-        final (compiled, errors) = machineDef.compile();
-        expect(errors, isEmpty);
-        machine = compiled!;
-        machine.start();
-        expect(rootEnterCount, 1);
+          final (compiled, errors) = machineDef.compile();
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+          expect(rootEnterCount, 1);
 
-        var onSettledClosed = false;
-        final sub = machine.onSettled.listen(
-          null,
-          onDone: () => onSettledClosed = true,
-        );
+          var onSettledClosed = false;
+          final sub = machine.onSettled.listen(
+            null,
+            onDone: () => onSettledClosed = true,
+          );
+          addTearDown(sub.cancel);
 
-        expect(await machine.handle(Events.terminate), isTrue);
-        expect(await queuedNextFuture, isFalse);
-        await settledDuringHandler.timeout(const Duration(seconds: 1));
-        await machine.settled.timeout(const Duration(seconds: 1));
-        await Future<void>.value();
+          expect(async.resolve(machine.handle(Events.terminate)), isTrue);
+          expect(async.resolve(queuedNextFuture), isFalse);
+          async.resolve(settledDuringHandler);
+          async.resolve(machine.settled);
 
-        expect(machine.isRunning, isFalse);
-        expect(nextExecuted, isFalse);
-        expect(machine.root.isActive, isFalse);
-        expect(onSettledClosed, isTrue);
+          expect(machine.isRunning, isFalse);
+          expect(nextExecuted, isFalse);
+          expect(machine.root.isActive, isFalse);
+          expect(onSettledClosed, isTrue);
 
-        expect(machine.start(), isFalse);
-        expect(rootEnterCount, 1);
-        expect(machine.root.isActive, isFalse);
-        expect(machine.getState(States.s1)!.isActive, isFalse);
-        await sub.cancel();
+          expect(machine.start(), isFalse);
+          expect(rootEnterCount, 1);
+          expect(machine.root.isActive, isFalse);
+          expect(machine.getState(States.s1)!.isActive, isFalse);
+        });
       },
     );
 
-    test(
-      'onSettled accessed lazily after terminate closes immediately',
-      () async {
+    test('onSettled accessed lazily after terminate closes immediately', () {
+      fakeAsync((async) {
         final machineDef = MachineBlueprint<States, Events>(
           root: .composite(
             id: States.root,
@@ -271,96 +275,90 @@ void main() {
         expect(errors, isEmpty);
         machine!.start();
 
-        expect(await machine.handle(Events.terminate), isTrue);
-        expect(
-          await machine.onSettled.isEmpty.timeout(
-            const Duration(milliseconds: 200),
-          ),
-          isTrue,
-        );
-      },
-    );
+        expect(async.resolve(machine.handle(Events.terminate)), isTrue);
+        expect(async.resolve(machine.onSettled.isEmpty), isTrue);
+      });
+    });
 
     test(
       'terminate notifies observer and onTerminated before closing onSettled',
-      () async {
-        late final Machine<States, Events> machine;
-        final events = <String>[];
-        final settledFromCallback = <Machine<States, Events>>[];
-        final callbackStreamClosed = Completer<void>();
-        StreamSubscription<Machine<States, Events>>? callbackSub;
+      () {
+        fakeAsync((async) {
+          late final Machine<States, Events> machine;
+          final events = <String>[];
+          final settledFromCallback = <Machine<States, Events>>[];
+          final callbackStreamClosed = Completer<void>();
 
-        final machineDef = MachineBlueprint<States, Events>(
-          root: .composite(
-            id: States.root,
-            initial: States.t1,
-            children: [.terminate(id: States.t1)],
-          ),
-        );
+          final machineDef = MachineBlueprint<States, Events>(
+            root: .composite(
+              id: States.root,
+              initial: States.t1,
+              children: [.terminate(id: States.t1)],
+            ),
+          );
 
-        final (compiled, errors) = machineDef.compile(
-          observer: _TerminateHookObserver<States, Events>(
-            () => events.add('observer:terminated'),
-          ),
-          onTerminated: () {
-            events.add('callback:terminated');
-            callbackSub = machine.onSettled.listen(
-              settledFromCallback.add,
-              onDone: callbackStreamClosed.complete,
-            );
-          },
-        );
-        expect(errors, isEmpty);
-        machine = compiled!;
+          final (compiled, errors) = machineDef.compile(
+            observer: _TerminateHookObserver<States, Events>(
+              () => events.add('observer:terminated'),
+            ),
+            onTerminated: () {
+              events.add('callback:terminated');
+              machine.onSettled.listen(
+                settledFromCallback.add,
+                onDone: callbackStreamClosed.complete,
+              );
+            },
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
 
-        // Initialize _settling before start() triggers immediate termination.
-        final preSub = machine.onSettled.listen(null);
-        machine.start();
-        await callbackStreamClosed.future.timeout(
-          const Duration(milliseconds: 200),
-        );
+          // Initialize _settling before start() triggers immediate termination.
+          machine.onSettled.listen(null);
+          machine.start();
+          async.resolve(callbackStreamClosed.future);
 
-        expect(events, ['observer:terminated', 'callback:terminated']);
-        expect(settledFromCallback, [machine]);
-        expect(callbackStreamClosed.isCompleted, isTrue);
-        await preSub.cancel();
-        await callbackSub?.cancel();
+          expect(events, ['observer:terminated', 'callback:terminated']);
+          expect(settledFromCallback, [machine]);
+          expect(callbackStreamClosed.isCompleted, isTrue);
+        });
       },
     );
 
     test(
       'Reading machine.settled inside onTerminated completes without throwing',
-      () async {
-        late final Machine<States, Events> machine;
-        Future<void>? settledFromCallback;
-        final machineDef = MachineBlueprint<States, Events>(
-          root: .composite(
-            id: States.root,
-            initial: States.s1,
-            children: [
-              .composite(
-                id: States.s1,
-                on: {Events.terminate: .to(target: States.t1)},
-              ),
-              .terminate(id: States.t1),
-            ],
-          ),
-        );
+      () {
+        fakeAsync((async) {
+          late final Machine<States, Events> machine;
+          Future<void>? settledFromCallback;
+          final machineDef = MachineBlueprint<States, Events>(
+            root: .composite(
+              id: States.root,
+              initial: States.s1,
+              children: [
+                .composite(
+                  id: States.s1,
+                  on: {Events.terminate: .to(target: States.t1)},
+                ),
+                .terminate(id: States.t1),
+              ],
+            ),
+          );
 
-        final (compiled, errors) = machineDef.compile(
-          onTerminated: () {
-            settledFromCallback = machine.settled;
-          },
-        );
-        expect(errors, isEmpty);
-        machine = compiled!;
-        machine.start();
+          final (compiled, errors) = machineDef.compile(
+            onTerminated: () {
+              settledFromCallback = machine.settled;
+            },
+          );
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
 
-        expect(await machine.handle(Events.terminate), isTrue);
-        await settledFromCallback!.timeout(const Duration(seconds: 1));
-        await machine.settled.timeout(const Duration(seconds: 1));
-        expect(machine.isRunning, isFalse);
-        expect(machine.isHandlingEvent, isFalse);
+          expect(async.resolve(machine.handle(Events.terminate)), isTrue);
+          async.resolve(settledFromCallback!);
+          async.resolve(machine.settled);
+          expect(machine.isRunning, isFalse);
+          expect(machine.isHandlingEvent, isFalse);
+        });
       },
     );
   });
