@@ -450,5 +450,102 @@ void main() {
         expect(second, contains('  --'));
       },
     );
+
+    test(
+      'PlantUmlEncoder aliases non-identifier IDs cleanly with collision safety (L4)',
+      () {
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'QuotedIds',
+          root: .composite(
+            id: 'root',
+            initial: 'grand-child',
+            children: [
+              .composite(
+                id: 'parent state',
+                entry: () {},
+                exit: () {},
+                defer: {'hold'},
+                on: {
+                  'internal_ev': .to(action: (_, _) {}),
+                  'go_other': .to(target: 'parent-state'),
+                },
+                children: [
+                  .composite(
+                    id: 'grand-child',
+                    on: {'choose': .to(target: 'my choice')},
+                  ),
+                  .choice(
+                    id: 'my choice',
+                    defaultTransition: .to(target: 'parent_state'),
+                  ),
+                ],
+              ),
+              // Plain identifier that matches sanitized form of 'parent state'
+              .composite(id: 'parent_state'),
+              // Second non-identifier colliding with 'parent state'
+              .composite(id: 'parent-state'),
+            ],
+          ),
+        );
+
+        final result = blueprint.toPlantUml();
+
+        // Plain identifier keeps its own bare name; colliding non-identifiers
+        // get deterministic collision-safe aliases.
+        expect(result, contains('  state parent_state {'));
+        expect(result, contains('  state "parent state" as parent_state_2 {'));
+        expect(result, contains('  state "parent-state" as parent_state_3 {'));
+        expect(result, contains('    state "grand-child" as grand_child {'));
+        expect(
+          result,
+          contains('    state "my choice" as my_choice <<choice>>'),
+        );
+
+        // Internals and deferrals reference the alias, never raw spaces.
+        expect(result, contains('    parent_state_2 : onEnter: Action()'));
+        expect(result, contains('    parent_state_2 : onExit: Action()'));
+        expect(
+          result,
+          contains('    parent_state_2 : internal_ev: / Action()'),
+        );
+        expect(result, contains(r'    parent_state_2 : defer:\l  hold,'));
+
+        // Arrows and initial pointers use aliases.
+        expect(
+          result,
+          contains('parent_state_2 --> parent_state_3 : go_other'),
+        );
+        expect(result, contains('grand_child --> my_choice : choose'));
+        expect(result, contains('my_choice --> parent_state : [else]'));
+        expect(result, contains('  [*] --> grand_child'));
+      },
+    );
+
+    test(
+      'PlantUmlEncoder emits deep initial pointer after nested child declarations (L4)',
+      () {
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'grand-child',
+            children: [
+              .composite(
+                id: 'parent state',
+                children: [.composite(id: 'grand-child')],
+              ),
+            ],
+          ),
+        );
+
+        final result = blueprint.toPlantUml();
+        final childDeclIndex = result.indexOf(
+          'state "grand-child" as grand_child {',
+        );
+        final initialArrowIndex = result.indexOf('[*] --> grand_child');
+
+        expect(childDeclIndex, isNonNegative);
+        expect(initialArrowIndex, greaterThan(childDeclIndex));
+      },
+    );
   });
 }
