@@ -123,6 +123,18 @@ void main() {
         final nullTarget = copied.copyWith(target: (to: null));
         expect(nullTarget.target, isNull);
       });
+
+      test('throws UnsupportedError on TransitionBlueprint.any()', () {
+        final multi = TransitionBlueprint<String, String>.any([
+          .to(target: 's1', guard: (_, _) => true),
+          .to(target: 's2'),
+        ]);
+
+        expect(
+          () => multi.copyWith(target: (to: 's3')),
+          throwsUnsupportedError,
+        );
+      });
     });
 
     test('DefaultTransitionBlueprintX.copyWith', () {
