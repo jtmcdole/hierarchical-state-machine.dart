@@ -666,6 +666,13 @@ final class Serializer<S, E> {
         '"${sourceParallel.id}" is inactive',
       );
     }
+    if (sourceParallel._regionCompleted ||
+        _hasEnclosingJoinArrival(sourceParallel)) {
+      throw FormatException(
+        'Join "${join.id}" cannot have arrived branches while source parallel '
+        '"${sourceParallel.id}" is completed or arrived at an enclosing join',
+      );
+    }
     final arrivedRegions = arrivedRegionsByParallel.putIfAbsent(
       sourceParallel,
       () => {},

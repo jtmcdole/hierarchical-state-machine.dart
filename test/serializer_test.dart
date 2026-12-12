@@ -2382,5 +2382,127 @@ void main() {
       await sr2.handle('done2');
       expect(sr2.getState('done')!.isActive, isTrue);
     });
+
+    test('decode rejects inner-join direct-region arrivals when sourceParallel '
+        'is completed or arrived at an enclosing join', () async {
+      final bp = MachineBlueprint<String, String>(
+        name: 'NestedInnerJoinConflictDecode',
+        root: .composite(
+          id: 'root',
+          initial: 'OuterP',
+          children: [
+            .parallel(
+              id: 'OuterP',
+              children: [
+                .parallel(
+                  id: 'InnerP',
+                  children: [
+                    .composite(
+                      id: 'IR1',
+                      initial: 'ir1_wait',
+                      children: [
+                        .composite(
+                          id: 'ir1_wait',
+                          on: {
+                            'join_outer': .to(target: 'ir1_outer'),
+                            'up_outer': .to(target: 'OuterP', kind: .local),
+                          },
+                        ),
+                        .composite(
+                          id: 'ir1_outer',
+                          completion: [.to(target: 'outerJ')],
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'IR2',
+                      completion: [.to(target: 'innerJ')],
+                    ),
+                    .composite(
+                      id: 'IR3',
+                      initial: 'ir3_wait',
+                      children: [
+                        .composite(
+                          id: 'ir3_wait',
+                          on: {'join_inner': .to(target: 'ir3_done')},
+                        ),
+                        .composite(
+                          id: 'ir3_done',
+                          completion: [.to(target: 'innerJ')],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'OuterR2',
+                  initial: 'or2_wait',
+                  children: [
+                    .composite(
+                      id: 'or2_wait',
+                      on: {'join_outer2': .to(target: 'or2_done')},
+                    ),
+                    .composite(
+                      id: 'or2_done',
+                      completion: [.to(target: 'outerJ')],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            .join(
+              id: 'innerJ',
+              transitions: [.to(target: 'innerDone')],
+            ),
+            .join(
+              id: 'outerJ',
+              transitions: [.to(target: 'outerDone')],
+            ),
+            .composite(id: 'innerDone'),
+            .composite(id: 'outerDone'),
+          ],
+        ),
+      );
+
+      Future<void> expectRejectedWithInnerArrival(String baseSnap) async {
+        final map = json.decode(baseSnap) as Map<String, Object?>;
+        final states = (map['states'] as List<Object?>)
+            .cast<Map<String, Object?>>();
+        states.firstWhere((e) => e['id'] == 'innerJ')['arrived'] = ['IR2'];
+        final (m, errors) = bp.compile();
+        expect(errors, isEmpty);
+        await expectLater(
+          serializer.decode(
+            m!,
+            json.encode(map),
+            stateFactory: (v) => v as String,
+            eventFactory: (v) => v as String,
+            dataFactory: (v) => v,
+          ),
+          throwsFormatException,
+        );
+        expect(m.isRunning, isFalse);
+      }
+
+      // Case 1: InnerP marked completed (upward .local to OuterP) with stale
+      // direct-region arrival IR2 injected on innerJ.
+      final (mComp, eComp) = bp.compile();
+      expect(eComp, isEmpty);
+      mComp!.start();
+      await mComp.handle('up_outer');
+      final compSnap = await serializer.encode(mComp);
+      mComp.stop();
+      await expectRejectedWithInnerArrival(compSnap);
+
+      // Case 2: InnerP arrived at outerJ (ir1_outer) with stale direct-region
+      // arrival IR2 injected on innerJ.
+      final (mOuter, eOuter) = bp.compile();
+      expect(eOuter, isEmpty);
+      mOuter!.start();
+      await mOuter.handle('join_outer');
+      final outerSnap = await serializer.encode(mOuter);
+      mOuter.stop();
+      await expectRejectedWithInnerArrival(outerSnap);
+    });
   });
 }
