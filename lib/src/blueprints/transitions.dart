@@ -136,7 +136,7 @@ final class ForkTransitionBlueprint<S, E> {
 /// data carrier. It signifies solely that "all Behaviors associated with
 /// the source State... have completed execution". They execute with dispatching
 /// priority. UML 14.2.3.8.3
-final class CompletionBlueprint<S, E> {
+final class CompletionBlueprint<S> {
   /// Optional unique identifier of the destination state.
   ///
   /// If this is not provided, the state is considered "at rest"
@@ -366,13 +366,13 @@ extension ForkTransitionBlueprintX<S, E> on ForkTransitionBlueprint<S, E> {
 }
 
 /// Extension to provide [copyWith] for [CompletionBlueprint].
-extension CompletionBlueprintX<S, E> on CompletionBlueprint<S, E> {
+extension CompletionBlueprintX<S> on CompletionBlueprint<S> {
   /// Creates a copy of this [CompletionBlueprint] with the specified fields
   /// replaced.
   ///
   /// Nullable fields use a Record with a named `to` field to allow setting
   /// the field to `null`.
-  CompletionBlueprint<S, E> copyWith({
+  CompletionBlueprint<S> copyWith({
     ({S? to})? target,
     ({bool Function()? to})? guard,
     ({void Function()? to})? action,

@@ -20,7 +20,7 @@ sealed class BasicBlueprint<S, E> {
     required S id,
     Map<E, TransitionBlueprint<S, E>>? on,
     Set<E> defer,
-    List<CompletionBlueprint<S, E>>? completion,
+    List<CompletionBlueprint<S>>? completion,
     List<AfterBlueprint<S>>? after,
     StateFunction? entry,
     ActivityFunction? doActivity,
@@ -41,7 +41,7 @@ sealed class BasicBlueprint<S, E> {
     required S id,
     Map<E, TransitionBlueprint<S, E>>? on,
     Set<E> defer,
-    List<CompletionBlueprint<S, E>>? completion,
+    List<CompletionBlueprint<S>>? completion,
     List<AfterBlueprint<S>>? after,
     StateFunction? entry,
     ActivityFunction? doActivity,
@@ -95,7 +95,7 @@ sealed class BasicBlueprint<S, E> {
   /// `(compileFailed, testFailed) -> rollback`).
   const factory BasicBlueprint.join({
     required S id,
-    List<CompletionBlueprint<S, E>> transitions,
+    List<CompletionBlueprint<S>> transitions,
     DefaultCompletionBlueprint<S>? defaultTransition,
   }) = JoinBlueprint;
 
@@ -280,7 +280,7 @@ final class CompositeBlueprint<S, E> extends BasicBlueprint<S, E> {
 
   /// Completion handlers are evaluated when a substate enters this state's
   /// [FinalBlueprint] child.
-  final List<CompletionBlueprint<S, E>>? completion;
+  final List<CompletionBlueprint<S>>? completion;
 
   /// Relative time-triggered transitions started after [entry] and cancelled
   /// before [exit].
@@ -354,7 +354,7 @@ final class ParallelBlueprint<S, E> extends BasicBlueprint<S, E> {
   final Set<E> defer;
 
   /// Completion handlers evaluated when all orthogonal regions have completed.
-  final List<CompletionBlueprint<S, E>>? completion;
+  final List<CompletionBlueprint<S>>? completion;
 
   /// Relative time-triggered transitions started after [entry] and cancelled
   /// before [exit].
@@ -490,7 +490,7 @@ final class ForkBlueprint<S, E> extends BasicBlueprint<S, E> {
 final class JoinBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// Outgoing completion transitions evaluated in declaration order on final
   /// arrival.
-  final List<CompletionBlueprint<S, E>> transitions;
+  final List<CompletionBlueprint<S>> transitions;
 
   /// Optional fallback (`[else]`) outgoing transition evaluated only when every
   /// guard in [transitions] evaluates to `false`.
@@ -526,7 +526,7 @@ extension CompositeBlueprintX<S, E> on CompositeBlueprint<S, E> {
     List<BasicBlueprint<S, E>>? children,
     ({S? to})? initial,
     ({Map<E, TransitionBlueprint<S, E>>? to})? on,
-    ({List<CompletionBlueprint<S, E>>? to})? completion,
+    ({List<CompletionBlueprint<S>>? to})? completion,
     ({List<AfterBlueprint<S>>? to})? after,
     ({StateFunction? to})? entry,
     ({ActivityFunction? to})? doActivity,
@@ -568,7 +568,7 @@ extension ParallelBlueprintX<S, E> on ParallelBlueprint<S, E> {
     Set<E>? defer,
     List<BasicBlueprint<S, E>>? children,
     ({Map<E, TransitionBlueprint<S, E>>? to})? on,
-    ({List<CompletionBlueprint<S, E>>? to})? completion,
+    ({List<CompletionBlueprint<S>>? to})? completion,
     ({List<AfterBlueprint<S>>? to})? after,
     ({StateFunction? to})? entry,
     ({ActivityFunction? to})? doActivity,
@@ -650,7 +650,7 @@ extension JoinBlueprintX<S, E> on JoinBlueprint<S, E> {
   /// field to `null`.
   JoinBlueprint<S, E> copyWith({
     S? id,
-    List<CompletionBlueprint<S, E>>? transitions,
+    List<CompletionBlueprint<S>>? transitions,
     ({DefaultCompletionBlueprint<S>? to})? defaultTransition,
   }) {
     return JoinBlueprint(

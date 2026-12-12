@@ -258,7 +258,7 @@ final class PlantUmlEncoder<S, E> {
     required ActivityFunction? doActivity,
     required StateFunction? exit,
     required Map<E, TransitionBlueprint<S, E>>? on,
-    required List<CompletionBlueprint<S, E>>? completion,
+    required List<CompletionBlueprint<S>>? completion,
     required List<AfterBlueprint<S>>? after,
     required Set<E> defer,
     required StringBuffer buffer,
@@ -319,7 +319,7 @@ final class PlantUmlEncoder<S, E> {
 
   void _encodeInternalCompletions(
     String stateId,
-    List<CompletionBlueprint<S, E>>? completions,
+    List<CompletionBlueprint<S>>? completions,
     StringBuffer buffer,
     String spaces,
   ) {
@@ -545,7 +545,7 @@ final class PlantUmlEncoder<S, E> {
   void _encodeStateTransitions(
     S id,
     Map<E, TransitionBlueprint<S, E>>? on,
-    List<CompletionBlueprint<S, E>>? completion,
+    List<CompletionBlueprint<S>>? completion,
     List<AfterBlueprint<S>>? after,
     List<BasicBlueprint<S, E>> children,
     StringBuffer buffer,

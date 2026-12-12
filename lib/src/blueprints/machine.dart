@@ -706,7 +706,7 @@ final class MachineBlueprint<S, E> {
   void _resolveCompletions(
     S stateId,
     State<S, E> state,
-    List<CompletionBlueprint<S, E>>? completions,
+    List<CompletionBlueprint<S>>? completions,
     Map<S, BaseState<S, E>> statesMap,
     Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
     List<ValidationError> errors,
@@ -725,7 +725,7 @@ final class MachineBlueprint<S, E> {
   }
 
   void _resolveCompletionDefinition(
-    CompletionBlueprint<S, E> compDef,
+    CompletionBlueprint<S> compDef,
     S stateId,
     State<S, E> state,
     Map<S, BaseState<S, E>> statesMap,

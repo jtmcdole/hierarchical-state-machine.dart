@@ -192,11 +192,10 @@ void main() {
     });
 
     test('CompletionBlueprintX.copyWith', () {
-      final original =
-          CompletionBlueprint<_BlueprintStates, BlueprintEvents>.to(
-            target: _BlueprintStates.sub,
-            guard: () => true,
-          );
+      final original = CompletionBlueprint<_BlueprintStates>.to(
+        target: _BlueprintStates.sub,
+        guard: () => true,
+      );
 
       final copy = original.copyWith(
         target: (to: _BlueprintStates.ending),
