@@ -746,7 +746,7 @@ void main() {
     );
 
     test(
-      'upward local transition from region descendant to ParallelState resets all regions without exiting ParallelState',
+      'upward local transition from region descendant to ParallelState completes only that region without resetting sibling (Hybrid A3)',
       () async {
         final log = <String>[];
         final blueprint = MachineBlueprint<String, String>(
@@ -777,10 +777,15 @@ void main() {
                         entry: () => log.add('enter:r1_b'),
                         exit: () => log.add('exit:r1_b'),
                         on: {
-                          'reset': .to(
+                          'complete_r1': .to(
                             target: 'p',
                             kind: .local,
-                            action: (_, _) => log.add('action'),
+                            action: (_, _) => log.add('action:local'),
+                          ),
+                          'reset_ext': .to(
+                            target: 'p',
+                            kind: .external,
+                            action: (_, _) => log.add('action:ext'),
                           ),
                         },
                       ),
@@ -819,22 +824,34 @@ void main() {
         expect(machine.getState('r2_b')!.isActive, isTrue);
         log.clear();
 
-        expect(await machine.handle('reset'), isTrue);
+        // Hybrid A3: upward .local to p exits only r1_b, keeps r1 active and
+        // completed, and leaves sibling r2 untouched in r2_b.
+        expect(await machine.handle('complete_r1'), isTrue);
         expect(machine.getState('p')!.isActive, isTrue);
+        expect(machine.getState('r1')!.isActive, isTrue);
         expect(machine.getState('r1_b')!.isActive, isFalse);
-        expect(machine.getState('r2_b')!.isActive, isFalse);
-        expect(machine.getState('r1_a')!.isActive, isTrue);
-        expect(machine.getState('r2_a')!.isActive, isTrue);
-        expect(
-          machine.stateString,
-          'State(root)/ParallelState(p)/(State(r1)/State(r1_a),State(r2)/State(r2_a))',
-        );
+        expect(machine.getState('r1_a')!.isActive, isFalse);
+        expect(machine.getState('r2')!.isActive, isTrue);
+        expect(machine.getState('r2_b')!.isActive, isTrue);
+        expect(log, ['exit:r1_b', 'action:local']);
+
+        // External transition r1_b -> p exits and restarts all regions.
+        final (m2, e2) = blueprint.compile();
+        expect(e2, isEmpty);
+        m2!.start();
+        await m2.handle('step');
+        log.clear();
+        expect(await m2.handle('reset_ext'), isTrue);
+        expect(m2.getState('r1_a')!.isActive, isTrue);
+        expect(m2.getState('r2_a')!.isActive, isTrue);
         expect(log, [
           'exit:r1_b',
           'exit:r1',
           'exit:r2_b',
           'exit:r2',
-          'action',
+          'exit:p',
+          'action:ext',
+          'enter:p',
           'enter:r1',
           'enter:r1_a',
           'enter:r2',
@@ -1015,7 +1032,7 @@ void main() {
     );
 
     test(
-      'stops dispatching to later regions after an earlier region locally resets the parallel state',
+      'Hybrid A3 upward local transition in r1 does not conflict with r2 while external reset blocks r2',
       () async {
         final log = <String>[];
         final blueprint = MachineBlueprint<String, String>(
@@ -1040,10 +1057,15 @@ void main() {
                       .composite(
                         id: 'r1_b',
                         on: {
-                          'reset': .to(
+                          'local_up': .to(
                             target: 'p',
                             kind: .local,
-                            action: (_, _) => log.add('r1_b:reset'),
+                            action: (_, _) => log.add('r1_b:local_up'),
+                          ),
+                          'ext_reset': .to(
+                            target: 'p',
+                            kind: .external,
+                            action: (_, _) => log.add('r1_b:ext_reset'),
                           ),
                         },
                       ),
@@ -1056,9 +1078,13 @@ void main() {
                       .composite(
                         id: 'r2_a',
                         on: {
-                          'reset': .to(
+                          'local_up': .to(
                             target: 'r2_b',
-                            action: (_, _) => log.add('r2_a:reset'),
+                            action: (_, _) => log.add('r2_a:local_up'),
+                          ),
+                          'ext_reset': .to(
+                            target: 'r2_b',
+                            action: (_, _) => log.add('r2_a:ext_reset'),
                           ),
                         },
                       ),
@@ -1077,17 +1103,25 @@ void main() {
         await machine.handle('step');
         log.clear();
 
-        expect(await machine.handle('reset'), isTrue);
-
-        expect(log, ['r1_b:reset']);
+        // Hybrid A3 local upward is intra-region, so both r1 and r2 fire.
+        expect(await machine.handle('local_up'), isTrue);
+        expect(log, ['r1_b:local_up', 'r2_a:local_up']);
         expect(machine.getState('p')!.isActive, isTrue);
-        expect(machine.getState('r1_a')!.isActive, isTrue);
-        expect(machine.getState('r2_a')!.isActive, isTrue);
-        expect(machine.getState('r2_b')!.isActive, isFalse);
-        expect(
-          machine.stateString,
-          'State(root)/ParallelState(p)/(State(r1)/State(r1_a),State(r2)/State(r2_a))',
-        );
+        expect(machine.getState('r1')!.isActive, isTrue);
+        expect(machine.getState('r1_b')!.isActive, isFalse);
+        expect(machine.getState('r2_b')!.isActive, isTrue);
+
+        // External upward transition escapes p and beats r2 in declaration order.
+        final (m2, e2) = blueprint.compile();
+        expect(e2, isEmpty);
+        m2!.start();
+        await m2.handle('step');
+        log.clear();
+        expect(await m2.handle('ext_reset'), isTrue);
+        expect(log, ['exit:p', 'r1_b:ext_reset', 'enter:p']);
+        expect(m2.getState('r1_a')!.isActive, isTrue);
+        expect(m2.getState('r2_a')!.isActive, isTrue);
+        expect(m2.getState('r2_b')!.isActive, isFalse);
       },
     );
 
@@ -1171,7 +1205,7 @@ void main() {
     );
 
     test(
-      'mid-entry completion exit from r1 stops before entering r2 and only exits active regions',
+      'pooled completion allows r2 to finish entering before r1 initial FinalState completion exits p (A4)',
       () {
         final log = <String>[];
         final blueprint = MachineBlueprint<String, String>(
@@ -1225,7 +1259,11 @@ void main() {
         expect(log, [
           'enter:p',
           'enter:r1',
+          'enter:r2',
+          'enter:r2_a',
           'exit:r1',
+          'exit:r2_a',
+          'exit:r2',
           'exit:p',
           'enter:outside',
         ]);
@@ -1323,7 +1361,7 @@ void main() {
     );
 
     test(
-      'mid-entry reset back into ParallelState stops stale entry pass from entering later regions twice',
+      'pooled completion lets r2 enter before r1 completion resets ParallelState cleanly (A4)',
       () {
         final log = <String>[];
         var resetOnce = true;
@@ -1375,12 +1413,12 @@ void main() {
         expect(machine.getState('p')!.isActive, isTrue);
         expect(machine.getState('r1')!.isActive, isTrue);
         expect(machine.getState('r2')!.isActive, isTrue);
-        // r2 must enter exactly once (during the second generation), never twice.
-        expect(log.where((e) => e == 'enter:r2'), hasLength(1));
         expect(log, [
           'enter:p',
           'enter:r1',
+          'enter:r2',
           'exit:r1',
+          'exit:r2',
           'exit:p',
           'reset:action',
           'enter:p',
@@ -1437,7 +1475,7 @@ void main() {
     );
 
     test(
-      'stop inside parallel region onExit during upward local transition halts remaining exits cleanly',
+      'stop inside parallel region onExit during upward external transition halts remaining exits cleanly',
       () async {
         final log = <String>[];
         late Machine<String, String> machine;
@@ -1464,6 +1502,7 @@ void main() {
                         on: {
                           'up': .to(
                             target: 'p',
+                            kind: .external,
                             action: (_, _) => log.add('up:action'),
                           ),
                         },

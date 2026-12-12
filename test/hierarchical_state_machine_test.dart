@@ -1579,6 +1579,7 @@ void main() {
               on: {
                 event2: TransitionBlueprint<String, Object?>(
                   target: 'root',
+                  kind: .external,
                   guard: (event, data) => data == data2,
                   action: (event, data) {
                     event2ActionExecuted = true;
@@ -2316,6 +2317,83 @@ void main() {
         queued.clear();
         expect(await machine.handle('after_stop'), isFalse);
         expect(queued, isEmpty);
+      },
+    );
+
+    test(
+      'Hybrid A3: upward .local s12->s1 completes s1 while .external exits and re-enters s1',
+      () async {
+        final log = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 's1',
+            children: [
+              .composite(
+                id: 's1',
+                initial: 's11',
+                entry: () => log.add('enter:s1'),
+                exit: () => log.add('exit:s1'),
+                completion: [
+                  .to(target: 's2', action: () => log.add('comp:s1->s2')),
+                ],
+                children: [
+                  .composite(
+                    id: 's11',
+                    entry: () => log.add('enter:s11'),
+                    exit: () => log.add('exit:s11'),
+                    on: {'next': .to(target: 's12')},
+                  ),
+                  .composite(
+                    id: 's12',
+                    entry: () => log.add('enter:s12'),
+                    exit: () => log.add('exit:s12'),
+                    on: {
+                      'up_local': .to(
+                        target: 's1',
+                        kind: .local,
+                        action: (_, _) => log.add('t:local'),
+                      ),
+                      'up_ext': .to(
+                        target: 's1',
+                        kind: .external,
+                        action: (_, _) => log.add('t:ext'),
+                      ),
+                    },
+                  ),
+                ],
+              ),
+              .composite(id: 's2', entry: () => log.add('enter:s2')),
+            ],
+          ),
+        );
+
+        final (m1, e1) = blueprint.compile();
+        expect(e1, isEmpty);
+        m1!.start();
+        await m1.handle('next');
+        log.clear();
+
+        await m1.handle('up_local');
+        expect(m1.getState('s2')!.isActive, isTrue);
+        expect(log, [
+          'exit:s12',
+          't:local',
+          'exit:s1',
+          'comp:s1->s2',
+          'enter:s2',
+        ]);
+
+        final (m2, e2) = blueprint.compile();
+        expect(e2, isEmpty);
+        m2!.start();
+        await m2.handle('next');
+        log.clear();
+
+        await m2.handle('up_ext');
+        expect(m2.getState('s11')!.isActive, isTrue);
+        expect(m2.getState('s2')!.isActive, isFalse);
+        expect(log, ['exit:s12', 'exit:s1', 't:ext', 'enter:s1', 'enter:s11']);
       },
     );
   });

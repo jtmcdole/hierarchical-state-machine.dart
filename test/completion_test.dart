@@ -93,31 +93,73 @@ void main() {
       },
     );
 
-    test('CompletionHandler guard blocks transition', () async {
-      final machineDef = MachineBlueprint<_FinalStates, _FinalEvents>(
-        root: .composite(
-          id: _FinalStates.root,
-          initial: _FinalStates.s1,
-          completion: [.to(target: _FinalStates.s2, guard: () => false)],
-          children: [
-            .composite(
-              id: _FinalStates.s1,
-              on: {_FinalEvents.stop: .to(target: _FinalStates.f1)},
-            ),
-            .finish(id: _FinalStates.f1),
-            .composite(id: _FinalStates.s2),
-          ],
-        ),
-      );
+    test(
+      'CompletionHandler guard blocks transition and halts root per Final 001',
+      () async {
+        final machineDef = MachineBlueprint<_FinalStates, _FinalEvents>(
+          root: .composite(
+            id: _FinalStates.root,
+            initial: _FinalStates.s1,
+            completion: [.to(target: _FinalStates.s2, guard: () => false)],
+            children: [
+              .composite(
+                id: _FinalStates.s1,
+                on: {_FinalEvents.stop: .to(target: _FinalStates.f1)},
+              ),
+              .finish(id: _FinalStates.f1),
+              .composite(id: _FinalStates.s2),
+            ],
+          ),
+        );
 
-      final (machine, errors) = machineDef.compile();
-      expect(errors, isEmpty);
-      machine!.start();
-      await machine.handle(_FinalEvents.stop);
+        final (machine, errors) = machineDef.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+        await machine.handle(_FinalEvents.stop);
 
-      // Should stay in f1 because completion transition was guarded
-      expect(machine.getState(_FinalStates.f1)!.isActive, isTrue);
-    });
+        // Guard blocked root's completion transition, so reaching root's
+        // FinalState halts the machine per PSSM Final 001.
+        expect(machine.isRunning, isFalse);
+        expect(machine.getState(_FinalStates.s2)!.isActive, isFalse);
+      },
+    );
+
+    test(
+      'CompletionHandler guard blocks transition on non-root composite',
+      () async {
+        final machineDef = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'parent',
+            children: [
+              .composite(
+                id: 'parent',
+                initial: 's1',
+                completion: [.to(target: 's2', guard: () => false)],
+                children: [
+                  .composite(
+                    id: 's1',
+                    on: {'stop': .to(target: 'f1')},
+                  ),
+                  .finish(id: 'f1'),
+                ],
+              ),
+              .composite(id: 's2'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = machineDef.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+        await machine.handle('stop');
+
+        // Non-root composite stays active in f1 because its completion guard failed.
+        expect(machine.isRunning, isTrue);
+        expect(machine.getState('f1')!.isActive, isTrue);
+        expect(machine.getState('s2')!.isActive, isFalse);
+      },
+    );
 
     test('Entering FinalState clears parent and descendant history', () async {
       final machineDef = MachineBlueprint<_ComplexFinalStates, _FinalEvents>(
@@ -630,7 +672,7 @@ void main() {
     );
 
     test(
-      'local choice default transition choice -> parent does not exit parent',
+      'local choice default transition choice -> parent completes parent without re-entering initial (Hybrid A3)',
       () async {
         final log = <String>[];
         final blueprint = MachineBlueprint<String, String>(
@@ -643,6 +685,9 @@ void main() {
                 initial: 's1',
                 entry: () => log.add('enter:parent'),
                 exit: () => log.add('exit:parent'),
+                completion: [
+                  .to(target: 'done', action: () => log.add('comp:parent')),
+                ],
                 children: [
                   .composite(
                     id: 's1',
@@ -664,6 +709,7 @@ void main() {
                   ),
                 ],
               ),
+              .composite(id: 'done', entry: () => log.add('enter:done')),
             ],
           ),
         );
@@ -675,14 +721,21 @@ void main() {
         log.clear();
         await machine.handle('decide', 'fallback');
 
-        expect(machine.getState('parent')!.isActive, isTrue);
-        expect(machine.getState('s1')!.isActive, isTrue);
-        expect(log, ['exit:s1', 'action:default', 'enter:s1']);
+        expect(machine.getState('done')!.isActive, isTrue);
+        expect(machine.getState('parent')!.isActive, isFalse);
+        expect(machine.getState('s1')!.isActive, isFalse);
+        expect(log, [
+          'exit:s1',
+          'action:default',
+          'exit:parent',
+          'comp:parent',
+          'enter:done',
+        ]);
       },
     );
 
     test(
-      'local choice option transition choice -> parent does not exit parent',
+      'local choice option transition choice -> parent completes parent without re-entering initial (Hybrid A3)',
       () async {
         final log = <String>[];
         final blueprint = MachineBlueprint<String, String>(
@@ -729,8 +782,8 @@ void main() {
         await machine.handle('decide', 'loop');
 
         expect(machine.getState('parent')!.isActive, isTrue);
-        expect(machine.getState('s1')!.isActive, isTrue);
-        expect(log, ['exit:s1', 'action:option', 'enter:s1']);
+        expect(machine.getState('s1')!.isActive, isFalse);
+        expect(log, ['exit:s1', 'action:option']);
       },
     );
 
@@ -1074,6 +1127,332 @@ void main() {
       },
     );
   });
+
+  group(
+    'Pooled Completion, Simple-State Completion & Root Halt (A4, A7, Final 001)',
+    () {
+      test(
+        'simple leaf state auto-completes and respects completion guards (A7)',
+        () async {
+          var allowSecond = false;
+          final log = <String>[];
+          final blueprint = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'a',
+              children: [
+                .composite(
+                  id: 'a',
+                  entry: () => log.add('enter:a'),
+                  exit: () => log.add('exit:a'),
+                  completion: [
+                    .to(target: 'b', action: () => log.add('comp:a->b')),
+                  ],
+                ),
+                .composite(
+                  id: 'b',
+                  entry: () => log.add('enter:b'),
+                  completion: [
+                    .to(
+                      target: 'c',
+                      guard: () => allowSecond,
+                      action: () => log.add('comp:b->c'),
+                    ),
+                  ],
+                  on: {'retry': .to(target: 'b', kind: .external)},
+                ),
+                .composite(id: 'c', entry: () => log.add('enter:c')),
+              ],
+            ),
+          );
+
+          final (machine, errors) = blueprint.compile();
+          expect(errors, isEmpty);
+          machine!.start();
+
+          expect(machine.getState('b')!.isActive, isTrue);
+          expect(log, ['enter:a', 'exit:a', 'comp:a->b', 'enter:b']);
+
+          // External self-transition re-triggers simple-state completion.
+          allowSecond = true;
+          await machine.handle('retry');
+          expect(machine.getState('c')!.isActive, isTrue);
+          expect(log, [
+            'enter:a',
+            'exit:a',
+            'comp:a->b',
+            'enter:b',
+            'enter:b',
+            'comp:b->c',
+            'enter:c',
+          ]);
+        },
+      );
+
+      test(
+        'leaf parallel regions do not spuriously complete enclosing ParallelState (A7)',
+        () {
+          var parallelCompleted = false;
+          final blueprint = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'p',
+              children: [
+                .parallel(
+                  id: 'p',
+                  completion: [
+                    .to(target: 'done', action: () => parallelCompleted = true),
+                  ],
+                  children: [
+                    .composite(id: 'r1'),
+                    .composite(id: 'r2'),
+                  ],
+                ),
+                .composite(id: 'done'),
+              ],
+            ),
+          );
+
+          final (machine, errors) = blueprint.compile();
+          expect(errors, isEmpty);
+          machine!.start();
+
+          expect(parallelCompleted, isFalse);
+          expect(machine.isRunning, isTrue);
+          expect(machine.getState('p')!.isActive, isTrue);
+          expect(machine.getState('r1')!.isActive, isTrue);
+          expect(machine.getState('r2')!.isActive, isTrue);
+          expect(machine.getState('done')!.isActive, isFalse);
+        },
+      );
+
+      test('simple leaf root does not spuriously halt on startup', () {
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(id: 'root'),
+        );
+        final (machine, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        expect(machine.isRunning, isTrue);
+        expect(machine.root.isActive, isTrue);
+      });
+
+      test(
+        'ParallelState root halts automatically without running root.onExit when all regions reach FinalState (Final 001)',
+        () async {
+          var rootExited = false;
+          var observerStopped = false;
+          final observer = _StoppedObserver(() => observerStopped = true);
+
+          final blueprint = MachineBlueprint<String, String>(
+            root: .parallel(
+              id: 'root',
+              exit: () => rootExited = true,
+              children: [
+                .composite(
+                  id: 'r1',
+                  initial: 'r1a',
+                  children: [
+                    .composite(
+                      id: 'r1a',
+                      on: {'f1': .to(target: 'r1f')},
+                    ),
+                    .finish(id: 'r1f'),
+                  ],
+                ),
+                .composite(
+                  id: 'r2',
+                  initial: 'r2a',
+                  children: [
+                    .composite(
+                      id: 'r2a',
+                      on: {'f2': .to(target: 'r2f')},
+                    ),
+                    .finish(id: 'r2f'),
+                  ],
+                ),
+              ],
+            ),
+          );
+
+          final (machine, errors) = blueprint.compile(observer: observer);
+          expect(errors, isEmpty);
+          machine!.start();
+
+          await machine.handle('f1');
+          expect(machine.isRunning, isTrue);
+          expect(observerStopped, isFalse);
+
+          await machine.handle('f2');
+          expect(machine.isRunning, isFalse);
+          expect(observerStopped, isTrue);
+          expect(rootExited, isFalse);
+        },
+      );
+
+      test(
+        'ParallelState fires completion exactly once when both regions finish simultaneously',
+        () async {
+          var completionCount = 0;
+          final blueprint = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'p',
+              children: [
+                .parallel(
+                  id: 'p',
+                  completion: [
+                    .to(target: 'done', action: () => completionCount++),
+                  ],
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'r1a',
+                      children: [
+                        .composite(
+                          id: 'r1a',
+                          on: {'both': .to(target: 'r1f')},
+                        ),
+                        .finish(id: 'r1f'),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'r2a',
+                      children: [
+                        .composite(
+                          id: 'r2a',
+                          on: {'both': .to(target: 'r2f')},
+                        ),
+                        .finish(id: 'r2f'),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: 'done'),
+              ],
+            ),
+          );
+
+          final (machine, errors) = blueprint.compile();
+          expect(errors, isEmpty);
+          machine!.start();
+
+          await machine.handle('both');
+          expect(completionCount, 1);
+          expect(machine.getState('done')!.isActive, isTrue);
+        },
+      );
+
+      test(
+        'iterative completion queue drains deep 500-state chain without stack overflow (A4)',
+        () {
+          const count = 500;
+          final blueprint = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 's0',
+              children: [
+                for (var i = 0; i < count; i++)
+                  .composite(
+                    id: 's$i',
+                    completion: i + 1 < count
+                        ? [.to(target: 's${i + 1}')]
+                        : null,
+                  ),
+              ],
+            ),
+          );
+
+          final (machine, errors) = blueprint.compile();
+          expect(errors, isEmpty);
+          machine!.start();
+
+          expect(machine.getState('s${count - 1}')!.isActive, isTrue);
+        },
+      );
+
+      test(
+        'Serializer persists Hybrid A3 _regionCompleted across encode/decode',
+        () async {
+          final blueprint = MachineBlueprint<String, String>(
+            name: 'HybridA3Serialize',
+            root: .composite(
+              id: 'root',
+              initial: 'p',
+              children: [
+                .parallel(
+                  id: 'p',
+                  completion: [.to(target: 'done')],
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'r1a',
+                      children: [
+                        .composite(
+                          id: 'r1a',
+                          on: {'complete_r1': .to(target: 'p', kind: .local)},
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'r2a',
+                      children: [
+                        .composite(
+                          id: 'r2a',
+                          on: {'complete_r2': .to(target: 'r2f')},
+                        ),
+                        .finish(id: 'r2f'),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: 'done'),
+              ],
+            ),
+          );
+
+          final (m1, e1) = blueprint.compile();
+          expect(e1, isEmpty);
+          m1!.start();
+
+          await m1.handle('complete_r1');
+          expect(m1.getState('r1')!.isActive, isTrue);
+          expect(m1.getState('r1a')!.isActive, isFalse);
+          expect(m1.getState('r2a')!.isActive, isTrue);
+
+          final snapshot = await m1.serializer.encode(m1);
+          expect(snapshot, contains('"completed":true'));
+
+          final (m2, e2) = blueprint.compile();
+          expect(e2, isEmpty);
+          await m2!.serializer.decode(
+            m2,
+            snapshot,
+            stateFactory: (id) => id as String,
+            eventFactory: (e) => e as String,
+            dataFactory: (d) => d,
+          );
+
+          // Finishing r2 on the decoded machine completes p because r1's
+          // Hybrid A3 completion flag was restored.
+          await m2.handle('complete_r2');
+          expect(m2.getState('done')!.isActive, isTrue);
+          expect(m2.getState('p')!.isActive, isFalse);
+        },
+      );
+    },
+  );
+}
+
+final class _StoppedObserver extends MachineObserver<String, String> {
+  final void Function() onStopped;
+  _StoppedObserver(this.onStopped);
+
+  @override
+  void onMachineStopped(Machine<String, String> machine) => onStopped();
 }
 
 final class _FinalEnterObserver extends MachineObserver<String, String> {

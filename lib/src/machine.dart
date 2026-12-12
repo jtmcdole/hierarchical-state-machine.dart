@@ -104,11 +104,12 @@ final class Machine<S, E> {
     _lifecycle = .running;
     // Hold the event lock during startup so re-entrant handle() calls from
     // onEnter or initial actions queue until the initial tree finishes
-    // entering, then drain in FIFO order.
+    // entering and completion events drain, then drain user events in FIFO order.
     _runWithEventLock(() {
       _root._enter([_root], 0);
-      // Skip onMachineStarted if an entry callback stopped or terminated the
-      // machine during startup.
+      _drainCompletionQueue();
+      // Skip onMachineStarted if an entry or completion callback stopped,
+      // terminated, or completed the machine during startup.
       if (isRunning) {
         observer.onMachineStarted(this);
       }
@@ -182,12 +183,32 @@ final class Machine<S, E> {
     }
   }
 
-  /// Clears active flags, pointers, history, and deferred queues for all states.
+  /// Halts the machine when the root state completes with no firing completion
+  /// transition (PSSM Final 001), without running `root.onExit`.
+  void _completeMachine() {
+    if (!isRunning) return;
+    _lifecycle = .stopped;
+    _drainQueueAsUnhandled();
+    _clearRuntimeState();
+    try {
+      observer.onMachineStopped(this);
+    } finally {
+      if (!_handlingEvent) {
+        _notifySettled();
+      }
+    }
+  }
+
+  /// Clears active flags, pointers, history, completion state, and deferred queues.
   void _clearRuntimeState() {
+    _completionQueue.clear();
+    _queuedCompletions.clear();
     for (final state in _states.values) {
       if (state is State<S, E>) {
         state.isActive = false;
         state._exiting = false;
+        state._regionCompleted = false;
+        state._completionDispatched = false;
         state._active = null;
         state._history = null;
         state.deferredQueue.clear();
@@ -209,6 +230,8 @@ final class Machine<S, E> {
 
   /// Removes all queued work and completes any pending futures with `false`.
   void _drainQueueAsUnhandled() {
+    _completionQueue.clear();
+    _queuedCompletions.clear();
     while (_eventQueue.isNotEmpty) {
       final work = _eventQueue.removeFirst();
       if (work.completer case final completer? when !completer.isCompleted) {
@@ -228,7 +251,27 @@ final class Machine<S, E> {
   /// processing events - i.e. generated via [EventHandler.action] and
   /// [EventHandler.guard] functions.
   final Queue<_QueuedWork<E>> _eventQueue = Queue<_QueuedWork<E>>();
+  final Queue<State<S, E>> _completionQueue = Queue<State<S, E>>();
+  final Set<State<S, E>> _queuedCompletions = {};
   StreamController<Machine<S, E>>? _settling;
+
+  /// Enqueues [state] for completion evaluation at the end of the current RTC
+  /// step with deduplication.
+  void _enqueueCompletion(State<S, E> state) {
+    if (!isRunning) return;
+    if (_queuedCompletions.add(state)) {
+      _completionQueue.add(state);
+    }
+  }
+
+  /// Drains pending completion events iteratively ahead of external events.
+  void _drainCompletionQueue() {
+    while (isRunning && _completionQueue.isNotEmpty) {
+      final state = _completionQueue.removeFirst();
+      _queuedCompletions.remove(state);
+      state._checkCompletion();
+    }
+  }
 
   /// A broadcast stream that emits this machine whenever startup, wake-up, or
   /// the event queue finishes processing and the machine settles.
@@ -378,6 +421,7 @@ final class Machine<S, E> {
     try {
       observer.onEventHandling(this, eventData.event, eventData.data);
       final (status, deferrals) = _root._handle(eventData);
+      _drainCompletionQueue();
       if (completer != null) {
         completer.complete(
           status == .handled || (status == .deferred && deferrals != null),

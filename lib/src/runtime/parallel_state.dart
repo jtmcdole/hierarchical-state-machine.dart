@@ -44,10 +44,21 @@ final class ParallelState<S, E> extends State<S, E> {
   @override
   bool get isCompleted {
     if (!isActive || _children.isEmpty) return false;
+    if (_regionCompleted) return true;
     for (final child in _children) {
-      if (!child.isCompleted) return false;
+      final done = child is ParallelState<S, E>
+          ? child.isCompleted
+          : child.isRegionCompleted;
+      if (!done) return false;
     }
     return true;
+  }
+
+  @override
+  void onChildFinal() {
+    if (isCompleted && !_completionDispatched) {
+      hsm._enqueueCompletion(this);
+    }
   }
 
   @override
@@ -131,9 +142,17 @@ final class ParallelState<S, E> extends State<S, E> {
   }
 
   bool _conflictsWithSiblings(_SelectedTransition<S, E> selected) {
-    final target = selected.handler.target;
+    final handler = selected.handler;
+    final target = handler.target;
     if (target == null) return false;
-    final lca = selected.handler.lca;
+    // Hybrid A3: upward local transition to this ParallelState without history
+    // completes only the source region and leaves sibling regions untouched.
+    if (identical(target, this) &&
+        handler.kind == .local &&
+        handler.history == .none) {
+      return false;
+    }
+    final lca = handler.lca;
     if (lca == null || lca.path.length < path.length) return true;
     return identical(lca, this) && target.path.length <= path.length;
   }
@@ -188,6 +207,8 @@ final class ParallelState<S, E> extends State<S, E> {
       }
       isActive = false;
       _exiting = false;
+      _regionCompleted = false;
+      _completionDispatched = false;
     }
 
     _collectReleasedDeferrals(released);
