@@ -207,6 +207,7 @@ final class Machine<S, E> {
     _queuedCompletions.clear();
     for (final state in _states.values) {
       if (state is State<S, E>) {
+        state._cancelTimers();
         state._cancelActivity();
         state._stateGeneration++;
         state._activityCompleted = true;
@@ -239,7 +240,9 @@ final class Machine<S, E> {
     _queuedCompletions.clear();
     while (_eventQueue.isNotEmpty) {
       final work = _eventQueue.removeFirst();
-      if (work.completer case final completer? when !completer.isCompleted) {
+      if (work case _EventWork<S, E>(
+        completer: final completer?,
+      ) when !completer.isCompleted) {
         completer.complete(false);
       }
     }
@@ -252,10 +255,10 @@ final class Machine<S, E> {
   bool get isHandlingEvent => _handlingEvent;
   bool _handlingEvent = false;
 
-  /// Queued work represents events that are received while the machine is
-  /// processing events - i.e. generated via [EventHandler.action] and
-  /// [EventHandler.guard] functions.
-  final Queue<_QueuedWork<E>> _eventQueue = Queue<_QueuedWork<E>>();
+  /// Queued work represents events and relative timers received while the
+  /// machine is processing events - i.e. generated via [EventHandler.action],
+  /// [EventHandler.guard], or expired [AfterBlueprint] timers.
+  final Queue<_QueuedWork<S, E>> _eventQueue = Queue<_QueuedWork<S, E>>();
   final Queue<State<S, E>> _completionQueue = Queue<State<S, E>>();
   final Set<State<S, E>> _queuedCompletions = {};
   StreamController<Machine<S, E>>? _settling;
@@ -274,6 +277,16 @@ final class Machine<S, E> {
   void _scheduleAsyncCompletion(State<S, E> state) {
     if (!isRunning) return;
     _enqueueCompletion(state);
+    if (_handlingEvent) return;
+    _handlingEvent = true;
+    Future.doWhile(_processEventLoop);
+  }
+
+  /// Enqueues a relative timer (`after`) firing onto the FIFO event queue and
+  /// starts the event loop if the machine is currently idle.
+  void _scheduleTimerWork(State<S, E> state, void Function() callback) {
+    if (!isRunning) return;
+    _eventQueue.add(_TimerWork<S, E>(state, callback));
     if (_handlingEvent) return;
     _handlingEvent = true;
     Future.doWhile(_processEventLoop);
@@ -340,7 +353,7 @@ final class Machine<S, E> {
         if (!deferral.handled) deferral,
     ]..sort((a, b) => a.id.compareTo(b.id));
     for (final deferral in ordered.reversed) {
-      _eventQueue.addFirst(_QueuedWork.retry(deferral));
+      _eventQueue.addFirst(_EventWork<S, E>.retry(deferral));
     }
   }
 
@@ -368,7 +381,9 @@ final class Machine<S, E> {
     }
 
     final completer = Completer<bool>();
-    _eventQueue.add(_QueuedWork(event, data, _nextEventDataId++, completer));
+    _eventQueue.add(
+      _EventWork<S, E>(event, data, _nextEventDataId++, completer),
+    );
     if (_handlingEvent) {
       return completer.future;
     }
@@ -450,8 +465,26 @@ final class Machine<S, E> {
     return Future.value(false);
   }
 
-  void _dispatchWork(_QueuedWork<E> work) {
-    final _QueuedWork(:eventData, :completer) = work;
+  void _dispatchWork(_QueuedWork<S, E> work) {
+    switch (work) {
+      case _EventWork<S, E>():
+        _dispatchEventWork(work);
+      case _TimerWork<S, E>(:final state, :final callback):
+        _dispatchTimerWork(state, callback);
+    }
+  }
+
+  void _dispatchTimerWork(State<S, E> state, void Function() callback) {
+    try {
+      callback();
+      _drainCompletionQueue();
+    } catch (error, stackTrace) {
+      observer.onActivityError(state, error, stackTrace);
+    }
+  }
+
+  void _dispatchEventWork(_EventWork<S, E> work) {
+    final _EventWork(:eventData, :completer) = work;
 
     // An event could already be handled if it was deferred by multiple
     // regions and replayed later. We can only "handle" the event once.
@@ -589,18 +622,34 @@ final class Machine<S, E> {
   String toString() => 'Machine($name)';
 }
 
-/// Used to store events and their data for future processing by the machine.
-final class _QueuedWork<E> {
+/// Work item queued on the machine's FIFO event loop.
+sealed class _QueuedWork<S, E> {
+  const _QueuedWork();
+}
+
+/// External or replayed deferred event queued for dispatch.
+final class _EventWork<S, E> extends _QueuedWork<S, E> {
   final EventData<E> eventData;
   final Completer<bool>? completer;
 
-  _QueuedWork(E event, Object? data, int id, Completer<bool> this.completer)
+  _EventWork(E event, Object? data, int id, Completer<bool> this.completer)
     : eventData = EventData<E>(event, data, id);
 
-  _QueuedWork.retry(this.eventData) : completer = null;
+  _EventWork.retry(this.eventData) : completer = null;
 
   @override
   String toString() => '$eventData';
+}
+
+/// Expired relative timer (`after`) queued for FIFO RTC dispatch.
+final class _TimerWork<S, E> extends _QueuedWork<S, E> {
+  final State<S, E> state;
+  final void Function() callback;
+
+  const _TimerWork(this.state, this.callback);
+
+  @override
+  String toString() => 'TimerWork(${state.id})';
 }
 
 /// Unique object representing event data passed during event handling.

@@ -478,6 +478,7 @@ final class MachineBlueprint<S, E> {
 
     _resolveTransitions(def.id, state, def.on, statesMap, errors);
     _resolveCompletions(def.id, state, def.completion, statesMap, errors);
+    _resolveAfter(def.id, state, def.after, statesMap, errors);
 
     for (final childDef in def.children) {
       _resolveHierarchy(
@@ -500,6 +501,7 @@ final class MachineBlueprint<S, E> {
   ) {
     _resolveTransitions(def.id, state, def.on, statesMap, errors);
     _resolveCompletions(def.id, state, def.completion, statesMap, errors);
+    _resolveAfter(def.id, state, def.after, statesMap, errors);
 
     for (final childDef in def.children) {
       _resolveHierarchy(
@@ -572,6 +574,65 @@ final class MachineBlueprint<S, E> {
         );
         _validateOrthogonalTransition(state, target, lca, errors);
       }
+    }
+  }
+
+  void _resolveAfter(
+    S stateId,
+    State<S, E> state,
+    List<AfterBlueprint<S, E>>? after,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors,
+  ) {
+    if (after == null) return;
+    for (final afterDef in after) {
+      _resolveAfterDefinition(afterDef, stateId, state, statesMap, errors);
+    }
+  }
+
+  void _resolveAfterDefinition(
+    AfterBlueprint<S, E> afterDef,
+    S stateId,
+    State<S, E> state,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors,
+  ) {
+    if (afterDef.duration < Duration.zero) {
+      errors.add(
+        TransitionError(
+          stateId,
+          afterDef.target,
+          'after transition duration must be non-negative: ${afterDef.duration}',
+        ),
+      );
+    }
+    final targetId = afterDef.target;
+    final target = targetId != null ? statesMap[targetId] : null;
+    if (targetId != null && target == null) {
+      errors.add(MissingStateError(targetId, stateId, 'after handler'));
+    }
+    final effectiveKind = target != null
+        ? _effectiveKind(state, target, afterDef.kind)
+        : afterDef.kind;
+    final handler = state.addAfterHandler(
+      duration: afterDef.duration,
+      target: target,
+      guard: afterDef.guard,
+      action: afterDef.action,
+      kind: effectiveKind,
+      history: afterDef.history,
+    );
+    if (target != null) {
+      final lca = _resolveLca(state, target, effectiveKind);
+      handler.lca = lca;
+      _validateParallelHistory(
+        state,
+        target,
+        afterDef.history,
+        errors,
+        prefix: 'after',
+      );
+      _validateOrthogonalTransition(state, target, lca, errors);
     }
   }
 

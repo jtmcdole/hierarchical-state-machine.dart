@@ -1,15 +1,35 @@
 # PUBLIC API FOR `library package:hierarchical_state_machine/hierarchical_state_machine.dart`
 ## Typedef: `ActionFunction<E, D extends Object?> = void Function(E, D)`
 ## Typedef: `ActivityFunction = Future<void> Function(CancellationToken)`
+## Class: `AfterBlueprint`
+### Constructors
+```dart
+  AfterBlueprint({required Duration duration, S? target, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
+  AfterBlueprint.to(Duration duration, {S? target, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
+```
+### Fields
+```dart
+  void Function()? action;
+  Duration duration;
+  bool Function()? guard;
+  HistoryType history;
+  TransitionKind kind;
+  S? target;
+```
+## Extension: `AfterBlueprintX` on `AfterBlueprint<S, E>`
+### Methods
+```dart
+  AfterBlueprint<S, E> copyWith({Duration? duration, ({S? to})? target, ({bool Function()? to})? guard, ({void Function()? to})? action, TransitionKind? kind, HistoryType? history});
+```
 ## Class: `BasicBlueprint`
 ### Constructors
 ```dart
   factory BasicBlueprint.choice({required S id, required DefaultTransitionBlueprint<S, E> defaultTransition, List<TransitionBlueprint<S, E>> options});
-  factory BasicBlueprint.composite({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children, S? initial, void Function()? initialAction});
+  factory BasicBlueprint.composite({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, List<AfterBlueprint<S, E>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children, S? initial, void Function()? initialAction});
   factory BasicBlueprint.finish({required S id});
   factory BasicBlueprint.fork({required S id, required List<ForkTransitionBlueprint<S, E>> transitions});
   BasicBlueprint({required S id});
-  factory BasicBlueprint.parallel({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children});
+  factory BasicBlueprint.parallel({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, List<AfterBlueprint<S, E>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children});
   factory BasicBlueprint.terminate({required S id});
 ```
 ### Fields
@@ -84,10 +104,11 @@
 ## Class: `CompositeBlueprint`
 ### Constructors
 ```dart
-  CompositeBlueprint({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children, S? initial, void Function()? initialAction});
+  CompositeBlueprint({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, List<AfterBlueprint<S, E>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children, S? initial, void Function()? initialAction});
 ```
 ### Fields
 ```dart
+  List<AfterBlueprint<S, E>>? after;
   List<BasicBlueprint<S, E>> children;
   List<CompletionBlueprint<S, E>>? completion;
   Set<E> defer;
@@ -101,7 +122,7 @@
 ## Extension: `CompositeBlueprintX` on `CompositeBlueprint<S, E>`
 ### Methods
 ```dart
-  CompositeBlueprint<S, E> copyWith({S? id, Set<E>? defer, List<BasicBlueprint<S, E>>? children, ({S? to})? initial, ({Map<E, TransitionBlueprint<S, E>>? to})? on, ({List<CompletionBlueprint<S, E>>? to})? completion, ({void Function()? to})? entry, ({Future<void> Function(CancellationToken)? to})? doActivity, ({void Function()? to})? exit, ({void Function()? to})? initialAction});
+  CompositeBlueprint<S, E> copyWith({S? id, Set<E>? defer, List<BasicBlueprint<S, E>>? children, ({S? to})? initial, ({Map<E, TransitionBlueprint<S, E>>? to})? on, ({List<CompletionBlueprint<S, E>>? to})? completion, ({List<AfterBlueprint<S, E>>? to})? after, ({void Function()? to})? entry, ({Future<void> Function(CancellationToken)? to})? doActivity, ({void Function()? to})? exit, ({void Function()? to})? initialAction});
 ```
 ## Class: `DefaultTransitionBlueprint`
 ### Constructors
@@ -311,10 +332,11 @@
 ## Class: `ParallelBlueprint`
 ### Constructors
 ```dart
-  ParallelBlueprint({required S id, List<BasicBlueprint<S, E>> children, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion});
+  ParallelBlueprint({required S id, List<BasicBlueprint<S, E>> children, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, List<AfterBlueprint<S, E>>? after});
 ```
 ### Fields
 ```dart
+  List<AfterBlueprint<S, E>>? after;
   List<BasicBlueprint<S, E>> children;
   List<CompletionBlueprint<S, E>>? completion;
   Set<E> defer;
@@ -326,7 +348,7 @@
 ## Extension: `ParallelBlueprintX` on `ParallelBlueprint<S, E>`
 ### Methods
 ```dart
-  ParallelBlueprint<S, E> copyWith({S? id, Set<E>? defer, List<BasicBlueprint<S, E>>? children, ({Map<E, TransitionBlueprint<S, E>>? to})? on, ({List<CompletionBlueprint<S, E>>? to})? completion, ({void Function()? to})? entry, ({Future<void> Function(CancellationToken)? to})? doActivity, ({void Function()? to})? exit});
+  ParallelBlueprint<S, E> copyWith({S? id, Set<E>? defer, List<BasicBlueprint<S, E>>? children, ({Map<E, TransitionBlueprint<S, E>>? to})? on, ({List<CompletionBlueprint<S, E>>? to})? completion, ({List<AfterBlueprint<S, E>>? to})? after, ({void Function()? to})? entry, ({Future<void> Function(CancellationToken)? to})? doActivity, ({void Function()? to})? exit});
 ```
 ## Class: `PrintObserver`
 ### Constructors
