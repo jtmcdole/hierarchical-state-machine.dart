@@ -51,6 +51,14 @@ abstract class MachineObserver<S, E> {
     StackTrace stackTrace,
   ) {}
 
+  /// Called when an asynchronous state activity (`doActivity`), cancellation
+  /// callback, or async completion transition throws an error.
+  void onActivityError(
+    HsmState<S, E> state,
+    Object error,
+    StackTrace stackTrace,
+  ) {}
+
   // State Lifecycle
   /// Called when a state is entered.
   void onStateEnter(HsmState<S, E> state) {}
@@ -133,6 +141,13 @@ final class PrintObserver<S, E> extends MachineObserver<S, E> {
     Object error,
     StackTrace stackTrace,
   ) => _log('$machine: error handling $event: $error\n$stackTrace');
+
+  @override
+  void onActivityError(
+    HsmState<S, E> state,
+    Object error,
+    StackTrace stackTrace,
+  ) => _log('$state: activity error: $error\n$stackTrace');
 
   @override
   void onStateEnter(HsmState<S, E> state) => _log('$state: enter');

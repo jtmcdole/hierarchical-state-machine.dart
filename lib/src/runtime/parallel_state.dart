@@ -24,6 +24,7 @@ final class ParallelState<S, E> extends State<S, E> {
     super.hsm, {
     super.parent,
     super.onEnter,
+    super.onActivity,
     super.onExit,
   });
 
@@ -43,12 +44,12 @@ final class ParallelState<S, E> extends State<S, E> {
   /// completed.
   @override
   bool get isCompleted {
-    if (!isActive || _children.isEmpty) return false;
+    if (!isActive || !_activityCompleted || _children.isEmpty) return false;
     if (_regionCompleted) return true;
     for (final child in _children) {
       final done = child is ParallelState<S, E>
           ? child.isCompleted
-          : child.isRegionCompleted;
+          : (child.isRegionCompleted && child._activityCompleted);
       if (!done) return false;
     }
     return true;
@@ -197,6 +198,11 @@ final class ParallelState<S, E> extends State<S, E> {
     // cleared this parallel state.
     if (!isActive || _exiting) return;
 
+    _cancelActivity();
+    // Re-check in case a whenCancelled callback called stop() and already
+    // exited this parallel state bottom-up.
+    if (!isActive || _exiting) return;
+
     _exiting = true;
     try {
       hsm._notifyStateExit(this);
@@ -209,6 +215,7 @@ final class ParallelState<S, E> extends State<S, E> {
       _exiting = false;
       _regionCompleted = false;
       _completionDispatched = false;
+      _activityCompleted = true;
     }
 
     _collectReleasedDeferrals(released);

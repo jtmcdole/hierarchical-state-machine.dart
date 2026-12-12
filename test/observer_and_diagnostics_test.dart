@@ -239,6 +239,7 @@ void main() {
           Exception('test'),
           StackTrace.current,
         );
+        observer.onActivityError(st, Exception('activity'), StackTrace.current);
         observer.onStateEnter(st);
         observer.onStateExit(st);
         observer.onTransition(st, st, Events.next, null, TransitionKind.local);
@@ -299,7 +300,7 @@ void main() {
     });
 
     test(
-      'PrintObserver formats all 14 callbacks with default and custom formatters',
+      'PrintObserver formats all 15 callbacks with default and custom formatters',
       () {
         final machine = createTestMachine();
         final root = machine.getState(States.root)!;
@@ -327,6 +328,7 @@ void main() {
                 error,
                 stack,
               );
+              observer.onActivityError(root, error, stack);
               observer.onStateEnter(root);
               observer.onStateExit(root);
               observer.onTransition(
@@ -356,6 +358,7 @@ void main() {
           'State(States.root): unhandled event Events.alt',
           'State(States.root): deferring event Events.alt',
           'Machine(): error handling Events.next: Bad state: boom\ntrace-line',
+          'State(States.root): activity error: Bad state: boom\ntrace-line',
           'State(States.root): enter',
           'State(States.root): exit',
           'State(States.root): transition to State(States.sub) (external)',
