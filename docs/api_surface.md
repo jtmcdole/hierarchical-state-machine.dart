@@ -8,7 +8,7 @@
   factory BasicBlueprint.finish({required S id});
   factory BasicBlueprint.fork({required S id, required List<ForkTransitionBlueprint<S, E>> transitions});
   BasicBlueprint({required S id});
-  factory BasicBlueprint.parallel({required S id, Map<E, TransitionBlueprint<S, E>>? on, List<CompletionBlueprint<S, E>>? completion, void Function()? entry, void Function()? exit, List<BasicBlueprint<S, E>> children});
+  factory BasicBlueprint.parallel({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, void Function()? entry, void Function()? exit, List<BasicBlueprint<S, E>> children});
   factory BasicBlueprint.terminate({required S id});
 ```
 ### Fields
@@ -298,12 +298,13 @@
 ## Class: `ParallelBlueprint`
 ### Constructors
 ```dart
-  ParallelBlueprint({required S id, List<BasicBlueprint<S, E>> children, void Function()? entry, void Function()? exit, Map<E, TransitionBlueprint<S, E>>? on, List<CompletionBlueprint<S, E>>? completion});
+  ParallelBlueprint({required S id, List<BasicBlueprint<S, E>> children, void Function()? entry, void Function()? exit, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion});
 ```
 ### Fields
 ```dart
   List<BasicBlueprint<S, E>> children;
   List<CompletionBlueprint<S, E>>? completion;
+  Set<E> defer;
   void Function()? entry;
   void Function()? exit;
   Map<E, TransitionBlueprint<S, E>>? on;
@@ -311,7 +312,7 @@
 ## Extension: `ParallelBlueprintX` on `ParallelBlueprint<S, E>`
 ### Methods
 ```dart
-  ParallelBlueprint<S, E> copyWith({S? id, List<BasicBlueprint<S, E>>? children, ({Map<E, TransitionBlueprint<S, E>>? to})? on, ({List<CompletionBlueprint<S, E>>? to})? completion, ({void Function()? to})? entry, ({void Function()? to})? exit});
+  ParallelBlueprint<S, E> copyWith({S? id, Set<E>? defer, List<BasicBlueprint<S, E>>? children, ({Map<E, TransitionBlueprint<S, E>>? to})? on, ({List<CompletionBlueprint<S, E>>? to})? completion, ({void Function()? to})? entry, ({void Function()? to})? exit});
 ```
 ## Class: `PrintObserver`
 ### Constructors

@@ -83,64 +83,121 @@ final class MachineBlueprint<S, E> {
     Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     List<ValidationError> errors,
   ) {
-    final BaseState<S, E> state;
-
     switch (def) {
       case ParallelBlueprint<S, E>():
-        final parallel = state = ParallelState<S, E>(
-          def.id,
+        return _createParallelState(
+          def,
+          parent,
           hsm,
-          parent: parent,
-          onEnter: def.entry,
-          onExit: def.exit,
+          statesMap,
+          defToState,
+          errors,
         );
-        // record state before visiting the children.
-        _recordState(def, parallel, statesMap, defToState, errors);
-        if (def.children.isEmpty) {
-          errors.add(InvalidRegionError<S>(null, def.id));
-        }
-        for (final childDef in def.children) {
-          // Each direct child of a parallel state is an orthogonal region and
-          // must be a composite or nested parallel state, not a pseudo-state
-          // or final state.
-          if (childDef is! CompositeBlueprint<S, E> &&
-              childDef is! ParallelBlueprint<S, E>) {
-            errors.add(InvalidRegionError(childDef.id, def.id));
-            continue;
-          }
-          _createState(childDef, parallel, hsm, statesMap, defToState, errors);
-        }
       case CompositeBlueprint<S, E>():
-        final composite = state = State<S, E>(
-          def.id,
+        return _createCompositeState(
+          def,
+          parent,
           hsm,
-          parent: parent,
-          onEnter: def.entry,
-          onExit: def.exit,
+          statesMap,
+          defToState,
+          errors,
         );
-        for (final event in def.defer) {
-          composite.addDeferral(event);
-        }
-        // record state before visiting the children.
-        _recordState(def, composite, statesMap, defToState, errors);
-        for (final childDef in def.children) {
-          _createState(childDef, composite, hsm, statesMap, defToState, errors);
-        }
       case FinalBlueprint<S, E>():
-        state = FinalState<S, E>(def.id, hsm, parent: parent);
-        _recordState(def, state, statesMap, defToState, errors);
+        return _recordState(
+          def,
+          FinalState<S, E>(def.id, hsm, parent: parent),
+          statesMap,
+          defToState,
+          errors,
+        );
       case TerminateBlueprint<S, E>():
-        state = TerminateState<S, E>(def.id, hsm, parent: parent);
-        _recordState(def, state, statesMap, defToState, errors);
+        return _recordState(
+          def,
+          TerminateState<S, E>(def.id, hsm, parent: parent),
+          statesMap,
+          defToState,
+          errors,
+        );
       case ChoiceBlueprint<S, E>():
-        state = ChoiceState<S, E>(def.id, hsm, parent: parent);
-        _recordState(def, state, statesMap, defToState, errors);
+        return _recordState(
+          def,
+          ChoiceState<S, E>(def.id, hsm, parent: parent),
+          statesMap,
+          defToState,
+          errors,
+        );
       case ForkBlueprint<S, E>():
         // children will be filled in resolve.
-        state = ForkState<S, E>(def.id, hsm, parent: parent, children: []);
-        _recordState(def, state, statesMap, defToState, errors);
+        return _recordState(
+          def,
+          ForkState<S, E>(def.id, hsm, parent: parent, children: []),
+          statesMap,
+          defToState,
+          errors,
+        );
     }
-    return state;
+  }
+
+  ParallelState<S, E> _createParallelState(
+    ParallelBlueprint<S, E> def,
+    State<S, E>? parent,
+    Machine<S, E> hsm,
+    Map<S, BaseState<S, E>> statesMap,
+    Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
+    List<ValidationError> errors,
+  ) {
+    final parallel = ParallelState<S, E>(
+      def.id,
+      hsm,
+      parent: parent,
+      onEnter: def.entry,
+      onExit: def.exit,
+    );
+    for (final event in def.defer) {
+      parallel.addDeferral(event);
+    }
+    // record state before visiting the children.
+    _recordState(def, parallel, statesMap, defToState, errors);
+    if (def.children.isEmpty) {
+      errors.add(InvalidRegionError<S>(null, def.id));
+    }
+    for (final childDef in def.children) {
+      // Each direct child of a parallel state is an orthogonal region and must
+      // be a composite or nested parallel state, not a pseudo-state or final.
+      if (childDef is! CompositeBlueprint<S, E> &&
+          childDef is! ParallelBlueprint<S, E>) {
+        errors.add(InvalidRegionError(childDef.id, def.id));
+        continue;
+      }
+      _createState(childDef, parallel, hsm, statesMap, defToState, errors);
+    }
+    return parallel;
+  }
+
+  State<S, E> _createCompositeState(
+    CompositeBlueprint<S, E> def,
+    State<S, E>? parent,
+    Machine<S, E> hsm,
+    Map<S, BaseState<S, E>> statesMap,
+    Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
+    List<ValidationError> errors,
+  ) {
+    final composite = State<S, E>(
+      def.id,
+      hsm,
+      parent: parent,
+      onEnter: def.entry,
+      onExit: def.exit,
+    );
+    for (final event in def.defer) {
+      composite.addDeferral(event);
+    }
+    // record state before visiting the children.
+    _recordState(def, composite, statesMap, defToState, errors);
+    for (final childDef in def.children) {
+      _createState(childDef, composite, hsm, statesMap, defToState, errors);
+    }
+    return composite;
   }
 
   void _resolveHierarchy(

@@ -1,4 +1,5 @@
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
+import 'package:hierarchical_state_machine/plant_uml.dart';
 import 'package:test/test.dart';
 
 final class _RecordingObserver extends MachineObserver<String, String> {
@@ -1494,5 +1495,446 @@ void main() {
         expect(log, ['exit:r1', 'exit:r2', 'exit:p']);
       },
     );
+
+    group('2-Phase PSSM Orthogonal Dispatch & Conflict Resolution (A1, A2, M7)', () {
+      test(
+        'R1 intra-region transition beats conflicting R2 escaping transition (declaration order)',
+        () async {
+          final log = <String>[];
+          final blueprint = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'p',
+              children: [
+                .parallel(
+                  id: 'p',
+                  exit: () => log.add('exit:p'),
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'a',
+                      children: [
+                        .composite(
+                          id: 'a',
+                          exit: () => log.add('exit:a'),
+                          on: {
+                            'go': .to(
+                              target: 'c',
+                              action: (_, _) => log.add('t1:a->c'),
+                            ),
+                          },
+                        ),
+                        .composite(id: 'c', entry: () => log.add('enter:c')),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'x',
+                      children: [
+                        .composite(
+                          id: 'x',
+                          exit: () => log.add('exit:x'),
+                          on: {
+                            'go': .to(
+                              target: 'outside',
+                              action: (_, _) => log.add('t2:x->outside'),
+                            ),
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'outside',
+                  entry: () => log.add('enter:outside'),
+                ),
+              ],
+            ),
+          );
+
+          final (machine, errors) = blueprint.compile();
+          expect(errors, isEmpty);
+          machine!.start();
+          log.clear();
+
+          expect(await machine.handle('go'), isTrue);
+          expect(machine.getState('p')!.isActive, isTrue);
+          expect(machine.getState('c')!.isActive, isTrue);
+          expect(machine.getState('x')!.isActive, isTrue);
+          expect(machine.getState('outside')!.isActive, isFalse);
+          expect(log, ['exit:a', 't1:a->c', 'enter:c']);
+        },
+      );
+
+      test(
+        'R1 escaping transition beats conflicting R2 intra-region transition',
+        () async {
+          final log = <String>[];
+          final blueprint = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'p',
+              children: [
+                .parallel(
+                  id: 'p',
+                  exit: () => log.add('exit:p'),
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'a',
+                      children: [
+                        .composite(
+                          id: 'a',
+                          exit: () => log.add('exit:a'),
+                          on: {
+                            'go': .to(
+                              target: 'outside',
+                              action: (_, _) => log.add('t1:a->outside'),
+                            ),
+                          },
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'x',
+                      children: [
+                        .composite(
+                          id: 'x',
+                          exit: () => log.add('exit:x'),
+                          on: {
+                            'go': .to(
+                              target: 'y',
+                              action: (_, _) => log.add('t2:x->y'),
+                            ),
+                          },
+                        ),
+                        .composite(id: 'y', entry: () => log.add('enter:y')),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'outside',
+                  entry: () => log.add('enter:outside'),
+                ),
+              ],
+            ),
+          );
+
+          final (machine, errors) = blueprint.compile();
+          expect(errors, isEmpty);
+          machine!.start();
+          log.clear();
+
+          expect(await machine.handle('go'), isTrue);
+          expect(machine.getState('p')!.isActive, isFalse);
+          expect(machine.getState('outside')!.isActive, isTrue);
+          expect(machine.getState('y')!.isActive, isFalse);
+          expect(log, [
+            'exit:a',
+            'exit:x',
+            'exit:p',
+            't1:a->outside',
+            'enter:outside',
+          ]);
+        },
+      );
+
+      test(
+        'R2 deferral beats R1 escaping transition (PSSM Deferred 004-B)',
+        () async {
+          final blueprint = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'p',
+              children: [
+                .parallel(
+                  id: 'p',
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'a',
+                      children: [
+                        .composite(
+                          id: 'a',
+                          on: {'go': .to(target: 'outside')},
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'x',
+                      children: [
+                        .composite(
+                          id: 'x',
+                          defer: {'go'},
+                          on: {'unlock': .to(target: 'y')},
+                        ),
+                        .composite(id: 'y'),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: 'outside'),
+              ],
+            ),
+          );
+
+          final (machine, errors) = blueprint.compile();
+          expect(errors, isEmpty);
+          machine!.start();
+
+          expect(await machine.handle('go'), isTrue);
+          expect(machine.getState('p')!.isActive, isTrue);
+          expect(machine.getState('outside')!.isActive, isFalse);
+
+          // Once R2 leaves x, deferred 'go' replays and R1 escapes to outside.
+          expect(await machine.handle('unlock'), isTrue);
+          await machine.settled;
+          expect(machine.getState('outside')!.isActive, isTrue);
+          expect(machine.getState('p')!.isActive, isFalse);
+        },
+      );
+
+      test(
+        'cross-region guard in R2 observes pre-step active state before R1 fires',
+        () async {
+          late Machine<String, String> machine;
+          bool? sawR1aActiveInR2Guard;
+
+          final blueprint = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'p',
+              children: [
+                .parallel(
+                  id: 'p',
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'r1a',
+                      children: [
+                        .composite(
+                          id: 'r1a',
+                          on: {'tick': .to(target: 'r1b')},
+                        ),
+                        .composite(id: 'r1b'),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'r2a',
+                      children: [
+                        .composite(
+                          id: 'r2a',
+                          on: {
+                            'tick': .to(
+                              target: 'r2b',
+                              guard: (_, _) {
+                                sawR1aActiveInR2Guard = machine
+                                    .getState('r1a')!
+                                    .isActive;
+                                return sawR1aActiveInR2Guard!;
+                              },
+                            ),
+                          },
+                        ),
+                        .composite(id: 'r2b'),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+
+          final (compiled, errors) = blueprint.compile();
+          expect(errors, isEmpty);
+          machine = compiled!;
+          machine.start();
+
+          expect(await machine.handle('tick'), isTrue);
+          expect(sawR1aActiveInR2Guard, isTrue);
+          expect(machine.getState('r1b')!.isActive, isTrue);
+          expect(machine.getState('r2b')!.isActive, isTrue);
+        },
+      );
+
+      test(
+        'nested ParallelState conflict resolution keeps non-conflicting sibling transitions and drops conflicting escapes',
+        () async {
+          final log = <String>[];
+          final blueprint = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'outerP',
+              children: [
+                .parallel(
+                  id: 'outerP',
+                  children: [
+                    .parallel(
+                      id: 'innerP',
+                      children: [
+                        .composite(
+                          id: 'ir1',
+                          initial: 'ir1a',
+                          children: [
+                            .composite(
+                              id: 'ir1a',
+                              on: {
+                                'ev': .to(
+                                  target: 'ir1b',
+                                  action: (_, _) => log.add('ir1'),
+                                ),
+                              },
+                            ),
+                            .composite(id: 'ir1b'),
+                          ],
+                        ),
+                        .composite(
+                          id: 'ir2',
+                          initial: 'ir2a',
+                          children: [
+                            .composite(
+                              id: 'ir2a',
+                              on: {
+                                'ev': .to(
+                                  target: 'outside',
+                                  action: (_, _) => log.add('ir2_escape'),
+                                ),
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'r2a',
+                      children: [
+                        .composite(
+                          id: 'r2a',
+                          on: {
+                            'ev': .to(
+                              target: 'r2b',
+                              action: (_, _) => log.add('r2'),
+                            ),
+                          },
+                        ),
+                        .composite(id: 'r2b'),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: 'outside'),
+              ],
+            ),
+          );
+
+          final (machine, errors) = blueprint.compile();
+          expect(errors, isEmpty);
+          machine!.start();
+
+          expect(await machine.handle('ev'), isTrue);
+          // ir1 beats ir2's escape inside innerP, so both ir1 and r2 fire.
+          expect(log, ['ir1', 'r2']);
+          expect(machine.getState('ir1b')!.isActive, isTrue);
+          expect(machine.getState('ir2a')!.isActive, isTrue);
+          expect(machine.getState('r2b')!.isActive, isTrue);
+          expect(machine.getState('outside')!.isActive, isFalse);
+        },
+      );
+
+      test(
+        'dynamic ChoiceState escaping ParallelState during Phase 2 halts R2 transition',
+        () async {
+          final log = <String>[];
+          final blueprint = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'p',
+              children: [
+                .parallel(
+                  id: 'p',
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'r1a',
+                      children: [
+                        .composite(
+                          id: 'r1a',
+                          on: {
+                            'go': .to(
+                              target: 'c1',
+                              action: (_, _) => log.add('r1->c1'),
+                            ),
+                          },
+                        ),
+                        .choice(
+                          id: 'c1',
+                          defaultTransition: .to(
+                            target: 'outside',
+                            action: (_, _) => log.add('c1->outside'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'r2a',
+                      children: [
+                        .composite(
+                          id: 'r2a',
+                          on: {
+                            'go': .to(
+                              target: 'r2b',
+                              action: (_, _) => log.add('r2->r2b'),
+                            ),
+                          },
+                        ),
+                        .composite(id: 'r2b'),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: 'outside'),
+              ],
+            ),
+          );
+
+          final (machine, errors) = blueprint.compile();
+          expect(errors, isEmpty);
+          machine!.start();
+
+          expect(await machine.handle('go'), isTrue);
+          expect(machine.getState('outside')!.isActive, isTrue);
+          expect(machine.getState('r2b')!.isActive, isFalse);
+          expect(log, ['r1->c1', 'c1->outside']);
+        },
+      );
+
+      test(
+        'ParallelBlueprint.defer copies via copyWith and renders in PlantUML (M7)',
+        () {
+          final p = ParallelBlueprint<String, String>(
+            id: 'p',
+            defer: {'hold'},
+            children: [
+              .composite(id: 'r1'),
+              .composite(id: 'r2'),
+            ],
+          );
+          final copied = p.copyWith(defer: {'hold', 'wait'});
+          expect(copied.defer, {'hold', 'wait'});
+
+          final uml = MachineBlueprint<String, String>(
+            root: copied,
+          ).toPlantUml();
+          expect(uml, contains(r'  p : defer:\l  hold,\l  wait,'));
+        },
+      );
+    });
   });
 }

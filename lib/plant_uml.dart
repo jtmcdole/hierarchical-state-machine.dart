@@ -138,7 +138,7 @@ final class PlantUmlEncoder<S, E> {
       exit: definition.exit,
       on: definition.on,
       completion: definition.completion,
-      defer: const {},
+      defer: definition.defer,
       buffer: buffer,
       indent: indent + 1,
       aliases: aliases,

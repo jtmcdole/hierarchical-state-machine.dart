@@ -57,48 +57,110 @@ final class ParallelState<S, E> extends State<S, E> {
 
   @override
   (HandledStatus, Set<EventData<E>>?) _handle(EventData<E> eventData) {
-    // Track deferred queues from earlier regions so we can remove eventData if
-    // a later region handles the event.
-    List<Set<EventData<E>>>? allDeferrals;
     final generation = _entryGeneration;
-
-    // Dispatch greedily across regions in declaration order. Stop immediately
-    // if an earlier region exits, resets, or stops this parallel state so
-    // later regions do not run against stale state.
-    for (final child in _children) {
-      if (_isEntryInterrupted(generation)) break;
-      final (status, childDeferrals) = child._handle(eventData);
-      if (status == .deferred && childDeferrals != null) {
-        (allDeferrals ??= []).add(childDeferrals);
-      }
-    }
-
-    if (eventData.handled) {
-      // A later region handled the event, so drop deferrals collected from
-      // earlier regions to prevent duplicate replay when they exit.
-      if (allDeferrals != null) {
-        for (final deferrals in allDeferrals) {
-          deferrals.remove(eventData);
-        }
-      }
-
-      return (.handled, null);
-    }
-
-    // Skip deferrals and this parallel state's own handlers if a region
-    // callback exited, reset, or stopped the machine without handling the
-    // event.
+    // Phase 1: Scan all orthogonal regions in declaration order to collect
+    // deferrals and resolve equal-priority transition conflicts without
+    // mutating state or notifying observers.
+    final selection = _selectTransitions(eventData);
     if (_isEntryInterrupted(generation)) {
       return (.unhandled, null);
     }
 
-    if (allDeferrals case [final first, ...]) {
-      return (.deferred, first);
+    // Phase 2: Commit deferrals or execute selected transitions.
+    switch (selection) {
+      case _DeferredSelection<S, E>(:final deferringStates):
+        return _commitDeferrals(deferringStates, eventData);
+      case _TransitionSelection<S, E>(:final transitions):
+        return _executeTransitions(transitions, eventData, generation);
+      case _UnhandledSelection<S, E>():
+        hsm.observer.onEventUnhandled(this, eventData.event, eventData.data);
+        return (.unhandled, null);
+    }
+  }
+
+  @override
+  _SelectionResult<S, E> _selectTransitions(EventData<E> eventData) {
+    final generation = _entryGeneration;
+    List<State<S, E>>? deferringStates;
+    List<_SelectedTransition<S, E>>? selected;
+    var hasEscaping = false;
+
+    // Scan every region in declaration order so PSSM Deferred 004-A/B holds
+    // regardless of region ordering and guard side-effects (e.g. stop()) run.
+    for (final child in _children) {
+      final result = child._selectTransitions(eventData);
+      if (_isEntryInterrupted(generation)) {
+        return const _UnhandledSelection();
+      }
+      switch (result) {
+        case _DeferredSelection<S, E>(deferringStates: final states):
+          (deferringStates ??= []).addAll(states);
+        case _TransitionSelection<S, E>(:final transitions):
+          hasEscaping = _mergeRegionTransitions(
+            transitions,
+            selected ??= [],
+            hasEscaping,
+          );
+        case _UnhandledSelection<S, E>():
+          break;
+      }
     }
 
-    // No region handled or deferred the event; fall through to this parallel
-    // state's own handlers and deferrals.
-    return super._handle(eventData);
+    if (deferringStates != null) {
+      return _DeferredSelection(deferringStates);
+    }
+    if (selected != null && selected.isNotEmpty) {
+      return _TransitionSelection(selected);
+    }
+
+    // No region handled or deferred; fall through to this parallel state's
+    // own handlers and deferrals.
+    return _selectOwnTransition(eventData);
+  }
+
+  bool _mergeRegionTransitions(
+    List<_SelectedTransition<S, E>> transitions,
+    List<_SelectedTransition<S, E>> selected,
+    bool hasEscaping,
+  ) {
+    if (hasEscaping) return true;
+    final escapes = transitions.any(_conflictsWithSiblings);
+    if (escapes && selected.isNotEmpty) return false;
+    selected.addAll(transitions);
+    return escapes;
+  }
+
+  bool _conflictsWithSiblings(_SelectedTransition<S, E> selected) {
+    final target = selected.handler.target;
+    if (target == null) return false;
+    final lca = selected.handler.lca;
+    if (lca == null || lca.path.length < path.length) return true;
+    return identical(lca, this) && target.path.length <= path.length;
+  }
+
+  (HandledStatus, Set<EventData<E>>?) _commitDeferrals(
+    List<State<S, E>> deferringStates,
+    EventData<E> eventData,
+  ) {
+    for (final state in deferringStates) {
+      hsm.observer.onEventDeferred(state, eventData.event, eventData.data);
+      if (!hsm.isRunning) return (.unhandled, null);
+      state.deferredQueue.add(eventData);
+    }
+    return (.deferred, deferringStates.first.deferredQueue);
+  }
+
+  (HandledStatus, Set<EventData<E>>?) _executeTransitions(
+    List<_SelectedTransition<S, E>> transitions,
+    EventData<E> eventData,
+    int generation,
+  ) {
+    for (final selected in transitions) {
+      if (_isEntryInterrupted(generation)) break;
+      if (!selected.source.isActive) continue;
+      selected.source._fireHandler(selected.handler, eventData);
+    }
+    return (.handled, null);
   }
 
   @override
@@ -127,6 +189,8 @@ final class ParallelState<S, E> extends State<S, E> {
       isActive = false;
       _exiting = false;
     }
+
+    _collectReleasedDeferrals(released);
   }
 
   @override
