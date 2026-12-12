@@ -13,6 +13,7 @@ import 'package:crypto/crypto.dart';
 part 'event_handler.dart';
 
 // State-related classes
+part 'runtime/cancellation_token.dart';
 part 'runtime/hsm_state.dart';
 part 'runtime/base_state.dart';
 part 'runtime/state.dart';
@@ -199,12 +200,16 @@ final class Machine<S, E> {
     }
   }
 
-  /// Clears active flags, pointers, history, completion state, and deferred queues.
+  /// Clears active flags, pointers, history, completion state, activities, and
+  /// deferred queues.
   void _clearRuntimeState() {
     _completionQueue.clear();
     _queuedCompletions.clear();
     for (final state in _states.values) {
       if (state is State<S, E>) {
+        state._cancelActivity();
+        state._stateGeneration++;
+        state._activityCompleted = true;
         state.isActive = false;
         state._exiting = false;
         state._regionCompleted = false;
@@ -264,12 +269,36 @@ final class Machine<S, E> {
     }
   }
 
+  /// Enqueues an asynchronous completion (e.g. from `doActivity`) and starts
+  /// the event loop if the machine is currently idle.
+  void _scheduleAsyncCompletion(State<S, E> state) {
+    if (!isRunning) return;
+    _enqueueCompletion(state);
+    if (_handlingEvent) return;
+    _handlingEvent = true;
+    Future.doWhile(_processEventLoop);
+  }
+
   /// Drains pending completion events iteratively ahead of external events.
   void _drainCompletionQueue() {
     while (isRunning && _completionQueue.isNotEmpty) {
       final state = _completionQueue.removeFirst();
       _queuedCompletions.remove(state);
       state._checkCompletion();
+    }
+  }
+
+  /// Drains pending async completion events, routing errors to
+  /// [MachineObserver.onActivityError] without escaping `Future.doWhile`.
+  void _drainAsyncCompletions() {
+    while (isRunning && _completionQueue.isNotEmpty) {
+      final state = _completionQueue.removeFirst();
+      _queuedCompletions.remove(state);
+      try {
+        state._checkCompletion();
+      } catch (error, stackTrace) {
+        observer.onActivityError(state, error, stackTrace);
+      }
     }
   }
 
@@ -293,7 +322,9 @@ final class Machine<S, E> {
   /// Resolves immediately when no handler is active and the machine is idle or
   /// has been stopped or terminated.
   Future<void> get settled =>
-      (!_handlingEvent && (_eventQueue.isEmpty || _lifecycle == .stopped))
+      (!_handlingEvent &&
+          ((_eventQueue.isEmpty && _completionQueue.isEmpty) ||
+              _lifecycle == .stopped))
       ? Future.value()
       : onSettled.first;
 
@@ -360,8 +391,11 @@ final class Machine<S, E> {
       threw = true;
       rethrow;
     } finally {
-      if (!threw && isRunning && _eventQueue.isNotEmpty) {
-        // Hand the lock to the async loop to drain queued events in FIFO order.
+      if (!threw &&
+          isRunning &&
+          (_eventQueue.isNotEmpty || _completionQueue.isNotEmpty)) {
+        // Hand the lock to the async loop to drain queued events and
+        // completions in FIFO order.
         Future.doWhile(_processEventLoop);
       } else {
         // Halt the machine if startup or wake-up threw so it cannot limp on in
@@ -380,14 +414,19 @@ final class Machine<S, E> {
   }
 
   Future<bool> _processEventLoop() {
-    if (!isRunning || _eventQueue.isEmpty) {
+    if (!isRunning || (_eventQueue.isEmpty && _completionQueue.isEmpty)) {
       return _finishEventLoop();
     }
 
-    // Pop and dispatch one event per turn so transitions, deferred replays,
-    // and re-entrant events run sequentially without interleaving.
+    // Drain completion events ahead of queued external events (PSSM §8.5.9
+    // completion priority), popping one external event per turn so transitions,
+    // deferred replays, and re-entrant events run sequentially.
     try {
-      _dispatchWork(_eventQueue.removeFirst());
+      if (_completionQueue.isNotEmpty) {
+        _drainAsyncCompletions();
+      } else {
+        _dispatchWork(_eventQueue.removeFirst());
+      }
     } catch (_) {
       // Release the event lock and drain queued futures if an observer
       // callback throws while reporting an error.
@@ -395,7 +434,7 @@ final class Machine<S, E> {
       rethrow;
     }
 
-    if (!isRunning || _eventQueue.isEmpty) {
+    if (!isRunning || (_eventQueue.isEmpty && _completionQueue.isEmpty)) {
       return _finishEventLoop();
     }
     return Future.value(true);

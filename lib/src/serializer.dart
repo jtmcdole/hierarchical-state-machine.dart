@@ -441,19 +441,32 @@ final class Serializer<S, E> {
       for (final state in activeStates) {
         // Stop awakening deeper states if an onEnter callback called stop().
         if (!hsm.isRunning) break;
-        state.isActive = true;
-        if (state.parent case final State<S, E> parent
-            when activeChildren[parent] == state) {
-          parent._active = state;
-        }
-        hsm._notifyStateEnter(state);
-        state.onEnter?.call();
+        _awakenState(hsm, state, activeChildren);
       }
 
       if (hsm.isRunning) {
         hsm.observer.onMachineStarted(hsm);
       }
     });
+  }
+
+  void _awakenState(
+    Machine<S, E> hsm,
+    State<S, E> state,
+    Map<State<S, E>, State<S, E>?> activeChildren,
+  ) {
+    state.isActive = true;
+    state._stateGeneration++;
+    state._activityCompleted = state.onActivity == null;
+    if (state.parent case final State<S, E> parent
+        when activeChildren[parent] == state) {
+      parent._active = state;
+    }
+    hsm._notifyStateEnter(state);
+    state.onEnter?.call();
+    if (state.isActive && hsm.isRunning) {
+      state._startActivity();
+    }
   }
 }
 

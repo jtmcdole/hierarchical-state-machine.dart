@@ -151,6 +151,7 @@ final class MachineBlueprint<S, E> {
       hsm,
       parent: parent,
       onEnter: def.entry,
+      onActivity: def.doActivity,
       onExit: def.exit,
     );
     for (final event in def.defer) {
@@ -187,6 +188,7 @@ final class MachineBlueprint<S, E> {
       hsm,
       parent: parent,
       onEnter: def.entry,
+      onActivity: def.doActivity,
       onExit: def.exit,
       isSimple: def.children.isEmpty,
     );
