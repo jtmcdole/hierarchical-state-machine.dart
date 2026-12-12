@@ -477,7 +477,7 @@ void main() {
         expect(machine.getState('s2')!.isActive, isTrue);
         expect(callbacks, ['exit:s1', 'action:comp', 'enter:s2']);
         expect(observer.events, isNot(contains('internal:s1')));
-        expect(observer.events, contains('transition:s1->s2:local'));
+        expect(observer.events, contains('transition:s1->s2:external'));
       },
     );
 

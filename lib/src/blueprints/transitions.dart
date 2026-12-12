@@ -205,6 +205,12 @@ extension TransitionBlueprintX<S, E> on TransitionBlueprint<S, E> {
     TransitionKind? kind,
     HistoryType? history,
   }) {
+    if (this is _MultiTransitionBlueprint<S, E>) {
+      throw UnsupportedError(
+        'Cannot call copyWith() on a TransitionBlueprint.any() '
+        'multi-transition; update individual branches instead.',
+      );
+    }
     return TransitionBlueprint(
       target: target != null ? target.to : this.target,
       guard: guard != null ? guard.to : this.guard,
