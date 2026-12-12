@@ -35,35 +35,103 @@ void main() {
       expect(aInternal.deferredQueue.first.event, 'event1');
     });
 
-    test('ParallelState coordination: handle wins over defer', () async {
-      final machineDef = MachineBlueprint<String, String>(
-        root: .composite(
-          id: 'root',
-          initial: 'p',
-          children: [
-            .parallel(
-              id: 'p',
-              children: [
-                .composite(id: 'r1', defer: {'event1'}),
-                .composite(
-                  id: 'r2',
-                  on: {'event1': .to(action: (e, d) {})},
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
+    test(
+      'ParallelState coordination (PSSM Deferred 004-A): R1 defer beats R2 handle and replays when R1 exits',
+      () async {
+        var r2Handled = 0;
+        final machineDef = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'r1_defer',
+                    children: [
+                      .composite(
+                        id: 'r1_defer',
+                        defer: {'event1'},
+                        on: {'step': .to(target: 'r1_done')},
+                      ),
+                      .composite(id: 'r1_done'),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    on: {'event1': .to(action: (_, _) => r2Handled++)},
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
 
-      final (machine, _) = machineDef.compile();
-      machine!.start();
+        final (machine, _) = machineDef.compile();
+        machine!.start();
 
-      expect(await machine.handle('event1'), isTrue);
+        expect(await machine.handle('event1'), isTrue);
+        expect(r2Handled, 0, reason: 'R1 deferral beats R2 handling');
+        final r1Defer = machine.getState('r1_defer') as State<String, String>;
+        expect(r1Defer.deferredQueue, hasLength(1));
 
-      final r1Internal = machine.getState('r1') as State;
-      // Since r2 handled it, r1's deferral should have been cancelled/removed.
-      expect(r1Internal.deferredQueue, isEmpty);
-    });
+        // Exiting r1_defer replays event1 so r2 handles it.
+        expect(await machine.handle('step'), isTrue);
+        await machine.settled;
+        expect(r2Handled, 1);
+        expect(r1Defer.deferredQueue, isEmpty);
+      },
+    );
+
+    test(
+      'ParallelState coordination (PSSM Deferred 004-B): R2 defer beats R1 handle',
+      () async {
+        var r1Handled = 0;
+        final machineDef = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(
+                    id: 'r1',
+                    on: {'event1': .to(action: (_, _) => r1Handled++)},
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'r2_defer',
+                    children: [
+                      .composite(
+                        id: 'r2_defer',
+                        defer: {'event1'},
+                        on: {'step': .to(target: 'r2_done')},
+                      ),
+                      .composite(id: 'r2_done'),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        final (machine, _) = machineDef.compile();
+        machine!.start();
+
+        expect(await machine.handle('event1'), isTrue);
+        expect(r1Handled, 0, reason: 'R2 deferral beats R1 handling');
+        final r2Defer = machine.getState('r2_defer') as State<String, String>;
+        expect(r2Defer.deferredQueue, hasLength(1));
+
+        expect(await machine.handle('step'), isTrue);
+        await machine.settled;
+        expect(r1Handled, 1);
+      },
+    );
 
     test('ParallelState coordination: all deferrals get stored', () async {
       final machineDef = MachineBlueprint<String, String>(
@@ -457,6 +525,71 @@ void main() {
         await machine.settled;
 
         expect(handled, ['e1', 'shared', 'e2']);
+      },
+    );
+
+    test(
+      'ParallelBlueprint.defer defers when unhandled by regions, yields to region/guarded handlers, and replays on exit (M7)',
+      () async {
+        final handled = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                defer: {'ev', 'override_me'},
+                on: {
+                  'leave': .to(target: 'after'),
+                  'ev': .to(
+                    guard: (_, d) => d == 'now',
+                    action: (_, _) => handled.add('p:ev_now'),
+                  ),
+                },
+                children: [
+                  .composite(
+                    id: 'r1',
+                    on: {
+                      'override_me': .to(
+                        action: (_, _) => handled.add('r1:override'),
+                      ),
+                    },
+                  ),
+                  .composite(id: 'r2'),
+                ],
+              ),
+              .composite(
+                id: 'after',
+                on: {'ev': .to(action: (_, d) => handled.add('after:ev:$d'))},
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = blueprint.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        // Child region handler overrides ParallelBlueprint.defer.
+        expect(await machine.handle('override_me'), isTrue);
+        expect(handled, ['r1:override']);
+
+        // ParallelBlueprint's own passing guard overrides its defer.
+        expect(await machine.handle('ev', 'now'), isTrue);
+        expect(handled, ['r1:override', 'p:ev_now']);
+
+        // Guard fails -> deferred on ParallelState.
+        expect(await machine.handle('ev', 'later'), isTrue);
+        expect(handled, ['r1:override', 'p:ev_now']);
+        final p = machine.getState('p') as State<String, String>;
+        expect(p.deferredQueue, hasLength(1));
+
+        // Exiting ParallelState replays deferred event into 'after'.
+        expect(await machine.handle('leave'), isTrue);
+        await machine.settled;
+        expect(handled, ['r1:override', 'p:ev_now', 'after:ev:later']);
+        expect(p.deferredQueue, isEmpty);
       },
     );
   });
