@@ -1,6 +1,6 @@
 # Serialization
 
-You can save a running machine to a JSON string and restore it later into a new `Machine` instance. Serialization preserves active states, composite history pointers, deferred events, and event ID counters.
+You can save a running machine to a JSON string and restore it later into a new `Machine` instance. Serialization preserves active states, composite history pointers, deferred events, region completion flags, partially arrived join branches, and event ID counters.
 
 ## How serialization works
 
@@ -25,7 +25,7 @@ Call `machine.serializer.encode(machine)` to produce a JSON string.
 final snapshot = await machine.serializer.encode(machine);
 ```
 
-Before writing JSON, `encode()` awaits `machine.settled` so it never captures a half-finished transition.
+Before writing JSON, `encode()` verifies that the machine is running and throws `StateError` if it is unstarted, stopped, or terminated. It then awaits `machine.settled` so snapshots never capture a half-finished transition.
 
 ### Preparing custom types
 
@@ -81,9 +81,9 @@ await restored!.serializer.decode(
 
 A normal `start()` call enters the root state and walks `initial` transitions. Calling `start()` during restoration would overwrite the saved states.
 
-Instead, `decode()` restores every active flag, history pointer, and deferred queue, then marks the machine as running. Next, it calls `observer.onStateEnter(state)` and `state.onEnter` on each active state in top-down order. Finally, it calls `observer.onMachineStarted(machine)`.
+Instead, `decode()` restores active flags, history pointers, completion flags, partial join arrivals, and deferred queues. It validates active-tree consistency (throwing `FormatException` on corrupt snapshots) and marks the machine as running. Next, it invokes `observer.onStateEnter(state)` and `state.onEnter` top-down in breadth-first declaration order, restarting each active state's `doActivity` and full `after` timer durations. Finally, it invokes `observer.onMachineStarted(machine)`.
 
-This wake-up step lets your `entry` callbacks recreate timers or stream subscriptions without triggering new transitions.
+This wake-up step restarts ongoing activities and full relative timers automatically without running `initial` transitions or resurrecting exited regions.
 
 ## Snapshot JSON format
 
@@ -123,16 +123,16 @@ The encoder writes a deterministic JSON object with five top-level keys:
 
 Each field has a specific role:
 
-- `states` lists every state sorted by ID. Each entry stores `active`, the active child (`activeId`), the remembered child (`historyId`), and deferred event IDs (`deferrals`).
+- `states` lists every state sorted by ID. Composite entries store `active`, `activeId`, `historyId`, `deferrals`, and `completed` (when a region completed via an upward local transition without an active `FinalState`). `JoinState` entries include `arrived` when one or more branches have arrived without triggering the join yet.
 - `deferred` is a shared event pool. Storing IDs in `deferrals` keeps a single shared `EventData` object when multiple regions of a parallel state defer the same event.
 - `nextEventId` preserves the per-machine event counter so new events never collide with restored deferred IDs.
-- `fingerprint` is a SHA-1 hash of the machine name, sorted state IDs, state types, and each state's `defer` set.
+- `fingerprint` is a SHA-1 hash of the machine name, sorted state IDs, parent state IDs, state types, and each state's `defer` set.
 
 ## Handling blueprint changes with fingerprints
 
 During `decode()`, the serializer recomputes the SHA-1 fingerprint of the target machine and compares it against the stored `fingerprint`.
 
-If the blueprint changed (for example, you renamed a state, changed a state type, or modified a `defer` set), `decode()` throws a `FingerprintException`.
+If the blueprint changed (for example, you renamed or reparented a state, changed a state type, or modified a `defer` set), `decode()` throws a `FingerprintException`.
 
 If you added new states and know the old snapshot is still safe to load, you can bypass the check:
 
