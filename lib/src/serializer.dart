@@ -240,23 +240,54 @@ class Serializer<S, E> {
     // initial transitions and overwrite the restored active tree.
     hsm._lifecycle = .running;
 
-    // Identify all active states and sort them by depth
+    // Backwards compatibility: v2.x ParallelState._enter did not set isActive,
+    // so snapshots saved inside a ParallelState may omit "active": true on it.
+    for (final state in hsm._states.values) {
+      if (state is State<S, E> && state._active is ParallelState<S, E>) {
+        state._active!.isActive = true;
+      }
+      if (!state.isActive) continue;
+      for (var p = state.parent; p != null; p = p.parent) {
+        if (p is ParallelState<S, E>) p.isActive = true;
+      }
+    }
+
+    // Sort active states shallowest-first so onEnter runs top-down across both
+    // composite paths and parallel regions.
     final activeStates = [
       for (final state in hsm._states.values)
         if (state.isActive && state is State<S, E>) state,
     ]..sort((a, b) => a.path.length.compareTo(b.path.length));
 
-    // Trigger onEnter side-effects in top-down order
-    // This handles both simple composite paths and parallel regions naturally
+    // Snapshot and clear active markers before running callbacks so stop()
+    // inside a parent's onEnter only exits states whose onEnter actually ran.
+    final activeChildren = {
+      for (final state in activeStates) state: state._active,
+    };
     for (final state in activeStates) {
-      // call the observer.
-      hsm.observer.onStateEnter(state);
-      // call developer to handle any state initialization/
-      state.onEnter?.call();
+      state.isActive = false;
+      state._active = null;
     }
 
-    // we're not started.
-    hsm.observer.onMachineStarted(hsm);
+    // Hold the event lock during awakening so re-entrant handle() calls from
+    // onEnter wait until all restored states finish awakening, then drain FIFO.
+    hsm._runWithEventLock(() {
+      for (final state in activeStates) {
+        // Stop awakening deeper states if an onEnter callback called stop().
+        if (!hsm.isRunning) break;
+        state.isActive = true;
+        if (state.parent case final State<S, E> parent
+            when activeChildren[parent] == state) {
+          parent._active = state;
+        }
+        hsm.observer.onStateEnter(state);
+        state.onEnter?.call();
+      }
+
+      if (hsm.isRunning) {
+        hsm.observer.onMachineStarted(hsm);
+      }
+    });
   }
 }
 
