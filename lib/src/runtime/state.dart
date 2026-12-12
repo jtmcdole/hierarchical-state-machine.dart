@@ -86,6 +86,14 @@ base class State<S, E> extends BaseState<S, E> {
   /// entry via the [initialState].
   StateFunction? onInitialState;
 
+  /// Optional default transition used when entering via shallow history with
+  /// no recorded history.
+  (BaseState<S, E>, StateFunction?)? shallowHistoryDefault;
+
+  /// Optional default transition used when entering via deep history with no
+  /// recorded history.
+  (BaseState<S, E>, StateFunction?)? deepHistoryDefault;
+
   /// Returns the state path string from root to this state.
   String get stateString =>
       active == null ? '$this' : '$this/${active?.stateString}';
@@ -579,38 +587,65 @@ base class State<S, E> extends BaseState<S, E> {
         eventData: eventData,
         history: history,
       );
-    } else {
-      // Step 3: At the end of the explicit path, restore shallow or deep
-      // history if requested and previously recorded. Shallow history stops at
-      // this child (passing HistoryType.none); deep history propagates down.
-      if (_history case final target? when history != .none) {
-        hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
-        _transition(
-          target,
-          eventData: eventData,
-          history: history == .deep ? .deep : .none,
-          lca: this,
-        );
-        return;
-      }
+      return;
+    }
 
-      // Step 4: Fall back to initialState for default entry or when history
-      // was requested on a state with no recorded history yet.
-      if (initialState case final target?) {
-        hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
-        _transition(
-          target,
-          eventData: eventData,
-          action: _handleInitialAction,
-          lca: this,
-        );
-        return;
-      }
+    _enterTargetLeaf(eventData: eventData, history: history);
+  }
 
-      // Step 5: Simple (leaf) states auto-complete upon finishing entry.
-      if (isSimple && isActive) {
-        hsm._enqueueCompletion(this);
-      }
+  void _enterTargetLeaf({
+    EventData<E>? eventData,
+    HistoryType history = .none,
+  }) {
+    // Step 3: At the end of the explicit path, restore shallow or deep
+    // history if requested and previously recorded. Shallow history stops at
+    // this child (passing HistoryType.none); deep history propagates down.
+    if (_history case final target? when history != .none) {
+      hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
+      _transition(
+        target,
+        eventData: eventData,
+        history: history == .deep ? .deep : .none,
+        lca: this,
+      );
+      return;
+    }
+
+    // Step 3b: When history was requested with no recorded history (first
+    // visit or cleared by FinalState), follow the matching default history
+    // transition if configured (PSSM §8.5.7.4).
+    final historyDefault = switch (history) {
+      .shallow => shallowHistoryDefault,
+      .deep => deepHistoryDefault,
+      .none => null,
+    };
+    if (historyDefault case (final target, final action)) {
+      hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
+      _transition(
+        target,
+        eventData: eventData,
+        action: action != null ? (_, _) => action() : null,
+        lca: this,
+      );
+      return;
+    }
+
+    // Step 4: Fall back to initialState for default entry or when history
+    // was requested on a state with no recorded history or matching default.
+    if (initialState case final target?) {
+      hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
+      _transition(
+        target,
+        eventData: eventData,
+        action: _handleInitialAction,
+        lca: this,
+      );
+      return;
+    }
+
+    // Step 5: Simple (leaf) states auto-complete upon finishing entry.
+    if (isSimple && isActive) {
+      hsm._enqueueCompletion(this);
     }
   }
 

@@ -28,6 +28,8 @@ sealed class BasicBlueprint<S, E> {
     List<BasicBlueprint<S, E>> children,
     S? initial,
     StateFunction? initialAction,
+    HistoryDefaultBlueprint<S, E>? shallowHistoryDefault,
+    HistoryDefaultBlueprint<S, E>? deepHistoryDefault,
   }) = CompositeBlueprint;
 
   /// A compound state in which each direct child forms a region.
@@ -256,6 +258,14 @@ final class CompositeBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// The effect behavior executed when the [initial] state is entered.
   final StateFunction? initialAction;
 
+  /// Optional default transition taken when entering this composite via
+  /// [HistoryType.shallow] with no recorded history.
+  final HistoryDefaultBlueprint<S, E>? shallowHistoryDefault;
+
+  /// Optional default transition taken when entering this composite via
+  /// [HistoryType.deep] with no recorded history.
+  final HistoryDefaultBlueprint<S, E>? deepHistoryDefault;
+
   /// Creates a new [CompositeBlueprint] with the specified configuration.
   ///
   /// Composite states have one region - that is, at most one child may be active
@@ -276,6 +286,8 @@ final class CompositeBlueprint<S, E> extends BasicBlueprint<S, E> {
     this.children = const [],
     this.initial,
     this.initialAction,
+    this.shallowHistoryDefault,
+    this.deepHistoryDefault,
   });
 }
 
@@ -408,6 +420,8 @@ extension CompositeBlueprintX<S, E> on CompositeBlueprint<S, E> {
     ({ActivityFunction? to})? doActivity,
     ({StateFunction? to})? exit,
     ({StateFunction? to})? initialAction,
+    ({HistoryDefaultBlueprint<S, E>? to})? shallowHistoryDefault,
+    ({HistoryDefaultBlueprint<S, E>? to})? deepHistoryDefault,
   }) {
     return CompositeBlueprint(
       id: id ?? this.id,
@@ -423,6 +437,12 @@ extension CompositeBlueprintX<S, E> on CompositeBlueprint<S, E> {
       initialAction: initialAction != null
           ? initialAction.to
           : this.initialAction,
+      shallowHistoryDefault: shallowHistoryDefault != null
+          ? shallowHistoryDefault.to
+          : this.shallowHistoryDefault,
+      deepHistoryDefault: deepHistoryDefault != null
+          ? deepHistoryDefault.to
+          : this.deepHistoryDefault,
     );
   }
 }
