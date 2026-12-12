@@ -1082,7 +1082,7 @@ void main() {
     }
 
     test('Basic machine fingerprint checks', () async {
-      final machine1 = createMachine(name: 'MachineA');
+      final machine1 = createMachine(name: 'MachineA')..start();
       final json = await serializer.encode(machine1);
       final machine2 = createMachine(name: 'MachineA');
       expect(
@@ -1098,7 +1098,7 @@ void main() {
     });
 
     test('Machine name change causes fingerprint mismatch', () async {
-      final machine1 = createMachine(name: 'MachineA');
+      final machine1 = createMachine(name: 'MachineA')..start();
       final json = await serializer.encode(machine1);
       final machine2 = createMachine(name: 'MachineB');
 
@@ -1115,20 +1115,20 @@ void main() {
               .having(
                 (e) => e.stored,
                 'stored',
-                'abadc2e48d8f7b48823125d6ed79ea6ed0f395b0',
+                'd8f3794a04937eff15193dadab5743dc05b5bb14',
               )
               .having(
                 (e) => e.calculated,
                 'calculated',
-                'aaf26f27b891df4dc1e120194e9702073c25f01f',
+                '08c98356401db855475939e2a2dc2bd0f4cf7b2d',
               )
               .having(
                 (e) => '$e',
                 'toString',
                 contains(
-                  'fingerprint(abadc2e48d8f7b48823125d6ed79ea6ed0f395b0) '
+                  'fingerprint(d8f3794a04937eff15193dadab5743dc05b5bb14) '
                   'does not match the machine '
-                  'fingerprint(aaf26f27b891df4dc1e120194e9702073c25f01f)',
+                  'fingerprint(08c98356401db855475939e2a2dc2bd0f4cf7b2d)',
                 ),
               ),
         ),
@@ -1136,7 +1136,8 @@ void main() {
     });
 
     test('State name (ID) change causes fingerprint mismatch', () async {
-      final machine1 = createMachine(children: [.composite(id: 'StateA')]);
+      final machine1 = createMachine(children: [.composite(id: 'StateA')])
+        ..start();
       final json = await serializer.encode(machine1);
 
       final machine2 = createMachine(children: [.composite(id: 'StateB')]);
@@ -1159,7 +1160,7 @@ void main() {
           .composite(id: 'A'),
           .composite(id: 'B'),
         ],
-      );
+      )..start();
       final json = await serializer.encode(machine1);
 
       final machine2 = createMachine(children: [.composite(id: 'AB')]);
@@ -1177,7 +1178,8 @@ void main() {
     });
 
     test('State type change causes fingerprint mismatch', () async {
-      final machine1 = createMachine(children: [.composite(id: 'StateA')]);
+      final machine1 = createMachine(children: [.composite(id: 'StateA')])
+        ..start();
       final json = await serializer.encode(machine1);
 
       final machine2 = createMachine(children: [.finish(id: 'StateA')]);
@@ -1199,7 +1201,7 @@ void main() {
         children: [
           .composite(id: 'StateA', defer: {'Event1'}),
         ],
-      );
+      )..start();
       final json = await serializer.encode(machine1);
 
       final machine2 = createMachine(
@@ -1225,7 +1227,7 @@ void main() {
         children: [
           .composite(id: 'StateA', defer: {'Event1'}),
         ],
-      );
+      )..start();
       final json = await serializer.encode(machine1);
 
       final machine2 = createMachine(
@@ -1308,7 +1310,8 @@ void main() {
     test(
       'Hydration fails if state is missing from machine (corrupted JSON)',
       () async {
-        final machine1 = createMachine(children: [.composite(id: 'state_a')]);
+        final machine1 = createMachine(children: [.composite(id: 'state_a')])
+          ..start();
         final json = await serializer.encode(machine1);
 
         // Manually corrupt the JSON by changing 'state_a' to 'STATE_A'.
@@ -1329,6 +1332,331 @@ void main() {
           ),
           throwsA(isA<MissingStateError<String>>()),
         );
+      },
+    );
+
+    test('Reparenting a state causes fingerprint mismatch (M4)', () async {
+      final bp1 = MachineBlueprint<String, String>(
+        name: 'ReparentTest',
+        root: .composite(
+          id: 'root',
+          initial: 'a',
+          children: [
+            .composite(
+              id: 'a',
+              children: [.composite(id: 's1')],
+            ),
+            .composite(id: 'b'),
+          ],
+        ),
+      );
+      final bp2 = MachineBlueprint<String, String>(
+        name: 'ReparentTest',
+        root: .composite(
+          id: 'root',
+          initial: 'a',
+          children: [
+            .composite(id: 'a'),
+            .composite(
+              id: 'b',
+              children: [.composite(id: 's1')],
+            ),
+          ],
+        ),
+      );
+
+      final (m1, e1) = bp1.compile();
+      expect(e1, isEmpty);
+      m1!.start();
+      final encoded = await serializer.encode(m1);
+
+      final (m2, e2) = bp2.compile();
+      expect(e2, isEmpty);
+      await expectLater(
+        serializer.decode(
+          m2!,
+          encoded,
+          stateFactory: (id) => id as String,
+          eventFactory: (e) => e as String,
+          dataFactory: (d) => d,
+        ),
+        throwsA(isA<FingerprintException>()),
+      );
+    });
+  });
+
+  group('Serializer integrity & regressions (C1, H4, L3)', () {
+    late Serializer<String, String> serializer;
+
+    setUp(() {
+      serializer = const Serializer<String, String>();
+    });
+
+    test(
+      'exited nested ParallelState omits activeId/historyId and does not resurrect on decode (C1)',
+      () async {
+        final entered = <String>[];
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'NestedParallelExit',
+          root: .composite(
+            id: 'root',
+            initial: 'outerP',
+            children: [
+              .parallel(
+                id: 'outerP',
+                entry: () => entered.add('outerP'),
+                on: {'leave': .to(target: 'outside')},
+                children: [
+                  .composite(id: 'r1'),
+                  .parallel(
+                    id: 'innerP',
+                    entry: () => entered.add('innerP'),
+                    children: [
+                      .composite(id: 'ir1'),
+                      .composite(id: 'ir2'),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(id: 'outside', entry: () => entered.add('outside')),
+            ],
+          ),
+        );
+
+        final (m1, e1) = blueprint.compile();
+        expect(e1, isEmpty);
+        m1!.start();
+        expect(await m1.handle('leave'), isTrue);
+        expect(m1.getState('outside')!.isActive, isTrue);
+        expect(m1.getState('outerP')!.isActive, isFalse);
+        expect(m1.getState('innerP')!.isActive, isFalse);
+
+        final encoded = await serializer.encode(m1);
+        final decodedMap = json.decode(encoded) as Map<String, Object?>;
+        final states = (decodedMap['states'] as List<Object?>)
+            .cast<Map<String, Object?>>();
+        final outerEntry = states.firstWhere((s) => s['id'] == 'outerP');
+        expect(outerEntry.containsKey('activeId'), isFalse);
+        expect(outerEntry.containsKey('historyId'), isFalse);
+
+        // Decode clean snapshot.
+        entered.clear();
+        final (m2, e2) = blueprint.compile();
+        expect(e2, isEmpty);
+        await serializer.decode(
+          m2!,
+          encoded,
+          stateFactory: (id) => id as String,
+          eventFactory: (e) => e as String,
+          dataFactory: (d) => d,
+        );
+        expect(m2.getState('outside')!.isActive, isTrue);
+        expect(m2.getState('outerP')!.isActive, isFalse);
+        expect(m2.getState('innerP')!.isActive, isFalse);
+        expect(entered, ['outside']);
+
+        // Also simulate a legacy v2.x snapshot containing stale activeId/historyId
+        // on exited outerP: decode must ignore them and not resurrect innerP.
+        outerEntry['activeId'] = 'innerP';
+        outerEntry['historyId'] = 'innerP';
+        entered.clear();
+        final (m3, e3) = blueprint.compile();
+        expect(e3, isEmpty);
+        await serializer.decode(
+          m3!,
+          json.encode(decodedMap),
+          stateFactory: (id) => id as String,
+          eventFactory: (e) => e as String,
+          dataFactory: (d) => d,
+        );
+        expect(m3.getState('outside')!.isActive, isTrue);
+        expect(m3.getState('outerP')!.isActive, isFalse);
+        expect(m3.getState('innerP')!.isActive, isFalse);
+        expect(entered, ['outside']);
+      },
+    );
+
+    test(
+      'encode throws StateError when machine is unstarted, stopped, or stopped mid-settle (H4)',
+      () async {
+        late Machine<String, String> m3;
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'EncodeStateError',
+          root: .composite(
+            id: 'root',
+            initial: 'a',
+            children: [
+              .composite(
+                id: 'a',
+                on: {'halt': .to(action: (_, _) => m3.stop())},
+              ),
+            ],
+          ),
+        );
+
+        final (unstarted, e1) = blueprint.compile();
+        expect(e1, isEmpty);
+        await expectLater(serializer.encode(unstarted!), throwsStateError);
+
+        final (stopped, e2) = blueprint.compile();
+        expect(e2, isEmpty);
+        stopped!.start();
+        stopped.stop();
+        await expectLater(serializer.encode(stopped), throwsStateError);
+
+        final (stopping, e3) = blueprint.compile();
+        expect(e3, isEmpty);
+        m3 = stopping!;
+        m3.start();
+        final handleFuture = m3.handle('halt');
+        final encodeFuture = serializer.encode(m3);
+        await expectLater(encodeFuture, throwsStateError);
+        await handleFuture;
+      },
+    );
+
+    test(
+      'decode throws FormatException on malformed states, deferred, dangling IDs, and invalid active trees (H4)',
+      () async {
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'StrictDecodeValidation',
+          root: .composite(
+            id: 'root',
+            initial: 'a',
+            children: [
+              .composite(
+                id: 'a',
+                initial: 'a1',
+                defer: {'e1'},
+                children: [.composite(id: 'a1')],
+              ),
+              .composite(id: 'b'),
+            ],
+          ),
+        );
+
+        final (m1, e1) = blueprint.compile();
+        expect(e1, isEmpty);
+        m1!.start();
+        await m1.handle('e1');
+        final baseSnapshot = await serializer.encode(m1);
+
+        Future<void> expectRejected(
+          void Function(Map<String, Object?> map) mutate,
+        ) async {
+          final map = json.decode(baseSnapshot) as Map<String, Object?>;
+          mutate(map);
+          final (m2, e2) = blueprint.compile();
+          expect(e2, isEmpty);
+          await expectLater(
+            serializer.decode(
+              m2!,
+              json.encode(map),
+              stateFactory: (id) => id as String,
+              eventFactory: (e) => e as String,
+              dataFactory: (d) => d,
+            ),
+            throwsFormatException,
+          );
+          expect(m2.isRunning, isFalse);
+          expect(m2.root.isActive, isFalse);
+        }
+
+        Map<String, Object?> stateEntry(Map<String, Object?> map, String id) {
+          final states = map['states'] as List<Object?>;
+          for (final entry in states) {
+            final stateMap = entry as Map<String, Object?>;
+            if (stateMap['id'] == id) return stateMap;
+          }
+          throw StateError('Missing state $id');
+        }
+
+        // Non-List states.
+        await expectRejected((map) => map['states'] = 'not-a-list');
+
+        // Non-Map state entry.
+        await expectRejected((map) => map['states'] = ['not-a-map']);
+
+        // Non-List deferred.
+        await expectRejected((map) => map['deferred'] = 'not-a-list');
+
+        // Malformed deferred entry.
+        await expectRejected(
+          (map) => map['deferred'] = [
+            {'id': 'bad'},
+          ],
+        );
+
+        // Non-List deferrals field on a state.
+        await expectRejected(
+          (map) => stateEntry(map, 'a')['deferrals'] = 'bad',
+        );
+
+        // Dangling deferral ID missing from eventPool.
+        await expectRejected((map) {
+          map['deferred'] = <Object?>[];
+          stateEntry(map, 'a')['deferrals'] = [999];
+        });
+
+        // Inactive root.
+        await expectRejected((map) {
+          stateEntry(map, 'root').remove('active');
+          stateEntry(map, 'root').remove('activeId');
+          stateEntry(map, 'a').remove('active');
+          stateEntry(map, 'a').remove('activeId');
+          stateEntry(map, 'a1').remove('active');
+        });
+
+        // Active child under inactive parent.
+        await expectRejected((map) {
+          stateEntry(map, 'a').remove('active');
+          stateEntry(map, 'a').remove('activeId');
+          stateEntry(map, 'root').remove('activeId');
+        });
+
+        // Multiple active children under one composite state.
+        await expectRejected((map) {
+          stateEntry(map, 'b')['active'] = true;
+        });
+      },
+    );
+
+    test(
+      '40 parallel regions awaken in exact declaration order via BFS (L3)',
+      () async {
+        final entered = <String>[];
+        final regionIds = [for (var i = 0; i < 40; i++) 'r$i'];
+
+        final blueprint = MachineBlueprint<String, String>(
+          name: 'FortyRegions',
+          root: .parallel(
+            id: 'root',
+            children: [
+              for (final id in regionIds)
+                .composite(id: id, entry: () => entered.add(id)),
+            ],
+          ),
+        );
+
+        final (m1, e1) = blueprint.compile();
+        expect(e1, isEmpty);
+        m1!.start();
+        expect(entered, regionIds);
+
+        final encoded = await serializer.encode(m1);
+
+        entered.clear();
+        final (m2, e2) = blueprint.compile();
+        expect(e2, isEmpty);
+        await serializer.decode(
+          m2!,
+          encoded,
+          stateFactory: (id) => id as String,
+          eventFactory: (e) => e as String,
+          dataFactory: (d) => d,
+        );
+
+        expect(entered, regionIds);
       },
     );
   });

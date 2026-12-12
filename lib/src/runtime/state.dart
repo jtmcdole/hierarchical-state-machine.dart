@@ -295,10 +295,11 @@ base class State<S, E> extends BaseState<S, E> {
   void _activateOnEnter() {
     if (isActive) return;
     isActive = true;
-    if (!isRoot) {
-      parent?._active = this;
+    if (parent case final parent?
+        when !isRoot && parent is! ParallelState<S, E>) {
+      parent._active = this;
       if (this is! FinalState<S, E>) {
-        parent?._history = this;
+        parent._history = this;
       }
     }
     hsm._notifyStateEnter(this);
