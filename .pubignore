@@ -1,2 +1,4 @@
 .agents/
 docs/
+docs/specs/
+*.pdf
