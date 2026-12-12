@@ -331,7 +331,7 @@ class Serializer<S, E> {
             when activeChildren[parent] == state) {
           parent._active = state;
         }
-        hsm.observer.onStateEnter(state);
+        hsm._notifyStateEnter(state);
         state.onEnter?.call();
       }
 

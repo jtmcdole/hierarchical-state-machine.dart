@@ -63,14 +63,16 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
     // ignore: unused_element_parameter
     HistoryType history = HistoryType.none,
   }) {
+    // Evaluate guarded choice options in declaration order; fall back to
+    // defaultChoice if no guard passes.
     for (var handler in choiceOptions) {
-      if (handler.guard == null ||
-          handler.guard!(eventData?.event, eventData?.data)) {
-        hsm.observer.onInternalTransition(
-          this,
-          eventData?.event,
-          eventData?.data,
-        );
+      final guardPassed =
+          handler.guard?.call(eventData?.event, eventData?.data) ?? true;
+      // Stop immediately if a guard called stop() so later guards and
+      // defaultChoice do not run.
+      if (!hsm.isRunning) return;
+      if (guardPassed) {
+        hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
         _transition(
           handler.target!,
           eventData: eventData,
@@ -83,7 +85,7 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
       }
     }
 
-    hsm.observer.onInternalTransition(this, eventData?.event, eventData?.data);
+    hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
     _transition(
       defaultChoice.target!,
       eventData: eventData,

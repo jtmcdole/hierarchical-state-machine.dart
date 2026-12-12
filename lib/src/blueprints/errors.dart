@@ -55,15 +55,19 @@ final class TransitionError<S> extends ValidationError {
   /// The identifier of the source state.
   final S baseId;
 
-  /// The identifier of the target state.
-  final S targetId;
+  /// The identifier of the target state, or `null` when a target was omitted.
+  final S? targetId;
 
   /// Additional details about the validation failure.
   final String details;
 
   /// Thrown when a transition configuration is invalid.
   TransitionError(this.baseId, this.targetId, this.details)
-    : super('Transition "$baseId -> $targetId" validation failed: $details');
+    : super(
+        targetId == null
+            ? 'Transition from "$baseId" validation failed: $details'
+            : 'Transition "$baseId -> $targetId" validation failed: $details',
+      );
 }
 
 /// Thrown when an initial state is not a proper descendant of its parent state.
@@ -78,6 +82,27 @@ final class InvalidInitialStateError<S> extends ValidationError {
   InvalidInitialStateError(this.initialStateId, this.parentId)
     : super(
         'Initial state "$initialStateId" is not a proper descendant of "$parentId"',
+      );
+}
+
+/// Thrown when a [ParallelBlueprint] has no regions or a direct child that is
+/// not a composite or parallel region.
+final class InvalidRegionError<S> extends ValidationError {
+  /// The identifier of the invalid direct child, or `null` when the parallel
+  /// state has no regions.
+  final S? childId;
+
+  /// The identifier of the enclosing parallel state.
+  final S parallelId;
+
+  /// Thrown when a [ParallelBlueprint] has no regions or a direct child that is
+  /// not a composite or parallel region.
+  InvalidRegionError(this.childId, this.parallelId)
+    : super(
+        childId == null
+            ? 'Parallel state "$parallelId" must have at least one region'
+            : 'Direct child "$childId" of parallel state "$parallelId" '
+                  'must be a composite or parallel region',
       );
 }
 

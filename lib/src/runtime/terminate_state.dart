@@ -24,7 +24,10 @@ base class TerminateState<S, E> extends BaseState<S, E> {
     // ignore: unused_element_parameter
     HistoryType history = HistoryType.none,
   }) {
-    hsm.observer.onStateEnter(this);
+    // _transition already exited states below the LCA and ran any transition
+    // action before entering this state. Notify the observer and halt the
+    // machine immediately without running remaining exit callbacks.
+    hsm._notifyStateEnter(this);
     hsm._terminate();
   }
 }

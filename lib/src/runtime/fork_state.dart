@@ -86,41 +86,35 @@ base class ForkState<S, E> extends BaseState<S, E> {
       throw StateError('ForkState $id was not compiled correctly.');
     }
 
-    // 1. Exit from current (Fork) up to LCA.
-    final exitLca = lca;
-
-    if (exitLca is State<S, E>) {
-      exitLca.active?._exit(p.path);
-    }
-
-    // 2. Enter path to P (excluding P).
     final nextPath = p.path;
-    // Optimization: we can calculate the LCA index from the path length
-    // because we know LCA is an ancestor of P (or null).
-    final lcaIndex = exitLca == null ? -1 : exitLca.path.length - 1;
+    final exitLca = lca;
+    final startIndex = exitLca == null ? 0 : exitLca.path.length;
 
-    for (var i = lcaIndex + 1; i < nextPath.length; i++) {
-      final s = nextPath[i];
-      if (s == p) break;
+    // 3-phase fork flow:
+    // 1. Exit active states below exitLca (between this fork and target p).
+    // 2. Run all fork branch actions before entering any target-side states.
+    // 3. Descend top-down from below exitLca to p in declaration order,
+    //    default-entering sibling regions of any outer ParallelState, then
+    //    enter p with the explicit fork targets via enterWith().
+    _exitToLca(exitLca, nextPath);
+    if (!hsm.isRunning) return;
 
-      if (s is State<S, E>) {
-        if (!s.isActive) {
-          if (!s.isRoot) {
-            s.parent?._active = s;
-            s.parent?._history = s;
-          }
-          hsm.observer.onStateEnter(s);
-          s.onEnter?.call();
-        }
-      }
-    }
-
-    // 3. Execute transition actions.
     for (final child in children) {
       child.action?.call(eventData?.event, eventData?.data);
+      // Abort before entering target states if a branch action stopped the
+      // machine.
+      if (!hsm.isRunning) return;
     }
 
-    // 4. Enter Parallel State with targets.
-    p.enterWith(children, eventData: eventData);
+    if (startIndex < nextPath.length) {
+      (nextPath[startIndex] as State<S, E>)._enterForFork(
+        nextPath,
+        startIndex,
+        children,
+        eventData: eventData,
+      );
+    } else {
+      p.enterWith(children, eventData: eventData);
+    }
   }
 }

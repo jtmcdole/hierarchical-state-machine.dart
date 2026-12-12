@@ -4,6 +4,11 @@ part of '../machine.dart';
 ///
 /// Implement this class to hook into lifecycle events, transitions, and error handling.
 /// Default implementations are empty, so you can override only the methods you need.
+///
+/// State and transition callbacks ([onStateEnter], [onStateExit],
+/// [onTransition], [onInternalTransition], and [onEventHandled]) are
+/// observational and must not call [Machine.stop] while a transition is in
+/// progress (asserted in debug mode).
 abstract class MachineObserver<S, E> {
   /// Creates a new [MachineObserver].
   const MachineObserver();

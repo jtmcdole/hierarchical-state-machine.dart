@@ -26,6 +26,11 @@ base class FinalState<S, E> extends State<S, E> {
     HistoryType history = HistoryType.none,
   }) {
     super._enter(path, index, eventData: eventData, history: history);
+    // Abort if entry stopped the machine before clearing history or notifying
+    // the parent.
+    if (!hsm.isRunning) return;
+    // Clear parent history once a region reaches a FinalState, then notify the
+    // direct parent so it can run its completion transitions.
     parent?._clearHistory();
     _notifyParentOfCompletion();
   }

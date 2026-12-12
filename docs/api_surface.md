@@ -202,6 +202,16 @@
   S initialStateId;
   S parentId;
 ```
+## Class: `InvalidRegionError`
+### Constructors
+```dart
+  InvalidRegionError(S? childId, S parallelId);
+```
+### Fields
+```dart
+  S? childId;
+  S parallelId;
+```
 ## Class: `InvalidRootError`
 ### Constructors
 ```dart
@@ -362,11 +372,23 @@
   HistoryType history;
   TransitionKind kind;
   S? target;
+  Iterable<TransitionBlueprint<S, E>> transitions;
 ```
 ## Extension: `TransitionBlueprintX` on `TransitionBlueprint<S, E>`
 ### Methods
 ```dart
   TransitionBlueprint<S, E> copyWith({({S? to})? target, ({bool Function(E?, Object?)? to})? guard, ({void Function(E?, Object?)? to})? action, TransitionKind? kind, HistoryType? history});
+```
+## Class: `TransitionError`
+### Constructors
+```dart
+  TransitionError(S baseId, S? targetId, String details);
+```
+### Fields
+```dart
+  S baseId;
+  String details;
+  S? targetId;
 ```
 ## Enum: `TransitionKind`
 ### Values

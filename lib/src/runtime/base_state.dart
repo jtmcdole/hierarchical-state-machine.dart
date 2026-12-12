@@ -82,7 +82,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     ActionFunction<E?, Object?>? action,
     HistoryType history = HistoryType.none,
   }) {
-    hsm.observer.onTransition(
+    hsm._notifyTransition(
       this,
       nextState,
       eventData?.event,
@@ -99,18 +99,20 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     // to skip forward to the first state being entered.
     lcaIndex++;
 
-    if (lca is State<S, E>) {
-      lca.active?._exit(nextPath);
-    }
-
-    // Handle any action
-    action?.call(eventData?.event, eventData?.data);
-
-    // Abort entering target states if the action stopped or terminated the
-    // machine (for example, stop() called from an initialAction).
+    // Transition pipeline:
+    // 1. Exit active states below the LCA bottom-up.
+    // 2. Run the transition action.
+    // 3. Enter nextPath top-down starting below the LCA.
+    _exitToLca(lca, nextPath);
+    // An onExit callback can stop the machine; abort before running the action
+    // or entering the target.
     if (!hsm.isRunning) return;
 
-    // Then enter with the given path.
+    action?.call(eventData?.event, eventData?.data);
+    // An action callback can stop the machine; abort before entering target.
+    if (!hsm.isRunning) return;
+
+    // Enter along nextPath starting at the first state below the LCA.
     if (lcaIndex < nextPath.length) {
       nextPath[lcaIndex]._enter(
         nextPath,
@@ -119,14 +121,48 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
         history: history,
       );
     } else {
-      // If we are targeting the LCA itself (or a local transition to self),
-      // we need to trigger stability/history logic on it.
+      // Target is the LCA itself (for example, a local transition to an
+      // ancestor or self). Run _enter with an out-of-bounds index so it skips
+      // re-running onEnter and falls through to history or initialState entry.
       nextState._enter(
         nextPath,
-        lcaIndex, // index will be out of bounds, but _enter handles that
+        lcaIndex,
         eventData: eventData,
         history: history,
       );
+    }
+  }
+
+  void _exitToLca(BaseState<S, E>? lca, List<BaseState<S, E>> nextPath) {
+    switch (lca) {
+      case null:
+        // External transition on root: no ancestor stays active, so exit the
+        // entire active tree bottom-up including root.
+        hsm._root._exit(nextPath);
+      case ParallelState<S, E>():
+        // ParallelState.active is always null because all regions are active
+        // concurrently. For a local transition into one region, exit only that
+        // region so sibling regions stay active; when targeting the parallel
+        // state itself, exit every region.
+        final regionIndex = lca.path.length;
+        if (regionIndex < nextPath.length) {
+          if (nextPath[regionIndex] case final State<S, E> region) {
+            region._exit(nextPath);
+          }
+        } else {
+          for (final region in lca._children) {
+            // Stop exiting further regions if an onExit callback stopped the
+            // machine.
+            if (!hsm.isRunning) return;
+            region._exit(nextPath);
+          }
+        }
+      case State<S, E>():
+        // Composite LCA: exit its single active child subtree bottom-up while
+        // keeping the LCA itself active.
+        lca.active?._exit(nextPath);
+      default:
+        break;
     }
   }
 
