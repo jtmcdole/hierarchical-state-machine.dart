@@ -19,6 +19,7 @@ String _describeValidationError(ValidationError error) => switch (error) {
   MissingStateError(:final id, :final sourceId, :final context) =>
     'missing:$id:$sourceId:$context',
   ForkValidationError(:final forkId, :final details) => 'fork:$forkId:$details',
+  JoinValidationError(:final joinId, :final details) => 'join:$joinId:$details',
   TransitionError(:final baseId, :final targetId, :final details) =>
     'transition:$baseId->$targetId:$details',
   InvalidInitialStateError(:final initialStateId, :final parentId) =>
@@ -1067,6 +1068,7 @@ void main() {
         DuplicateStateIdError('a'),
         MissingStateError('missing', 'root', 'transition target'),
         ForkValidationError('fork', 'invalid target'),
+        JoinValidationError('join', 'invalid source'),
         TransitionError('root', 'p', 'cannot target parallel state'),
         InvalidInitialStateError('a', 'root'),
         InvalidRegionError('c', 'p'),
@@ -1079,6 +1081,7 @@ void main() {
           'duplicate:a',
           'missing:missing:root:transition target',
           'fork:fork:invalid target',
+          'join:join:invalid source',
           'transition:root->p:cannot target parallel state',
           'initial:a:root',
           'invalid-region:c:p',

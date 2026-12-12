@@ -82,6 +82,23 @@ sealed class BasicBlueprint<S, E> {
     required List<ForkTransitionBlueprint<S, E>> transitions,
   }) = ForkBlueprint;
 
+  /// A synchronization barrier that merges completion transitions from specific
+  /// states across orthogonal regions of a [ParallelBlueprint].
+  ///
+  /// Think of a join as the mirror image of [BasicBlueprint.fork]: while
+  /// `ParallelBlueprint.completion` waits for every region to hit a
+  /// [FinalBlueprint], a join lets you wait on specific named states,
+  /// synchronize a subset of regions (while remaining regions keep running
+  /// until the barrier fires), or wire multiple joins out of the same parallel
+  /// state for different outcome combinations (for example,
+  /// `(compiled, tested) -> deploy` vs.
+  /// `(compileFailed, testFailed) -> rollback`).
+  const factory BasicBlueprint.join({
+    required S id,
+    List<CompletionBlueprint<S, E>> transitions,
+    CompletionBlueprint<S, E>? defaultTransition,
+  }) = JoinBlueprint;
+
   /// A state representing a UML `FinalState` in a region.
   ///
   /// Named `finish` instead of `final` because `final` is a reserved keyword
@@ -137,6 +154,14 @@ extension BasicBlueprintHelpers<S, E> on BasicBlueprint<S, E> {
   /// Throws a [TypeError] if this blueprint is not a [ForkBlueprint].
   ForkBlueprint<S, E> get asFork => this as ForkBlueprint<S, E>;
 
+  /// Returns `true` if this blueprint is a [JoinBlueprint].
+  bool get isJoin => this is JoinBlueprint<S, E>;
+
+  /// Casts this blueprint to a [JoinBlueprint].
+  ///
+  /// Throws a [TypeError] if this blueprint is not a [JoinBlueprint].
+  JoinBlueprint<S, E> get asJoin => this as JoinBlueprint<S, E>;
+
   /// Returns `true` if this blueprint is a [FinalBlueprint].
   bool get isFinal => this is FinalBlueprint<S, E>;
 
@@ -162,6 +187,7 @@ extension BasicBlueprintHelpers<S, E> on BasicBlueprint<S, E> {
       ChoiceBlueprint<S, E>() ||
       JunctionBlueprint<S, E>() ||
       ForkBlueprint<S, E>() ||
+      JoinBlueprint<S, E>() ||
       FinalBlueprint<S, E>() ||
       TerminateBlueprint<S, E>() => null,
     };
@@ -207,6 +233,7 @@ extension BasicBlueprintHelpers<S, E> on BasicBlueprint<S, E> {
       case ChoiceBlueprint<S, E>() ||
           JunctionBlueprint<S, E>() ||
           ForkBlueprint<S, E>() ||
+          JoinBlueprint<S, E>() ||
           FinalBlueprint<S, E>() ||
           TerminateBlueprint<S, E>():
         break;
@@ -437,6 +464,44 @@ final class ForkBlueprint<S, E> extends BasicBlueprint<S, E> {
   const ForkBlueprint({required super.id, required this.transitions});
 }
 
+/// A synchronization barrier that merges unguarded completion transitions from
+/// distinct orthogonal regions of a [ParallelBlueprint] (UML 2.5.1 §14.2.3.7 /
+/// PSSM §8.5.7.1).
+///
+/// Unlike [ParallelBlueprint.completion], which only fires once every region
+/// reaches a [FinalBlueprint], a join lets you synchronize specific named
+/// states, wait on a subset of regions (leaving other regions running until
+/// the barrier fires), or attach multiple joins to one [ParallelBlueprint] for
+/// distinct outcome combinations (for example,
+/// `(compiled, tested) -> deploy` vs.
+/// `(compileFailed, testFailed) -> rollback`).
+///
+/// Validation is performed during compilation. A valid join must:
+/// 1. Only receive unguarded completion transitions.
+/// 2. Have at least two incoming completion transitions whose Lowest Common
+///    Ancestor (LCA) is a [ParallelBlueprint].
+/// 3. Receive at most one incoming transition per orthogonal region of that
+///    [ParallelBlueprint].
+/// 4. Reside outside its source [ParallelBlueprint].
+/// 5. Define at least one outgoing transition (or [defaultTransition]) with a
+///    non-null target.
+final class JoinBlueprint<S, E> extends BasicBlueprint<S, E> {
+  /// Outgoing completion transitions evaluated in declaration order on final
+  /// arrival.
+  final List<CompletionBlueprint<S, E>> transitions;
+
+  /// Optional fallback (`[else]`) outgoing transition evaluated only when every
+  /// guard in [transitions] evaluates to `false`.
+  final CompletionBlueprint<S, E>? defaultTransition;
+
+  /// Creates a new [JoinBlueprint].
+  const JoinBlueprint({
+    required super.id,
+    this.transitions = const [],
+    this.defaultTransition,
+  });
+}
+
 /// A state representing a final node in a region.
 final class FinalBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// Creates a new [FinalBlueprint] with the specified [id].
@@ -571,6 +636,27 @@ extension ForkBlueprintX<S, E> on ForkBlueprint<S, E> {
     return ForkBlueprint(
       id: id ?? this.id,
       transitions: transitions ?? this.transitions,
+    );
+  }
+}
+
+/// Extension to provide [copyWith] for [JoinBlueprint].
+extension JoinBlueprintX<S, E> on JoinBlueprint<S, E> {
+  /// Creates a copy of this [JoinBlueprint] with the specified fields replaced.
+  ///
+  /// Nullable fields use a Record with a named `to` field to allow setting the
+  /// field to `null`.
+  JoinBlueprint<S, E> copyWith({
+    S? id,
+    List<CompletionBlueprint<S, E>>? transitions,
+    ({CompletionBlueprint<S, E>? to})? defaultTransition,
+  }) {
+    return JoinBlueprint(
+      id: id ?? this.id,
+      transitions: transitions ?? this.transitions,
+      defaultTransition: defaultTransition != null
+          ? defaultTransition.to
+          : this.defaultTransition,
     );
   }
 }

@@ -55,16 +55,14 @@ final class Serializer<S, E> {
       if (state.isActive) 'active': true,
     };
 
+    if (state is JoinState<S, E>) {
+      _encodeJoinArrivals(state, map);
+      return map;
+    }
+
     if (state is! State<S, E>) return map;
 
-    if (state.deferredQueue.isNotEmpty) {
-      final deferrals = <int>[];
-      for (final deferral in state.deferredQueue) {
-        deferrals.add(deferral.id);
-        eventPool[deferral.id] ??= deferral;
-      }
-      map['deferrals'] = deferrals;
-    }
+    _encodeStateDeferrals(state, eventPool, map);
 
     if (state._regionCompleted && state._active is! FinalState<S, E>) {
       map['completed'] = true;
@@ -81,6 +79,27 @@ final class Serializer<S, E> {
     }
 
     return map;
+  }
+
+  void _encodeJoinArrivals(JoinState<S, E> state, Map<String, Object?> map) {
+    if (state._arrived.isEmpty) return;
+    final arrivedIds = [for (final s in state._arrived) s.id]
+      ..sort((a, b) => '$a'.compareTo('$b'));
+    map['arrived'] = arrivedIds;
+  }
+
+  void _encodeStateDeferrals(
+    State<S, E> state,
+    Map<int, EventData<E>> eventPool,
+    Map<String, Object?> map,
+  ) {
+    if (state.deferredQueue.isEmpty) return;
+    final deferrals = <int>[];
+    for (final deferral in state.deferredQueue) {
+      deferrals.add(deferral.id);
+      eventPool[deferral.id] ??= deferral;
+    }
+    map['deferrals'] = deferrals;
   }
 
   // Computes a deterministic SHA-1 digest over the machine name, sorted state
@@ -267,6 +286,10 @@ final class Serializer<S, E> {
       // This should never happen if the fingerprints matched.
       throw MissingStateError(id, id, 'unable to hydrate missing state');
     }
+    if (state is JoinState<S, E>) {
+      _restoreJoinArrivals(hsm, state, stateData['arrived'], stateFactory);
+      return;
+    }
     if (state is! State<S, E>) return;
 
     final rawActive = stateData['active'];
@@ -302,6 +325,41 @@ final class Serializer<S, E> {
         state,
         stateFactory(rawHistoryId),
         'historyId',
+      );
+    }
+  }
+
+  void _restoreJoinArrivals(
+    Machine<S, E> hsm,
+    JoinState<S, E> join,
+    Object? rawArrived,
+    S Function(Object) stateFactory,
+  ) {
+    if (rawArrived == null) return;
+    if (rawArrived is! List<Object?>) {
+      throw FormatException('Invalid "arrived" list for join "${join.id}"');
+    }
+    for (final rawSourceId in rawArrived) {
+      if (rawSourceId == null) {
+        throw FormatException('Null arrived source id for join "${join.id}"');
+      }
+      final sourceId = stateFactory(rawSourceId);
+      final source = hsm._states[sourceId];
+      if (source == null || !join.incomingSources.contains(source)) {
+        throw FormatException(
+          'Arrived source "$sourceId" is not an incoming source of join '
+          '"${join.id}"',
+        );
+      }
+      if (!join._arrived.add(source)) {
+        throw FormatException(
+          'Duplicate arrived source "$sourceId" for join "${join.id}"',
+        );
+      }
+    }
+    if (join._arrived.length >= join.incomingSources.length) {
+      throw FormatException(
+        'Join "${join.id}" cannot serialize all incoming branches as arrived',
       );
     }
   }
@@ -357,6 +415,13 @@ final class Serializer<S, E> {
     for (final state in hsm._states.values) {
       if (state is State<S, E>) {
         _validateRestoredState(state);
+      } else if (state is JoinState<S, E> &&
+          state._arrived.isNotEmpty &&
+          !state.sourceParallel.isActive) {
+        throw FormatException(
+          'Join "${state.id}" has arrived branches while source parallel '
+          '"${state.sourceParallel.id}" is inactive',
+        );
       }
     }
   }

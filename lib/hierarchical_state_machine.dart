@@ -48,6 +48,8 @@ export 'src/machine.dart'
         JunctionBlueprintX,
         ForkBlueprint,
         ForkBlueprintX,
+        JoinBlueprint,
+        JoinBlueprintX,
         FinalBlueprint,
         TerminateBlueprint,
         // Blueprint Handlers
@@ -70,6 +72,7 @@ export 'src/machine.dart'
         InvalidInitialStateError,
         InvalidRegionError,
         ForkValidationError,
+        JoinValidationError,
         TransitionError,
         InvalidRootError,
         // Serialization

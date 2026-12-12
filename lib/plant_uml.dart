@@ -34,10 +34,10 @@ final class PlantUmlEncoder<S, E> {
 
   /// Encodes the given [blueprint] into a PlantUML string.
   String encode(MachineBlueprint<S, E> blueprint) {
-    // Pass 1: Scan for forks up front because PlantUML rejects parallel region
-    // separators (`--` / `||`) when fork transitions target states across
-    // orthogonal regions.
-    final hasForks = _containsFork(blueprint.root);
+    // Pass 1: Scan for cross-region pseudostates (forks/joins) up front
+    // because PlantUML rejects parallel region separators (`--` / `||`) when
+    // arrows cross orthogonal region boundaries.
+    final hasCrossRegion = _containsCrossRegionPseudostate(blueprint.root);
     final aliases = _StateAliases<S>(blueprint.root);
 
     final buffer = StringBuffer();
@@ -57,7 +57,13 @@ final class PlantUmlEncoder<S, E> {
 
     // Pass 2: Recursively emit state declarations, nested regions, internal
     // state details, and initial pointers (after child blocks).
-    _encodeState(blueprint.root, buffer, 0, aliases, hasForks: hasForks);
+    _encodeState(
+      blueprint.root,
+      buffer,
+      0,
+      aliases,
+      hasCrossRegion: hasCrossRegion,
+    );
 
     // Pass 3: Recursively emit all external transition arrows after every
     // state block has been declared.
@@ -71,22 +77,25 @@ final class PlantUmlEncoder<S, E> {
 
   String _stateHeader(S id, _StateAliases<S> aliases) => aliases.headerFor(id);
 
-  bool _containsFork(BasicBlueprint<S, E> blueprint) => switch (blueprint) {
-    ForkBlueprint<S, E>() => true,
-    CompositeBlueprint<S, E>(:final children) ||
-    ParallelBlueprint<S, E>(:final children) => children.any(_containsFork),
-    ChoiceBlueprint<S, E>() ||
-    JunctionBlueprint<S, E>() ||
-    FinalBlueprint<S, E>() ||
-    TerminateBlueprint<S, E>() => false,
-  };
+  bool _containsCrossRegionPseudostate(BasicBlueprint<S, E> blueprint) =>
+      switch (blueprint) {
+        ForkBlueprint<S, E>() || JoinBlueprint<S, E>() => true,
+        CompositeBlueprint<S, E>(:final children) ||
+        ParallelBlueprint<S, E>(
+          :final children,
+        ) => children.any(_containsCrossRegionPseudostate),
+        ChoiceBlueprint<S, E>() ||
+        JunctionBlueprint<S, E>() ||
+        FinalBlueprint<S, E>() ||
+        TerminateBlueprint<S, E>() => false,
+      };
 
   void _encodeState(
     BasicBlueprint<S, E> definition,
     StringBuffer buffer,
     int indent,
     _StateAliases<S> aliases, {
-    required bool hasForks,
+    required bool hasCrossRegion,
   }) {
     final spaces = '  ' * indent;
 
@@ -103,6 +112,10 @@ final class PlantUmlEncoder<S, E> {
         buffer.writeln(
           '${spaces}state ${_stateHeader(definition.id, aliases)} <<fork>>',
         );
+      case JoinBlueprint<S, E>():
+        buffer.writeln(
+          '${spaces}state ${_stateHeader(definition.id, aliases)} <<join>>',
+        );
       case FinalBlueprint<S, E>() || TerminateBlueprint<S, E>():
         buffer.writeln(
           '${spaces}state ${_stateHeader(definition.id, aliases)} <<end>>',
@@ -114,7 +127,7 @@ final class PlantUmlEncoder<S, E> {
           indent,
           spaces,
           aliases,
-          hasForks: hasForks,
+          hasCrossRegion: hasCrossRegion,
         );
       case CompositeBlueprint<S, E>():
         _encodeCompositeState(
@@ -123,7 +136,7 @@ final class PlantUmlEncoder<S, E> {
           indent,
           spaces,
           aliases,
-          hasForks: hasForks,
+          hasCrossRegion: hasCrossRegion,
         );
     }
   }
@@ -134,7 +147,7 @@ final class PlantUmlEncoder<S, E> {
     int indent,
     String spaces,
     _StateAliases<S> aliases, {
-    required bool hasForks,
+    required bool hasCrossRegion,
   }) {
     buffer.writeln('${spaces}state ${_stateHeader(definition.id, aliases)} {');
     _encodeStateDetails(
@@ -151,9 +164,9 @@ final class PlantUmlEncoder<S, E> {
       aliases: aliases,
     );
     for (var i = 0; i < definition.children.length; i++) {
-      // Omit region separators when the blueprint contains a fork so PlantUML
-      // can render cross-region fork arrows without syntax errors.
-      if (i > 0 && !hasForks) {
+      // Omit region separators when the blueprint contains a fork or join so
+      // PlantUML can render cross-region arrows without syntax errors.
+      if (i > 0 && !hasCrossRegion) {
         buffer.writeln('$spaces  ${parallelSeparator.value}');
       }
       _encodeState(
@@ -161,7 +174,7 @@ final class PlantUmlEncoder<S, E> {
         buffer,
         indent + 1,
         aliases,
-        hasForks: hasForks,
+        hasCrossRegion: hasCrossRegion,
       );
     }
     buffer.writeln('$spaces}');
@@ -173,7 +186,7 @@ final class PlantUmlEncoder<S, E> {
     int indent,
     String spaces,
     _StateAliases<S> aliases, {
-    required bool hasForks,
+    required bool hasCrossRegion,
   }) {
     buffer.writeln('${spaces}state ${_stateHeader(definition.id, aliases)} {');
     _encodeStateDetails(
@@ -190,7 +203,13 @@ final class PlantUmlEncoder<S, E> {
       aliases: aliases,
     );
     for (final child in definition.children) {
-      _encodeState(child, buffer, indent + 1, aliases, hasForks: hasForks);
+      _encodeState(
+        child,
+        buffer,
+        indent + 1,
+        aliases,
+        hasCrossRegion: hasCrossRegion,
+      );
     }
     if (definition.initial case final initialId?) {
       buffer.write('$spaces  [*] --> ${_formatStateId(initialId, aliases)}');
@@ -403,6 +422,8 @@ final class PlantUmlEncoder<S, E> {
             hasAction: trans.action != null,
           );
         }
+      case JoinBlueprint<S, E>():
+        _encodeJoinTransitions(definition, buffer, aliases);
       case CompositeBlueprint<S, E>():
         _encodeStateTransitions(
           definition.id,
@@ -486,6 +507,36 @@ final class PlantUmlEncoder<S, E> {
         aliases,
         target: def.target,
         history: def.history,
+        hasAction: def.action != null,
+        isDefault: true,
+      );
+    }
+  }
+
+  void _encodeJoinTransitions(
+    JoinBlueprint<S, E> definition,
+    StringBuffer buffer,
+    _StateAliases<S> aliases,
+  ) {
+    for (final trans in definition.transitions) {
+      _writeTransition(
+        buffer,
+        definition.id,
+        aliases,
+        target: trans.target,
+        history: trans.history,
+        hasGuard: trans.guard != null,
+        hasAction: trans.action != null,
+      );
+    }
+    if (definition.defaultTransition case final def?) {
+      _writeTransition(
+        buffer,
+        definition.id,
+        aliases,
+        target: def.target,
+        history: def.history,
+        hasGuard: def.guard != null,
         hasAction: def.action != null,
         isDefault: true,
       );
@@ -654,6 +705,7 @@ final class _StateAliases<S> {
       ChoiceBlueprint<S, Object?>() ||
       JunctionBlueprint<S, Object?>() ||
       ForkBlueprint<S, Object?>() ||
+      JoinBlueprint<S, Object?>() ||
       FinalBlueprint<S, Object?>() ||
       TerminateBlueprint<S, Object?>() => null,
     };
