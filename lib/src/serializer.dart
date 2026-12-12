@@ -109,6 +109,9 @@ class Serializer<S, E> {
   /// [FingerprintException]. Set [ignoreFingerPrint] to `true` to skip this
   /// check when adding compatible states.
   ///
+  /// Throws a [FormatException] if the snapshot structure, event counter,
+  /// deferral IDs, or parent-child state links are invalid.
+  ///
   /// Provide [stateFactory], [eventFactory], and [dataFactory] to convert JSON
   /// values back into [S], [E], and event data types.
   Future<void> decode(
@@ -129,7 +132,11 @@ class Serializer<S, E> {
       );
     }
 
-    final snapshot = json.decode(source) as Map<String, Object?>;
+    final decoded = json.decode(source);
+    if (decoded is! Map<String, Object?>) {
+      throw const FormatException('Snapshot root must be a JSON object');
+    }
+    final snapshot = decoded;
 
     // 1. Verify the blueprint fingerprint synchronously before mutating state
     // so concurrent decode() or stop() calls cannot interleave across an await.
@@ -142,69 +149,141 @@ class Serializer<S, E> {
       }
     }
 
-    // 2. Hydrate Event Pool
-    final eventPool = <int, EventData<E>>{};
-    if (snapshot['deferred'] case final List<Object?> differed) {
-      for (var event in differed) {
-        if (event case {
-          'id': int id,
-          'event': Object event,
-          'data': Object? data,
-          'handled': bool handled,
-        }) {
-          final hydrated = EventData<E>(
-            eventFactory(event),
-            data != null ? dataFactory(data) : data,
-            id,
-          ).._handled = handled;
-          eventPool[id] = hydrated;
-        }
-      }
+    // 2. Hydrate the shared deferred event pool and validate the event counter
+    // before restoring per-state references.
+    final eventPool = _hydrateEventPool(
+      snapshot['deferred'],
+      eventFactory,
+      dataFactory,
+    );
+    final nextEventId = snapshot['nextEventId'];
+    if (nextEventId is! int) {
+      throw const FormatException('Snapshot "nextEventId" must be an int');
     }
 
-    hsm._nextEventDataId = snapshot['nextEventId'] as int;
-
-    // 3. Restore State Data
-    if (snapshot['states'] case final List<Object?> states) {
-      for (final entry in states) {
-        if (entry is! Map<String, Object?>) continue;
-        final stateData = entry.cast<String, Object?>();
-
-        final id = stateFactory(stateData['id'] as Object);
-        final state = hsm._states[id];
-        if (state == null) {
-          // This should never happy if the fingerprints matched...
-          throw MissingStateError(id, id, 'unable to hydrate missing state');
-        }
-
-        if (state case State<S, E> composite) {
-          composite.isActive = stateData['active'] == true;
-          // Restore Deferred Queue
-          if (stateData['deferrals'] case final List<Object?> ids) {
-            state.deferredQueue.clear();
-            for (final rawId in ids) {
-              if (rawId is int) {
-                if (eventPool[rawId] case var event?) {
-                  state.deferredQueue.add(event);
-                }
-              }
-            }
-          }
-
-          // Restore Pointers
-          if (stateData['activeId'] != null) {
-            final activeId = stateFactory(stateData['activeId'] as Object);
-            state._active = hsm._states[activeId] as State<S, E>?;
-          }
-          if (stateData['historyId'] != null) {
-            final historyId = stateFactory(stateData['historyId'] as Object);
-            state._history = hsm._states[historyId] as State<S, E>?;
-          }
-        }
-      }
+    // 3. Restore active flags, child/history pointers, and deferred queues.
+    // Roll back partial mutations if restoration fails so the unstarted
+    // machine stays clean for fallback start().
+    try {
+      hsm._nextEventDataId = nextEventId;
+      _restoreStates(hsm, snapshot['states'], eventPool, stateFactory);
+    } catch (_) {
+      hsm._nextEventDataId = 0;
+      hsm._clearRuntimeState();
+      rethrow;
     }
 
+    // 4. Mark running and fire onEnter callbacks top-down without running
+    // initial transitions.
     _awaken(hsm);
+  }
+
+  Map<int, EventData<E>> _hydrateEventPool(
+    Object? deferred,
+    E Function(Object) eventFactory,
+    Object? Function(Object) dataFactory,
+  ) {
+    final eventPool = <int, EventData<E>>{};
+    if (deferred is! List<Object?>) return eventPool;
+
+    for (final entry in deferred) {
+      if (entry case {
+        'id': int id,
+        'event': Object rawEvent,
+        'data': Object? data,
+        'handled': bool handled,
+      }) {
+        final hydrated = EventData<E>(
+          eventFactory(rawEvent),
+          data != null ? dataFactory(data) : null,
+          id,
+        ).._handled = handled;
+        eventPool[id] = hydrated;
+      }
+    }
+
+    return eventPool;
+  }
+
+  void _restoreStates(
+    Machine<S, E> hsm,
+    Object? states,
+    Map<int, EventData<E>> eventPool,
+    S Function(Object) stateFactory,
+  ) {
+    if (states is! List<Object?>) return;
+
+    for (final entry in states) {
+      if (entry case final Map<String, Object?> stateData) {
+        _restoreState(hsm, stateData, eventPool, stateFactory);
+      }
+    }
+  }
+
+  void _restoreState(
+    Machine<S, E> hsm,
+    Map<String, Object?> stateData,
+    Map<int, EventData<E>> eventPool,
+    S Function(Object) stateFactory,
+  ) {
+    final rawId = stateData['id'];
+    if (rawId == null) {
+      throw const FormatException('Snapshot state entry is missing "id"');
+    }
+    final id = stateFactory(rawId);
+    final state = hsm._states[id];
+    if (state == null) {
+      // This should never happen if the fingerprints matched.
+      throw MissingStateError(id, id, 'unable to hydrate missing state');
+    }
+    if (state is! State<S, E>) return;
+
+    state.isActive = stateData['active'] == true;
+
+    if (stateData['deferrals'] case final List<Object?> ids) {
+      state.deferredQueue.clear();
+      for (final rawEventId in ids) {
+        if (rawEventId is! int) {
+          throw FormatException(
+            'Invalid deferral id "$rawEventId" for ${state.id}',
+          );
+        }
+        if (eventPool[rawEventId] case final event?) {
+          state.deferredQueue.add(event);
+        }
+      }
+    }
+
+    if (stateData['activeId'] case final Object rawActiveId) {
+      state._active = _resolveDirectChild(
+        hsm,
+        state,
+        stateFactory(rawActiveId),
+        'activeId',
+      );
+    }
+
+    if (stateData['historyId'] case final Object rawHistoryId) {
+      state._history = _resolveDirectChild(
+        hsm,
+        state,
+        stateFactory(rawHistoryId),
+        'historyId',
+      );
+    }
+  }
+
+  State<S, E> _resolveDirectChild(
+    Machine<S, E> hsm,
+    State<S, E> parent,
+    S childId,
+    String field,
+  ) {
+    final child = hsm._states[childId];
+    if (child is! State<S, E> || !identical(child.parent, parent)) {
+      throw FormatException('Invalid $field "$childId" for ${parent.id}');
+    }
+    return child;
   }
 
   void _awaken(Machine<S, E> hsm) {
