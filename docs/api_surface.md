@@ -28,6 +28,7 @@
   factory BasicBlueprint.composite({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, List<AfterBlueprint<S, E>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children, S? initial, void Function()? initialAction, HistoryDefaultBlueprint<S, E>? shallowHistoryDefault, HistoryDefaultBlueprint<S, E>? deepHistoryDefault});
   factory BasicBlueprint.finish({required S id});
   factory BasicBlueprint.fork({required S id, required List<ForkTransitionBlueprint<S, E>> transitions});
+  factory BasicBlueprint.junction({required S id, List<TransitionBlueprint<S, E>> transitions, DefaultTransitionBlueprint<S, E>? defaultTransition});
   BasicBlueprint({required S id});
   factory BasicBlueprint.parallel({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S, E>>? completion, List<AfterBlueprint<S, E>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children});
   factory BasicBlueprint.terminate({required S id});
@@ -43,12 +44,14 @@
   CompositeBlueprint<S, E> get asComposite;
   FinalBlueprint<S, E> get asFinal;
   ForkBlueprint<S, E> get asFork;
+  JunctionBlueprint<S, E> get asJunction;
   ParallelBlueprint<S, E> get asParallel;
   TerminateBlueprint<S, E> get asTerminate;
   bool get isChoice;
   bool get isComposite;
   bool get isFinal;
   bool get isFork;
+  bool get isJunction;
   bool get isParallel;
   bool get isTerminate;
 ```
@@ -270,6 +273,21 @@
 ```dart
   InvalidRootError();
 ```
+## Class: `JunctionBlueprint`
+### Constructors
+```dart
+  JunctionBlueprint({required S id, List<TransitionBlueprint<S, E>> transitions, DefaultTransitionBlueprint<S, E>? defaultTransition});
+```
+### Fields
+```dart
+  DefaultTransitionBlueprint<S, E>? defaultTransition;
+  List<TransitionBlueprint<S, E>> transitions;
+```
+## Extension: `JunctionBlueprintX` on `JunctionBlueprint<S, E>`
+### Methods
+```dart
+  JunctionBlueprint<S, E> copyWith({S? id, List<TransitionBlueprint<S, E>>? transitions, ({DefaultTransitionBlueprint<S, E>? to})? defaultTransition});
+```
 ## Class: `Machine`
 ### Fields
 ```dart
@@ -408,7 +426,7 @@
 ## Typedef: `StateFunction = void Function()`
 ## Enum: `StateType`
 ### Values
-`composite, parallel, choice, fork, finish, terminate`
+`composite, parallel, choice, junction, fork, finish, terminate`
 ### Fields
 ```dart
   List<StateType> values;

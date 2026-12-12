@@ -126,6 +126,14 @@ final class MachineBlueprint<S, E> {
           defToState,
           errors,
         );
+      case JunctionBlueprint<S, E>():
+        return _recordState(
+          def,
+          JunctionState<S, E>(def.id, hsm, parent: parent),
+          statesMap,
+          defToState,
+          errors,
+        );
       case ForkBlueprint<S, E>():
         // children will be filled in resolve.
         return _recordState(
@@ -238,6 +246,11 @@ final class MachineBlueprint<S, E> {
         _resolveFork(fork, s, statesMap, errors);
       case (final ChoiceBlueprint<S, E> choice, final ChoiceState<S, E> s):
         _resolveChoice(choice, s, statesMap, errors);
+      case (
+        final JunctionBlueprint<S, E> junction,
+        final JunctionState<S, E> s,
+      ):
+        _resolveJunction(junction, s, statesMap, errors);
       case _:
         break;
     }
@@ -334,6 +347,120 @@ final class MachineBlueprint<S, E> {
     handler.lca = lca;
     _validateOrthogonalTransition(choice, target, lca, errors);
     choice.choiceOptions.add(handler);
+  }
+
+  void _resolveJunction(
+    JunctionBlueprint<S, E> def,
+    JunctionState<S, E> junction,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors,
+  ) {
+    final flatBranches = [
+      for (final trans in def.transitions) ...trans.transitions,
+    ];
+    if (flatBranches.isEmpty && def.defaultTransition == null) {
+      errors.add(
+        TransitionError<S>(
+          junction.id,
+          null,
+          'junction must define at least one outgoing transition or '
+          'defaultTransition',
+        ),
+      );
+      return;
+    }
+
+    for (final branchDef in flatBranches) {
+      _resolveJunctionBranch(branchDef, def, junction, statesMap, errors);
+    }
+
+    if (def.defaultTransition case final defaultDef?) {
+      _resolveJunctionDefault(defaultDef, def, junction, statesMap, errors);
+    }
+  }
+
+  void _resolveJunctionBranch(
+    TransitionBlueprint<S, E> branchDef,
+    JunctionBlueprint<S, E> def,
+    JunctionState<S, E> junction,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors,
+  ) {
+    final targetId = branchDef.target;
+    if (targetId == null) {
+      errors.add(
+        TransitionError<S>(
+          junction.id,
+          null,
+          'junction transition must specify a target state',
+        ),
+      );
+      return;
+    }
+
+    final target = statesMap[targetId];
+    if (target == null) {
+      errors.add(MissingStateError<S>(targetId, def.id, 'junction transition'));
+      return;
+    }
+
+    final effectiveKind = _effectiveKind(junction, target, branchDef.kind);
+    final handler = EventHandler<S, E>(
+      target: target,
+      guard: branchDef.guard,
+      action: branchDef.action,
+      kind: effectiveKind,
+      history: branchDef.history,
+    );
+    _validateParallelHistory(
+      junction,
+      target,
+      branchDef.history,
+      errors,
+      prefix: 'junction transition',
+    );
+    final lca = _resolveLca(junction, target, effectiveKind);
+    handler.lca = lca;
+    _validateOrthogonalTransition(junction, target, lca, errors);
+    junction.branches.add(handler);
+  }
+
+  void _resolveJunctionDefault(
+    DefaultTransitionBlueprint<S, E> defaultDef,
+    JunctionBlueprint<S, E> def,
+    JunctionState<S, E> junction,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors,
+  ) {
+    final target = statesMap[defaultDef.target];
+    if (target == null) {
+      errors.add(
+        MissingStateError(
+          defaultDef.target,
+          def.id,
+          'junction default transition',
+        ),
+      );
+      return;
+    }
+    final effectiveKind = _effectiveKind(junction, target, defaultDef.kind);
+    final handler = EventHandler<S, E>(
+      target: target,
+      action: defaultDef.action,
+      kind: effectiveKind,
+      history: defaultDef.history,
+    );
+    _validateParallelHistory(
+      junction,
+      target,
+      defaultDef.history,
+      errors,
+      prefix: 'junction default transition',
+    );
+    final lca = _resolveLca(junction, target, effectiveKind);
+    handler.lca = lca;
+    _validateOrthogonalTransition(junction, target, lca, errors);
+    junction.defaultBranch = handler;
   }
 
   void _resolveFork(
@@ -719,7 +846,9 @@ final class MachineBlueprint<S, E> {
   ) {
     final pseudostates = <S, BasicBlueprint<S, E>>{
       for (final def in defToState.keys)
-        if (def is ChoiceBlueprint<S, E> || def is ForkBlueprint<S, E>)
+        if (def is ChoiceBlueprint<S, E> ||
+            def is JunctionBlueprint<S, E> ||
+            def is ForkBlueprint<S, E>)
           def.id: def,
     };
     final visiting = <S>{};
@@ -758,6 +887,11 @@ final class MachineBlueprint<S, E> {
       for (final option in def.options)
         for (final branch in option.transitions) ?branch.target,
     },
+    JunctionBlueprint<S, E>() => {
+      ?def.defaultTransition?.target,
+      for (final trans in def.transitions)
+        for (final branch in trans.transitions) ?branch.target,
+    },
     ForkBlueprint<S, E>() => {
       for (final trans in def.transitions) trans.target,
     },
@@ -773,7 +907,7 @@ final class MachineBlueprint<S, E> {
     List<ValidationError> errors,
   ) {
     switch (def) {
-      case ChoiceBlueprint<S, E>():
+      case ChoiceBlueprint<S, E>() || JunctionBlueprint<S, E>():
         errors.add(
           TransitionError(
             def.id,

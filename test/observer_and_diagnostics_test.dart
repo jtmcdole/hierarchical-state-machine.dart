@@ -7,6 +7,7 @@ enum States {
   root,
   sub,
   choice,
+  junction,
   fork,
   parallel,
   region1,
@@ -143,6 +144,10 @@ void main() {
                 id: States.choice,
                 defaultTransition: .to(target: States.sub),
               ),
+              .junction(
+                id: States.junction,
+                transitions: [.to(target: States.sub)],
+              ),
               .fork(
                 id: States.fork,
                 transitions: [
@@ -163,12 +168,14 @@ void main() {
         expect(machine.getState(States.root)!.type, StateType.composite);
         expect(machine.getState(States.parallel)!.type, StateType.parallel);
         expect(machine.getState(States.choice)!.type, StateType.choice);
+        expect(machine.getState(States.junction)!.type, StateType.junction);
         expect(machine.getState(States.fork)!.type, StateType.fork);
         expect(machine.getState(States.ending)!.type, StateType.finish);
         expect(machine.getState(States.term)!.type, StateType.terminate);
 
         expect(machine.getState(States.sub)!.isActive, isTrue);
         expect(machine.getState(States.choice)!.isActive, isFalse);
+        expect(machine.getState(States.junction)!.isActive, isFalse);
         expect(machine.getState(States.fork)!.isActive, isFalse);
         expect(machine.getState(States.term)!.isActive, isFalse);
       },
