@@ -629,7 +629,7 @@ void main() {
     );
 
     test(
-      'Fork into nested parallel stops entering remaining outer siblings and inner parallel when earlier outer sibling exits',
+      'Fork into nested parallel lets outerR1/outerR2 enter before pooled outerR0 initial FinalState completion exits outerP (A4)',
       () async {
         final log = <String>[];
         final machineDef = MachineBlueprint<String, String>(
@@ -700,7 +700,13 @@ void main() {
         expect(machine.getState('outerR1')!.isActive, isFalse);
         expect(machine.getState('innerP')!.isActive, isFalse);
         expect(machine.getState('outerR2')!.isActive, isFalse);
-        expect(log, ['enter:outside']);
+        expect(log, [
+          'enter:outerR1',
+          'enter:innerP',
+          'enter:outerR2',
+          'exit:outerR2',
+          'enter:outside',
+        ]);
       },
     );
 

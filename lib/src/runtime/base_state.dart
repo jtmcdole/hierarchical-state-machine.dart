@@ -89,6 +89,18 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
       kind,
     );
 
+    // Hybrid A3 (PSSM Transition 011-C): an upward local transition targeting
+    // an enclosing composite or parallel state without history exits the active
+    // substate below the owning region, runs the action, skips re-entering
+    // initial, and marks that region completed.
+    if (kind == .local &&
+        history == .none &&
+        nextState is State<S, E> &&
+        nextState.isAncestorOf(this)) {
+      _transitionUpwardLocal(nextState, eventData: eventData, action: action);
+      return;
+    }
+
     final nextPath = nextState.path;
     // Optimization: we can calculate the first entry index below LCA directly
     // from the path length because LCA is an ancestor of nextState (or null).
@@ -128,6 +140,26 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     }
   }
 
+  void _transitionUpwardLocal(
+    State<S, E> target, {
+    EventData<E>? eventData,
+    ActionFunction<E?, Object?>? action,
+  }) {
+    final completingState = target is ParallelState<S, E>
+        ? path[target.path.length] as State<S, E>
+        : target;
+
+    _exitToLca(completingState, target.path);
+    if (!hsm.isRunning) return;
+
+    action?.call(eventData?.event, eventData?.data);
+    if (!hsm.isRunning || !completingState.isActive) return;
+
+    completingState._regionCompleted = true;
+    completingState._completionDispatched = false;
+    hsm._enqueueCompletion(completingState);
+  }
+
   void _exitToLca(BaseState<S, E>? lca, List<BaseState<S, E>> nextPath) {
     final released = <EventData<E>>{};
     switch (lca) {
@@ -136,6 +168,8 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
         // entire active tree bottom-up including root.
         hsm._root._exit(released: released);
       case ParallelState<S, E>():
+        lca._regionCompleted = false;
+        lca._completionDispatched = false;
         // ParallelState.active is always null because all regions are active
         // concurrently. For a local transition into one region, exit only that
         // region so sibling regions stay active; when targeting the parallel
@@ -156,6 +190,8 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
       case State<S, E>():
         // Composite LCA: exit its single active child subtree bottom-up while
         // keeping the LCA itself active.
+        lca._regionCompleted = false;
+        lca._completionDispatched = false;
         lca.active?._exit(released: released);
       case ChoiceState<S, E>() || ForkState<S, E>() || TerminateState<S, E>():
         break;

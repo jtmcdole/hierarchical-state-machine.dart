@@ -50,6 +50,17 @@ base class State<S, E> extends BaseState<S, E> {
   // if onExit calls Machine.stop().
   bool _exiting = false;
 
+  /// Whether this state has no child state definitions (a leaf/simple state).
+  final bool isSimple;
+
+  /// Whether this state's region has completed (either via a [FinalState] child
+  /// or a Hybrid A3 upward local transition).
+  bool _regionCompleted = false;
+
+  /// Whether completion handlers have already been evaluated for the current
+  /// entry/completion cycle.
+  bool _completionDispatched = false;
+
   /// Called when the state is exiting.
   final StateFunction? onExit;
 
@@ -70,7 +81,14 @@ base class State<S, E> extends BaseState<S, E> {
   /// Create a basic state who can have zero or one active sub-states.
   ///
   /// It is considered an error if [id] is not unique to the owning [Machine].
-  State(super.id, super.hsm, {super.parent, this.onEnter, this.onExit}) {
+  State(
+    super.id,
+    super.hsm, {
+    super.parent,
+    this.onEnter,
+    this.onExit,
+    this.isSimple = false,
+  }) {
     parent?._children.add(this);
   }
 
@@ -119,30 +137,35 @@ base class State<S, E> extends BaseState<S, E> {
     );
   }
 
-  /// Called by a child state when it has reached a FinalState.
+  /// Called by a child state when its region reaches completion.
   void onChildFinal() {
-    _checkCompletion();
+    _regionCompleted = true;
+    if (!_completionDispatched) {
+      hsm._enqueueCompletion(this);
+    }
   }
 
-  /// Whether this state is considered complete.
-  ///
-  /// For a composite state, it is complete when its active child is a
-  /// [FinalState].
-  bool get isCompleted => active is FinalState<S, E>;
+  /// Whether this state's internal region has completed (distinct from simple
+  /// leaf auto-completion so leaf parallel regions do not spuriously complete
+  /// their enclosing [ParallelState]).
+  bool get isRegionCompleted => _regionCompleted || active is FinalState<S, E>;
+
+  /// Whether this state is considered complete for evaluating its own
+  /// [completionHandlers].
+  bool get isCompleted => isActive && (isSimple || isRegionCompleted);
 
   /// Checks if completion conditions are met and triggers handlers if so.
   void _checkCompletion() {
-    // Only evaluate completion handlers while running and complete (for a
-    // composite state, its direct active child must be a FinalState).
-    if (!hsm.isRunning || !isCompleted) return;
+    if (!hsm.isRunning || !isActive || !isCompleted || _completionDispatched) {
+      return;
+    }
+    _completionDispatched = true;
 
     for (final handler in completionHandlers) {
       final guardPassed = handler.guard?.call() ?? true;
       // A completion guard can stop the machine; abort before transitioning.
-      if (!hsm.isRunning) return;
-      if (!guardPassed) {
-        continue;
-      }
+      if (!hsm.isRunning || !isActive) return;
+      if (!guardPassed) continue;
 
       final target = handler.target;
       final action = handler.action;
@@ -150,7 +173,8 @@ base class State<S, E> extends BaseState<S, E> {
         hsm._notifyInternalTransition(this, null, null);
         action?.call();
         // First matching completion handler wins, but this state stays
-        // completed and must still notify an enclosing ParallelState below.
+        // completed and must still notify an enclosing ParallelState or halt
+        // root below.
         break;
       }
       _transition(
@@ -164,13 +188,20 @@ base class State<S, E> extends BaseState<S, E> {
       return;
     }
 
-    // Propagate completion only to a ParallelState parent, which completes
-    // once all of its regions are complete. A composite parent completes only
-    // when its own direct active child is a FinalState.
-    if (hsm.isRunning && isCompleted) {
-      if (parent case final ParallelState<S, E> parallel) {
-        parallel.onChildFinal();
-      }
+    _propagateOrHaltCompletion();
+  }
+
+  void _propagateOrHaltCompletion() {
+    if (!hsm.isRunning || !isActive) return;
+    final regionDone = this is ParallelState<S, E>
+        ? isCompleted
+        : isRegionCompleted;
+    if (!regionDone) return;
+
+    if (parent case final ParallelState<S, E> parallel) {
+      parallel.onChildFinal();
+    } else if (isRoot) {
+      hsm._completeMachine();
     }
   }
 
@@ -309,6 +340,8 @@ base class State<S, E> extends BaseState<S, E> {
       }
       isActive = false;
       _exiting = false;
+      _regionCompleted = false;
+      _completionDispatched = false;
     }
 
     _collectReleasedDeferrals(released);
@@ -333,11 +366,15 @@ base class State<S, E> extends BaseState<S, E> {
   void _activateOnEnter() {
     if (isActive) return;
     isActive = true;
+    _regionCompleted = false;
+    _completionDispatched = false;
     if (parent case final parent?
         when !isRoot && parent is! ParallelState<S, E>) {
       parent._active = this;
       if (this is! FinalState<S, E>) {
         parent._history = this;
+        parent._regionCompleted = false;
+        parent._completionDispatched = false;
       }
     }
     hsm._notifyStateEnter(this);
@@ -416,6 +453,12 @@ base class State<S, E> extends BaseState<S, E> {
           action: _handleInitialAction,
           lca: this,
         );
+        return;
+      }
+
+      // Step 5: Simple (leaf) states auto-complete upon finishing entry.
+      if (isSimple && isActive) {
+        hsm._enqueueCompletion(this);
       }
     }
   }
