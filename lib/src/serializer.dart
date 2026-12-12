@@ -9,118 +9,94 @@ class Serializer<S, E> {
   /// State IDs ([S]), events ([E]), and event payload data are not known to
   /// this library and require "toJson()" functions to serialize.
   Future<String> encode(Machine<S, E> hsm) async {
-    // Ensure we're settled
+    // Wait for queued events and transitions to finish so the snapshot
+    // captures a consistent resting state.
     await hsm.settled;
 
-    final output = AccumulatorSink<Digest>();
-    final fingerprint = sha1.startChunkedConversion(output);
-
     final eventPool = <int, EventData<E>>{};
-
-    fingerprint.add(utf8.encode(hsm.name));
-    fingerprint.add([0x0]);
+    final states = [
+      for (final child in _sortedStates(hsm))
+        _encoderVisitState(child, eventPool),
+    ];
 
     final snapshot = <String, Object?>{
       'name': hsm.name,
       'nextEventId': hsm._nextEventDataId,
+      'states': states,
+      'deferred': [
+        for (final e in eventPool.values)
+          {'id': e.id, 'event': e.event, 'data': e.data, 'handled': e.handled},
+      ],
+      'fingerprint': _calculateFingerprint(hsm),
     };
-
-    final children = [...hsm._states.values]
-      ..sort((a, b) => a.id.toString().compareTo(b.id.toString()));
-
-    snapshot['states'] = [
-      for (var child in children)
-        _encoderVisitState(child, eventPool, fingerprint),
-    ];
-
-    snapshot['deferred'] = [
-      for (final e in eventPool.values)
-        {'id': e.id, 'event': e.event, 'data': e.data, 'handled': e.handled},
-    ];
-
-    fingerprint.close();
-    snapshot['fingerprint'] = output.events.first.toString();
 
     return json.encode(snapshot);
   }
 
+  List<BaseState<S, E>> _sortedStates(Machine<S, E> hsm) =>
+      [...hsm._states.values]..sort((a, b) => '${a.id}'.compareTo('${b.id}'));
+
   Map<String, Object?> _encoderVisitState(
     BaseState<S, E> state,
     Map<int, EventData<E>> eventPool,
-    ByteConversionSink fingerprint,
   ) {
-    fingerprint.add(utf8.encode('${state.id}'));
-    fingerprint.add([0x0]);
-    fingerprint.add(utf8.encode('${state.type}'));
-    fingerprint.add([0x0]);
     final map = <String, Object?>{
       'id': state.id,
       if (state.isActive) 'active': true,
     };
 
-    if (state case State<S, E> composite) {
-      final deferredSet = [for (final event in composite.deferEvents) '$event']
-        ..sort();
-      // I'm adding the deferred events set because changing the deferred queue
-      // could cause serious issues with stuck events if an event removed.
-      for (final event in deferredSet) {
-        fingerprint.add(utf8.encode(event));
-        fingerprint.add([0x0]);
-      }
+    if (state is! State<S, E>) return map;
 
-      if (composite.deferredQueue.isNotEmpty) {
-        final deferrals = <int>[];
-        for (var deferral in composite.deferredQueue) {
-          deferrals.add(deferral.id);
-          eventPool[deferral.id] ??= deferral;
-        }
-        map['deferrals'] = deferrals;
+    if (state.deferredQueue.isNotEmpty) {
+      final deferrals = <int>[];
+      for (final deferral in state.deferredQueue) {
+        deferrals.add(deferral.id);
+        eventPool[deferral.id] ??= deferral;
       }
+      map['deferrals'] = deferrals;
+    }
 
-      if (composite._active case BaseState<S, E> active) {
-        map['activeId'] = active.id;
-      }
+    if (state._active case BaseState<S, E> active) {
+      map['activeId'] = active.id;
+    }
 
-      if (composite._history case BaseState<S, E> history) {
-        map['historyId'] = history.id;
-      }
+    if (state._history case BaseState<S, E> history) {
+      map['historyId'] = history.id;
     }
 
     return map;
   }
 
-  Future<String> _calculateFingerprint(Machine<S, E> hsm) async {
+  // Computes a deterministic SHA-1 digest over the machine name, sorted state
+  // IDs and types, and each state's sorted deferred event set, separated by
+  // NUL bytes so structural changes are caught during decode.
+  String _calculateFingerprint(Machine<S, E> hsm) {
     final output = AccumulatorSink<Digest>();
     final fingerprint = sha1.startChunkedConversion(output);
 
-    // Replicate the exact preamble from encode
     fingerprint.add(utf8.encode(hsm.name));
-    fingerprint.add([0x0]);
+    fingerprint.add(const [0x0]);
 
-    // Sort and visit states exactly as encode does
-    final children = [...hsm._states.values]
-      ..sort((a, b) => a.id.toString().compareTo(b.id.toString()));
-
-    for (var child in children) {
+    for (final child in _sortedStates(hsm)) {
       fingerprint.add(utf8.encode('${child.id}'));
-      fingerprint.add([0x0]);
+      fingerprint.add(const [0x0]);
       fingerprint.add(utf8.encode('${child.type}'));
-      fingerprint.add([0x0]);
+      fingerprint.add(const [0x0]);
       if (child case State<S, E> composite) {
         final deferredSet = [
           for (final event in composite.deferEvents) '$event',
         ]..sort();
-        // I'm adding the deferred events set because changing the deferred queue
-        // could cause serious issues with stuck events if an event removed.
+        // Include deferred events because changing deferrals can leave
+        // serialized events stuck in queues.
         for (final event in deferredSet) {
           fingerprint.add(utf8.encode(event));
-          fingerprint.add([0x0]);
+          fingerprint.add(const [0x0]);
         }
       }
     }
 
     fingerprint.close();
-    return output.events.first.toString();
+    return '${output.events.first}';
   }
 
   /// Hydrates [source] into an unstarted [hsm] and starts it running.
@@ -155,18 +131,14 @@ class Serializer<S, E> {
 
     final snapshot = json.decode(source) as Map<String, Object?>;
 
-    // 1. Integrity Check
-    final currentFingerprint = await _calculateFingerprint(hsm);
+    // 1. Verify the blueprint fingerprint synchronously before mutating state
+    // so concurrent decode() or stop() calls cannot interleave across an await.
     if (!ignoreFingerPrint) {
-      if (snapshot['fingerprint'] case String storedFingerprint) {
-        if (storedFingerprint != currentFingerprint) {
-          throw FingerprintException(storedFingerprint, currentFingerprint);
-        }
-      } else {
-        throw FingerprintException(
-          '${snapshot['fingerprint']}',
-          currentFingerprint,
-        );
+      final currentFingerprint = _calculateFingerprint(hsm);
+      final storedFingerprint = snapshot['fingerprint'];
+      if (storedFingerprint is! String ||
+          storedFingerprint != currentFingerprint) {
+        throw FingerprintException('$storedFingerprint', currentFingerprint);
       }
     }
 
