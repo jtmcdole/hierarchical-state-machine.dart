@@ -111,16 +111,3 @@ final class InvalidRootError extends ValidationError {
   /// Thrown when the root state is not a composite or parallel state.
   InvalidRootError() : super('Root must be a State or ParallelState');
 }
-
-/// Thrown when an unknown definition type is encountered.
-final class UnknownDefinitionTypeError<S> extends ValidationError {
-  /// The runtime type of the invalid definition.
-  final Type type;
-
-  /// The identifier of the definition.
-  final S id;
-
-  /// Thrown when an unknown definition type is encountered.
-  UnknownDefinitionTypeError(this.type, this.id)
-    : super('Unknown definition type "$type" for state "$id"');
-}

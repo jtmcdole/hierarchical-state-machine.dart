@@ -1,12 +1,12 @@
 part of '../machine.dart';
 
 /// Base class for all state definitions in a [MachineBlueprint].
-abstract class BasicBlueprint<S, E> {
+sealed class BasicBlueprint<S, E> {
   /// The unique identifier for this state.
   final S id;
 
   /// Creates a new [BasicBlueprint] with the specified [id].
-  BasicBlueprint({required this.id});
+  const BasicBlueprint({required this.id});
 
   /// A compound state that may contain children.
   ///
@@ -16,7 +16,7 @@ abstract class BasicBlueprint<S, E> {
   /// Composite states can have handlers, completion, entry and exit behaviors,
   /// record history, and define an initial state. This is the basis of nearly
   /// all machines.
-  factory BasicBlueprint.composite({
+  const factory BasicBlueprint.composite({
     required S id,
     Map<E, TransitionBlueprint<S, E>>? on,
     Set<E> defer,
@@ -33,7 +33,7 @@ abstract class BasicBlueprint<S, E> {
   /// A parallel state is like a [CompositeBlueprint] except that all direct children
   /// are active at the same time - meaning they each have the ability to handle
   /// events.
-  factory BasicBlueprint.parallel({
+  const factory BasicBlueprint.parallel({
     required S id,
     Map<E, TransitionBlueprint<S, E>>? on,
     List<CompletionBlueprint<S, E>>? completion,
@@ -43,7 +43,7 @@ abstract class BasicBlueprint<S, E> {
   }) = ParallelBlueprint;
 
   /// A pseudostate that chooses a transition based on guards.
-  factory BasicBlueprint.choice({
+  const factory BasicBlueprint.choice({
     required S id,
     required DefaultTransitionBlueprint<S, E> defaultTransition,
     List<TransitionBlueprint<S, E>> options,
@@ -62,16 +62,16 @@ abstract class BasicBlueprint<S, E> {
   /// 3. Have no more targets than there are regions in
   ///    that [ParallelBlueprint].
   /// 4. Target each orthogonal region at most once.
-  factory BasicBlueprint.fork({
+  const factory BasicBlueprint.fork({
     required S id,
     required List<ForkTransitionBlueprint<S, E>> transitions,
   }) = ForkBlueprint;
 
   /// A state representing a final node in a region.
-  factory BasicBlueprint.finish({required S id}) = FinalBlueprint;
+  const factory BasicBlueprint.finish({required S id}) = FinalBlueprint;
 
   /// A state representing a terminate node for the whole machine.
-  factory BasicBlueprint.terminate({required S id}) = TerminateBlueprint;
+  const factory BasicBlueprint.terminate({required S id}) = TerminateBlueprint;
 }
 
 /// Provides convenient type-checking and casting for [BasicBlueprint].
@@ -130,12 +130,18 @@ extension BasicBlueprintHelpers<S, E> on BasicBlueprint<S, E> {
   /// Recursively searches for a state with the given [id] in this blueprint tree.
   BasicBlueprint<S, E>? findState(S id) {
     if (this.id == id) return this;
-    final current = this;
-    if (current is CompositeBlueprint<S, E>) {
-      for (final child in current.children) {
-        final found = child.findState(id);
-        if (found != null) return found;
-      }
+    final children = switch (this) {
+      CompositeBlueprint<S, E>(:final children) => children,
+      ParallelBlueprint<S, E>(:final children) => children,
+      ChoiceBlueprint<S, E>() ||
+      ForkBlueprint<S, E>() ||
+      FinalBlueprint<S, E>() ||
+      TerminateBlueprint<S, E>() => null,
+    };
+    if (children == null) return null;
+    for (final child in children) {
+      final found = child.findState(id);
+      if (found != null) return found;
     }
     return null;
   }
@@ -160,28 +166,42 @@ extension BasicBlueprintHelpers<S, E> on BasicBlueprint<S, E> {
       return transform(this);
     }
 
-    final current = this;
-    if (current is CompositeBlueprint<S, E>) {
-      final children = current.children;
-      for (var i = 0; i < children.length; i++) {
-        final child = children[i];
-        final updated = child.replaceState(id, transform);
-        if (!identical(updated, child)) {
-          final newChildren = [...children];
-          newChildren[i] = updated;
-          return switch (current) {
-            ParallelBlueprint<S, E> parallel => parallel.copyWith(
-              children: newChildren,
-            ),
-            CompositeBlueprint<S, E> composite => composite.copyWith(
-              children: newChildren,
-            ),
-          };
+    switch (this) {
+      case final CompositeBlueprint<S, E> composite:
+        if (_replaceInChildren(composite.children, id, transform)
+            case final updated?) {
+          return composite.copyWith(children: updated);
         }
-      }
+      case final ParallelBlueprint<S, E> parallel:
+        if (_replaceInChildren(parallel.children, id, transform)
+            case final updated?) {
+          return parallel.copyWith(children: updated);
+        }
+      case ChoiceBlueprint<S, E>() ||
+          ForkBlueprint<S, E>() ||
+          FinalBlueprint<S, E>() ||
+          TerminateBlueprint<S, E>():
+        break;
     }
 
     return this;
+  }
+
+  List<BasicBlueprint<S, E>>? _replaceInChildren(
+    List<BasicBlueprint<S, E>> children,
+    S id,
+    BasicBlueprint<S, E> Function(BasicBlueprint<S, E> found) transform,
+  ) {
+    for (var i = 0; i < children.length; i++) {
+      final child = children[i];
+      final updated = child.replaceState(id, transform);
+      if (!identical(updated, child)) {
+        final newChildren = [...children];
+        newChildren[i] = updated;
+        return newChildren;
+      }
+    }
+    return null;
   }
 }
 
@@ -193,7 +213,7 @@ extension BasicBlueprintHelpers<S, E> on BasicBlueprint<S, E> {
 /// Composite states can have handlers, completion, entry and exit behaviors,
 /// record history, and define an initial state. This is the basis of nearly
 /// all machines.
-class CompositeBlueprint<S, E> extends BasicBlueprint<S, E> {
+final class CompositeBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// The map of event handlers for this state.
   final Map<E, TransitionBlueprint<S, E>>? on;
 
@@ -231,7 +251,7 @@ class CompositeBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// Composite states can have handlers, completion, entry and exit behaviors,
   /// record history, and define an initial state. This is the basis of nearly
   /// all machines.
-  CompositeBlueprint({
+  const CompositeBlueprint({
     required super.id,
     this.on,
     this.defer = const {},
@@ -249,24 +269,39 @@ class CompositeBlueprint<S, E> extends BasicBlueprint<S, E> {
 /// A parallel state is like a [CompositeBlueprint] except that all direct children
 /// are active at the same time - meaning they each have the ability to handle
 /// events.
-class ParallelBlueprint<S, E> extends CompositeBlueprint<S, E> {
+final class ParallelBlueprint<S, E> extends BasicBlueprint<S, E> {
+  /// The map of event handlers for this state.
+  final Map<E, TransitionBlueprint<S, E>>? on;
+
+  /// Completion handlers evaluated when all orthogonal regions have completed.
+  final List<CompletionBlueprint<S, E>>? completion;
+
+  /// The effect behavior executed when this state is entered.
+  final StateFunction? entry;
+
+  /// The effect behavior executed when this state is exited.
+  final StateFunction? exit;
+
+  /// The list of direct orthogonal regions of this state.
+  final List<BasicBlueprint<S, E>> children;
+
   /// Creates a new [ParallelBlueprint] with the specified configuration.
   ///
   /// A parallel state is like a [CompositeBlueprint] except that all direct children
   /// are active at the same time - meaning they each have the ability to handle
   /// events.
-  ParallelBlueprint({
+  const ParallelBlueprint({
     required super.id,
-    super.children = const [],
-    super.entry,
-    super.exit,
-    super.on,
-    super.completion,
+    this.children = const [],
+    this.entry,
+    this.exit,
+    this.on,
+    this.completion,
   });
 }
 
 /// A pseudostate that chooses a transition based on guards.
-class ChoiceBlueprint<S, E> extends BasicBlueprint<S, E> {
+final class ChoiceBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// The transition to take if none of the [options] guards evaluate to true.
   final DefaultTransitionBlueprint<S, E> defaultTransition;
 
@@ -274,7 +309,7 @@ class ChoiceBlueprint<S, E> extends BasicBlueprint<S, E> {
   final List<TransitionBlueprint<S, E>> options;
 
   /// Creates a new [ChoiceBlueprint] with the specified default and options.
-  ChoiceBlueprint({
+  const ChoiceBlueprint({
     required super.id,
     required this.defaultTransition,
     this.options = const [],
@@ -294,7 +329,7 @@ class ChoiceBlueprint<S, E> extends BasicBlueprint<S, E> {
 /// 3. Have no more targets than there are regions in
 ///    that [ParallelBlueprint].
 /// 4. Target each orthogonal region at most once.
-class ForkBlueprint<S, E> extends BasicBlueprint<S, E> {
+final class ForkBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// The list of transitions to take simultaneously.
   final List<ForkTransitionBlueprint<S, E>> transitions;
 
@@ -311,19 +346,19 @@ class ForkBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// 3. Have no more targets than there are regions in
   ///    that [ParallelBlueprint].
   /// 4. Target each orthogonal region at most once.
-  ForkBlueprint({required super.id, required this.transitions});
+  const ForkBlueprint({required super.id, required this.transitions});
 }
 
 /// A state representing a final node in a region.
-class FinalBlueprint<S, E> extends BasicBlueprint<S, E> {
+final class FinalBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// Creates a new [FinalBlueprint] with the specified [id].
-  FinalBlueprint({required super.id});
+  const FinalBlueprint({required super.id});
 }
 
 /// A state representing a terminate node for the whole machine.
-class TerminateBlueprint<S, E> extends BasicBlueprint<S, E> {
+final class TerminateBlueprint<S, E> extends BasicBlueprint<S, E> {
   /// Creates a new [TerminateBlueprint] with the specified [id].
-  TerminateBlueprint({required super.id});
+  const TerminateBlueprint({required super.id});
 }
 
 /// Extension to provide [copyWith] for [CompositeBlueprint].

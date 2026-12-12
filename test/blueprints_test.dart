@@ -47,10 +47,11 @@ void main() {
 
     test('isComposite and asComposite', () {
       expect(composite.isComposite, isTrue);
-      expect(parallel.isComposite, isTrue); // Parallel inherits Composite
+      expect(parallel.isComposite, isFalse);
       expect(choice.isComposite, isFalse);
 
       expect(composite.asComposite.id, _BlueprintStates.sub);
+      expect(() => parallel.asComposite, throwsA(isA<TypeError>()));
     });
 
     test('isParallel and asParallel', () {
@@ -255,7 +256,7 @@ void main() {
     });
 
     group('ParallelBlueprint.copyWith', () {
-      test('should copy fields', () {
+      test('should copy fields and preserve ParallelBlueprint type', () {
         final original = ParallelBlueprint<String, String>(
           id: 'p1',
           children: [.composite(id: 'c1')],
@@ -263,6 +264,9 @@ void main() {
 
         final copied = original.copyWith(id: 'p2');
 
+        expect(copied, isA<ParallelBlueprint<String, String>>());
+        expect(copied.isParallel, isTrue);
+        expect(copied.isComposite, isFalse);
         expect(copied.id, equals('p2'));
         expect(copied.children.length, equals(1));
         expect(copied.children.first.id, equals('c1'));
@@ -427,6 +431,20 @@ void main() {
         expect(complexBlueprint.findState('choice1')?.id, equals('choice1'));
         expect(complexBlueprint.findState('r2')?.id, equals('r2'));
         expect(complexBlueprint.findState('missing'), isNull);
+      });
+
+      test('findState searches children of a ParallelBlueprint directly', () {
+        final parallel = ParallelBlueprint<String, String>(
+          id: 'p1',
+          children: [
+            .composite(id: 'r1'),
+            .composite(id: 'r2'),
+          ],
+        );
+
+        expect(parallel.findState('p1'), same(parallel));
+        expect(parallel.findState('r2')?.id, equals('r2'));
+        expect(parallel.findState('missing'), isNull);
       });
     });
 

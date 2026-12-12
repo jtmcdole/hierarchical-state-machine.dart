@@ -17,12 +17,11 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
 
   /// The state path from root to this state.
   @override
-  final List<BaseState<S, E>> path = <BaseState<S, E>>[];
+  late final List<BaseState<S, E>> path;
 
   /// Creates a new [BaseState] with the specified identity and hierarchy.
   BaseState(this.id, this.hsm, {this.parent}) {
-    path.addAll(parent?.path ?? []);
-    path.add(this);
+    path = List.unmodifiable([...?parent?.path, this]);
   }
 
   /// Returns true if we are a descendant of [ancestor].

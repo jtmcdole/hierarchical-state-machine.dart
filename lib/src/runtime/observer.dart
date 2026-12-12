@@ -42,9 +42,6 @@ abstract class MachineObserver<S, E> {
   /// Called when an event is deferred by a state.
   void onEventDeferred(HsmState<S, E> state, E event, Object? data) {}
 
-  /// Called when a deferred event is dropped.
-  void onEventDropped(HsmState<S, E> state, E event, Object? data) {}
-
   /// Called when an error occurs during event processing.
   void onEventError(
     Machine<S, E> machine,
@@ -82,7 +79,7 @@ final class NoOpObserver<S, E> extends MachineObserver<S, E> {
 }
 
 /// A default observer that prints machine activity to the console.
-class PrintObserver<S, E> extends MachineObserver<S, E> {
+final class PrintObserver<S, E> extends MachineObserver<S, E> {
   /// An optional function to format the output strings.
   final String Function(String) formatter;
 
@@ -127,10 +124,6 @@ class PrintObserver<S, E> extends MachineObserver<S, E> {
   @override
   void onEventDeferred(HsmState<S, E> state, E event, Object? data) =>
       _log('$state: deferring event $event');
-
-  @override
-  void onEventDropped(HsmState<S, E> state, E event, Object? data) =>
-      _log('$state: dropping deferral $event');
 
   @override
   void onEventError(

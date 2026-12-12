@@ -64,7 +64,6 @@ export 'src/machine.dart'
         ForkValidationError,
         TransitionError,
         InvalidRootError,
-        UnknownDefinitionTypeError,
         // Serialization
         Serializer,
         FingerprintException;

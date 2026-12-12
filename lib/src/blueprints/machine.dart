@@ -1,7 +1,7 @@
 part of '../machine.dart';
 
 /// The root entry point for a state machine definition.
-class MachineBlueprint<S, E> {
+final class MachineBlueprint<S, E> {
   /// The optional name of the state machine.
   final String? name;
 
@@ -9,7 +9,7 @@ class MachineBlueprint<S, E> {
   final BasicBlueprint<S, E> root;
 
   /// Creates a new [MachineBlueprint] with the specified name and root state.
-  MachineBlueprint({this.name, required this.root});
+  const MachineBlueprint({this.name, required this.root});
 
   /// Compiles the blueprint into a runnable [Machine].
   ///
@@ -89,7 +89,8 @@ class MachineBlueprint<S, E> {
           // Each direct child of a parallel state is an orthogonal region and
           // must be a composite or nested parallel state, not a pseudo-state
           // or final state.
-          if (childDef is! CompositeBlueprint<S, E>) {
+          if (childDef is! CompositeBlueprint<S, E> &&
+              childDef is! ParallelBlueprint<S, E>) {
             errors.add(InvalidRegionError(childDef.id, def.id));
             continue;
           }
@@ -124,10 +125,6 @@ class MachineBlueprint<S, E> {
         // children will be filled in resolve.
         state = ForkState<S, E>(def.id, hsm, parent: parent, children: []);
         _recordState(state, statesMap, errors);
-      default:
-        errors.add(UnknownDefinitionTypeError(def.runtimeType, def.id));
-        state = State<S, E>(def.id, hsm);
-        _recordState(state, statesMap, errors);
     }
     return state;
   }
@@ -141,6 +138,11 @@ class MachineBlueprint<S, E> {
     switch ((def, state)) {
       case (final CompositeBlueprint<S, E> composite, final State<S, E> s):
         _resolveComposite(composite, s, statesMap, errors);
+      case (
+        final ParallelBlueprint<S, E> parallel,
+        final ParallelState<S, E> s,
+      ):
+        _resolveParallel(parallel, s, statesMap, errors);
       case (final ForkBlueprint<S, E> fork, final ForkState<S, E> s):
         _resolveFork(fork, s, statesMap, errors);
       case (final ChoiceBlueprint<S, E> choice, final ChoiceState<S, E> s):
@@ -375,56 +377,85 @@ class MachineBlueprint<S, E> {
       }
     }
 
-    // Expand TransitionBlueprint.any branches in declaration order and resolve
-    // each event handler's target, LCA, and orthogonal boundary rules.
-    if (def.on case final on?) {
-      for (final MapEntry(key: event, value: transDef) in on.entries) {
-        for (final subDef in transDef.transitions) {
-          _resolveTransitionDefinition(
-            subDef,
-            statesMap,
-            errors,
-            def,
-            event,
-            state,
-          );
-        }
-      }
-    }
+    _resolveTransitions(def.id, state, def.on, statesMap, errors);
+    _resolveCompletions(def.id, state, def.completion, statesMap, errors);
 
-    // Map completion handlers
-    if (def.completion case final completions?) {
-      for (final compDef in completions) {
-        final targetId = compDef.target;
-        final target = targetId != null ? statesMap[targetId] : null;
-        if (targetId != null && target == null) {
-          errors.add(MissingStateError(targetId, def.id, 'completion handler'));
-        }
-        state.addCompletionHandler(
-          target: target,
-          guard: compDef.guard,
-          action: compDef.action,
-          kind: compDef.kind,
-          history: compDef.history,
-        );
-        if (target != null) {
-          final lca = _resolveLca(state, target, compDef.kind);
-          state.completionHandlers.last.lca = lca;
-          _validateParallelHistory(
-            state,
-            target,
-            compDef.history,
-            errors,
-            prefix: 'completion',
-          );
-          _validateOrthogonalTransition(state, target, lca, errors);
-        }
-      }
-    }
-
-    // Recurse
     for (final childDef in def.children) {
       _resolveHierarchy(childDef, statesMap, errors);
+    }
+  }
+
+  void _resolveParallel(
+    ParallelBlueprint<S, E> def,
+    ParallelState<S, E> state,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors,
+  ) {
+    _resolveTransitions(def.id, state, def.on, statesMap, errors);
+    _resolveCompletions(def.id, state, def.completion, statesMap, errors);
+
+    for (final childDef in def.children) {
+      _resolveHierarchy(childDef, statesMap, errors);
+    }
+  }
+
+  void _resolveTransitions(
+    S stateId,
+    State<S, E> state,
+    Map<E, TransitionBlueprint<S, E>>? on,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors,
+  ) {
+    if (on == null) return;
+    // Expand TransitionBlueprint.any branches in declaration order and resolve
+    // each event handler's target, LCA, and orthogonal boundary rules.
+    for (final MapEntry(key: event, value: transDef) in on.entries) {
+      for (final subDef in transDef.transitions) {
+        _resolveTransitionDefinition(
+          subDef,
+          statesMap,
+          errors,
+          stateId,
+          event,
+          state,
+        );
+      }
+    }
+  }
+
+  void _resolveCompletions(
+    S stateId,
+    State<S, E> state,
+    List<CompletionBlueprint<S, E>>? completions,
+    Map<S, BaseState<S, E>> statesMap,
+    List<ValidationError> errors,
+  ) {
+    if (completions == null) return;
+    for (final compDef in completions) {
+      final targetId = compDef.target;
+      final target = targetId != null ? statesMap[targetId] : null;
+      if (targetId != null && target == null) {
+        errors.add(MissingStateError(targetId, stateId, 'completion handler'));
+      }
+      state.addCompletionHandler(
+        target: target,
+        guard: compDef.guard,
+        action: compDef.action,
+        kind: compDef.kind,
+        history: compDef.history,
+      );
+      if (target != null) {
+        final lca = _resolveLca(state, target, compDef.kind);
+        state.completionHandlers.last.lca = lca;
+        _validateParallelHistory(
+          state,
+          target,
+          compDef.history,
+          errors,
+          prefix: 'completion',
+        );
+        _validateOrthogonalTransition(state, target, lca, errors);
+      }
     }
   }
 
@@ -432,14 +463,16 @@ class MachineBlueprint<S, E> {
     TransitionBlueprint<S, E> transDef,
     Map<S, BaseState<S, E>> statesMap,
     List<ValidationError> errors,
-    CompositeBlueprint<S, E> def,
+    S stateId,
     E event,
     State<S, E> state,
   ) {
     final targetId = transDef.target;
     final target = targetId != null ? statesMap[targetId] : null;
     if (targetId != null && target == null) {
-      errors.add(MissingStateError(targetId, def.id, 'event handler "$event"'));
+      errors.add(
+        MissingStateError(targetId, stateId, 'event handler "$event"'),
+      );
     }
 
     final lca = target != null
