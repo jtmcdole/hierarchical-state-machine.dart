@@ -786,6 +786,416 @@ void main() {
         expect(containerExited, isFalse);
       });
     });
+
+    test(
+      'Terminate 003: transition into nested TerminateState enters enclosing '
+      'composite before terminating',
+      () async {
+        final log = <String>[];
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'wait',
+            children: [
+              .composite(
+                id: 'wait',
+                on: {
+                  'Start': .to(
+                    target: 'term',
+                    action: (_, _) => log.add('T2(effect)'),
+                  ),
+                },
+              ),
+              .composite(
+                id: 'S1',
+                entry: () => log.add('S1(entry)'),
+                children: [.terminate(id: 'term')],
+              ),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile(
+          onTerminated: () => log.add('terminated'),
+        );
+        expect(errors, isEmpty);
+        machine!.start();
+
+        expect(await machine.handle('Start'), isTrue);
+        expect(machine.isRunning, isFalse);
+        expect(log, ['T2(effect)', 'S1(entry)', 'terminated']);
+      },
+    );
+
+    test(
+      'Junction 006: event-data guard and [else] fallback across initial and '
+      'completion junctions',
+      () async {
+        MachineBlueprint<String, String> buildBlueprint(List<String> log) =>
+            MachineBlueprint<String, String>(
+              root: .composite(
+                id: 'root',
+                initial: 'wait',
+                children: [
+                  .composite(
+                    id: 'wait',
+                    on: {'Data': .to(target: 'S1')},
+                  ),
+                  .composite(
+                    id: 'S1',
+                    initial: 'J1',
+                    initialAction: () => log.add('T1.1(effect)'),
+                    completion: [
+                      .to(target: 'end', action: () => log.add('T3(testEnd)')),
+                    ],
+                    children: [
+                      .junction(
+                        id: 'J1',
+                        transitions: [
+                          .to(
+                            target: 'S1.3',
+                            guard: (_, data) => data == true,
+                            action: (_, _) => log.add('T1.3(effect)'),
+                          ),
+                        ],
+                        defaultTransition: .to(
+                          target: 'S1.2',
+                          action: (_, _) => log.add('T1.2(effect)'),
+                        ),
+                      ),
+                      .composite(id: 'S1.2'),
+                      .composite(
+                        id: 'S1.3',
+                        completion: [.to(target: 'J2')],
+                      ),
+                      .junction(
+                        id: 'J2',
+                        transitions: [
+                          .to(
+                            target: 'S1.2',
+                            guard: (_, _) => false,
+                            action: (_, _) => log.add('T1.6(effect)'),
+                          ),
+                        ],
+                        defaultTransition: .to(
+                          target: 'S1.final',
+                          action: (_, _) => log.add('T1.7(effect)'),
+                        ),
+                      ),
+                      .finish(id: 'S1.final'),
+                    ],
+                  ),
+                  .finish(id: 'end'),
+                ],
+              ),
+            );
+
+        // Data(true) takes guarded T1.3, then S1.3 completes through [else]
+        // T1.7 and halts the machine.
+        final logTrue = <String>[];
+        final (mTrue, eTrue) = buildBlueprint(logTrue).compile();
+        expect(eTrue, isEmpty);
+        mTrue!.start();
+        expect(await mTrue.handle('Data', true), isTrue);
+        expect(mTrue.isRunning, isFalse);
+        expect(logTrue, [
+          'T1.1(effect)',
+          'T1.3(effect)',
+          'T1.7(effect)',
+          'T3(testEnd)',
+        ]);
+
+        // Data(false) falls back to [else] T1.2 -> S1.2.
+        final logFalse = <String>[];
+        final (mFalse, eFalse) = buildBlueprint(logFalse).compile();
+        expect(eFalse, isEmpty);
+        mFalse!.start();
+        expect(await mFalse.handle('Data', false), isTrue);
+        expect(mFalse.isRunning, isTrue);
+        expect(mFalse.getState('S1.2')!.isActive, isTrue);
+        expect(logFalse, ['T1.1(effect)', 'T1.2(effect)']);
+      },
+    );
+
+    test(
+      'Transition 023: static lookahead disables unguarded-else dead-end '
+      'completion and event junctions across fork into parallel state',
+      () async {
+        final log = <String>[];
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'wait',
+            children: [
+              .composite(
+                id: 'wait',
+                on: {'Start': .to(target: 'S1')},
+              ),
+              .composite(
+                id: 'S1',
+                entry: () => log.add('S1(entry)'),
+                exit: () => log.add('S1(exit)'),
+                initial: 'S1.1',
+                children: [
+                  .composite(
+                    id: 'S1.1',
+                    entry: () => log.add('S1.1(entry)'),
+                    exit: () => log.add('S1.1(exit)'),
+                    completion: [.to(target: 'J_s1')],
+                    on: {
+                      'Continue': .to(
+                        target: 'F_s2',
+                        action: (_, _) => log.add('T1.3(effect)'),
+                      ),
+                    },
+                  ),
+                  .junction(
+                    id: 'J_s1',
+                    transitions: [.to(target: 'end', guard: (_, _) => false)],
+                  ),
+                ],
+              ),
+              .fork(
+                id: 'F_s2',
+                transitions: [
+                  .to(target: 'S2.1'),
+                  .to(target: 'S2.3'),
+                ],
+              ),
+              .parallel(
+                id: 'S2',
+                entry: () => log.add('S2(entry)'),
+                exit: () => log.add('S2(exit)'),
+                children: [
+                  .composite(
+                    id: 'R1',
+                    initial: 'S2.1',
+                    children: [
+                      .composite(
+                        id: 'S2.1',
+                        entry: () => log.add('S2.1(entry)'),
+                        on: {
+                          'IntegerData': .to(
+                            target: 'J_s2',
+                            action: (_, d) => log.add('T2.1(effect)[in=$d]'),
+                          ),
+                        },
+                      ),
+                      .composite(
+                        id: 'S2.2',
+                        entry: () => log.add('S2.2(entry)'),
+                      ),
+                      .junction(
+                        id: 'J_s2',
+                        transitions: [
+                          .to(
+                            target: 'end',
+                            guard: (_, d) => d == 5,
+                            action: (_, d) => log.add('T2.2(effect)[in=$d]'),
+                          ),
+                          .to(
+                            target: 'S2.2',
+                            guard: (_, d) => d == 10,
+                            action: (_, d) => log.add('T2.3(effect)[in=$d]'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'R2',
+                    initial: 'S2.3',
+                    children: [
+                      .composite(
+                        id: 'S2.3',
+                        entry: () => log.add('S2.3(entry)'),
+                        completion: [.to(target: 'R2.final')],
+                      ),
+                      .finish(id: 'R2.final'),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(
+                id: 'end',
+                completion: [
+                  .to(
+                    target: 'root_final',
+                    action: () => log.add('T6(testEnd)'),
+                  ),
+                ],
+              ),
+              .finish(id: 'root_final'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        // Start enters S1 -> S1.1; completion T1.2 -> J_s1 is disabled by
+        // guard [false], so S1.1 remains active.
+        expect(await machine.handle('Start'), isTrue);
+        expect(machine.getState('S1.1')!.isActive, isTrue);
+
+        // Continue forks into S2[S2.1, S2.3]; S2.3 completes immediately into
+        // R2.final.
+        expect(await machine.handle('Continue'), isTrue);
+        expect(machine.getState('S2')!.isActive, isTrue);
+        expect(machine.getState('S2.1')!.isActive, isTrue);
+        expect(machine.getState('R2.final')!.isActive, isTrue);
+
+        // IntegerData(20) fails both junction guards with no [else]: transition
+        // is disabled before exit/action, leaving S2 and S2.1 active.
+        final traceBefore20 = List<String>.of(log);
+        expect(await machine.handle('IntegerData', 20), isFalse);
+        expect(machine.getState('S2')!.isActive, isTrue);
+        expect(machine.getState('S2.1')!.isActive, isTrue);
+        expect(log, traceBefore20);
+
+        // IntegerData(5) passes T2.2, exits S2 atomically before compound
+        // actions, enters end, and halts the machine.
+        expect(await machine.handle('IntegerData', 5), isTrue);
+        expect(machine.isRunning, isFalse);
+        expect(log, [
+          'S1(entry)',
+          'S1.1(entry)',
+          'S1.1(exit)',
+          'S1(exit)',
+          'T1.3(effect)',
+          'S2(entry)',
+          'S2.1(entry)',
+          'S2.3(entry)',
+          'S2(exit)',
+          'T2.1(effect)[in=5]',
+          'T2.2(effect)[in=5]',
+          'T6(testEnd)',
+        ]);
+      },
+    );
+
+    test(
+      'History 001-C: deep history targeting one orthogonal region restores '
+      'only that region while sibling region takes default initial entry',
+      () async {
+        final log = <String>[];
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'wait',
+            children: [
+              .composite(
+                id: 'wait',
+                on: {'Start': .to(target: 'S1')},
+              ),
+              .parallel(
+                id: 'S1',
+                entry: () => log.add('S1(entry)'),
+                exit: () => log.add('S1(exit)'),
+                on: {'AnotherSignal': .to(target: 'S2')},
+                completion: [
+                  .to(
+                    target: 'root_final',
+                    action: () => log.add('T5(testEnd)'),
+                  ),
+                ],
+                children: [
+                  .composite(
+                    id: 'R1',
+                    initial: 'S1.1',
+                    children: [
+                      .composite(
+                        id: 'S1.1',
+                        exit: () => log.add('S1.1(exit)'),
+                        completion: [.to(target: 'S1.2')],
+                      ),
+                      .composite(
+                        id: 'S1.2',
+                        entry: () => log.add('S1.2(entry)'),
+                        on: {'Continue': .to(target: 'R1_final')},
+                      ),
+                      .finish(id: 'R1_final'),
+                    ],
+                  ),
+                  .composite(
+                    id: 'R2',
+                    initial: 'S2.1',
+                    children: [
+                      .composite(
+                        id: 'S2.1',
+                        completion: [.to(target: 'S2.2')],
+                      ),
+                      .composite(
+                        id: 'S2.2',
+                        entry: () => log.add('S2.2(entry)'),
+                        initial: 'S2.2.1',
+                        completion: [.to(target: 'R2_final')],
+                        children: [
+                          .composite(
+                            id: 'S2.2.1',
+                            exit: () => log.add('S2.2.1(exit)'),
+                            completion: [.to(target: 'S2.2.2')],
+                          ),
+                          .composite(
+                            id: 'S2.2.2',
+                            entry: () => log.add('S2.2.2(entry)'),
+                            on: {'Continue': .to(target: 'S2.2_final')},
+                          ),
+                          .finish(id: 'S2.2_final'),
+                        ],
+                      ),
+                      .finish(id: 'R2_final'),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(
+                id: 'S2',
+                completion: [.to(target: 'R2', history: .deep)],
+              ),
+              .finish(id: 'root_final'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        // Start enters S1 and settles in S1[S1.2, S2.2[S2.2.2]].
+        expect(await machine.handle('Start'), isTrue);
+        expect(machine.getState('S1.2')!.isActive, isTrue);
+        expect(machine.getState('S2.2.2')!.isActive, isTrue);
+
+        // AnotherSignal exits S1 to S2, whose completion re-enters R2 with deep
+        // history (restoring S2.2 -> S2.2.2 directly without S2.1/S2.2.1) while
+        // R1 takes default entry S1.1 -> S1.2.
+        expect(await machine.handle('AnotherSignal'), isTrue);
+        expect(machine.getState('S1.2')!.isActive, isTrue);
+        expect(machine.getState('S2.2.2')!.isActive, isTrue);
+
+        // Continue completes both regions and fires S1's completion T5.
+        expect(await machine.handle('Continue'), isTrue);
+        expect(machine.isRunning, isFalse);
+        expect(log, [
+          'S1(entry)',
+          'S1.1(exit)',
+          'S1.2(entry)',
+          'S2.2(entry)',
+          'S2.2.1(exit)',
+          'S2.2.2(entry)',
+          'S1(exit)',
+          'S1(entry)',
+          'S2.2(entry)',
+          'S2.2.2(entry)',
+          'S1.1(exit)',
+          'S1.2(entry)',
+          'S1(exit)',
+          'T5(testEnd)',
+        ]);
+      },
+    );
   });
 }
 
