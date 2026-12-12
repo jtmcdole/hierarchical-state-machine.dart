@@ -216,43 +216,77 @@ base class State<S, E> extends BaseState<S, E> {
     return (.unhandled, null);
   }
 
-  bool _dispatchHandlers(
+  // Phase 1 (read-only) transition selection for orthogonal 2-phase dispatch.
+  // Evaluates active descendant first, then own handlers, then own deferrals,
+  // without mutating deferredQueue, isActive, or notifying observers.
+  _SelectionResult<S, E> _selectTransitions(EventData<E> eventData) {
+    if (active?._selectTransitions(eventData) case final result?
+        when result is! _UnhandledSelection<S, E>) {
+      return result;
+    }
+    if (!hsm.isRunning) return const _UnhandledSelection();
+    return _selectOwnTransition(eventData);
+  }
+
+  _SelectionResult<S, E> _selectOwnTransition(EventData<E> eventData) {
+    if (handlers[eventData.event] case final eventHandlers?) {
+      final handler = _findMatchingHandler(eventHandlers, eventData);
+      if (handler != null) {
+        return _TransitionSelection([_SelectedTransition(this, handler)]);
+      }
+      if (!hsm.isRunning) return const _UnhandledSelection();
+    }
+
+    if (deferEvents.contains(eventData.event)) {
+      return _DeferredSelection([this]);
+    }
+    return const _UnhandledSelection();
+  }
+
+  EventHandler<S, E>? _findMatchingHandler(
     List<EventHandler<S, E>> eventHandlers,
     EventData<E> eventData,
   ) {
     for (final handler in eventHandlers) {
-      // 1. Evaluate the guard condition (if one exists).
       final guardPassed =
           handler.guard?.call(eventData.event, eventData.data) ?? true;
       // Abort if the guard stopped or terminated the machine.
-      if (!hsm.isRunning) return false;
-      if (!guardPassed) {
-        continue;
-      }
-
-      eventData.handled = true;
-      hsm._notifyEventHandled(this, eventData.event, eventData.data);
-
-      // 2. Internal transition (target == null) runs action without exiting.
-      final target = handler.target;
-      if (target == null) {
-        hsm._notifyInternalTransition(this, eventData.event, eventData.data);
-        handler.action?.call(eventData.event, eventData.data);
-        return true;
-      }
-
-      _transition(
-        target,
-        kind: handler.kind,
-        eventData: eventData,
-        action: handler.action,
-        history: handler.history,
-        lca: handler.lca,
-      );
-
-      return true;
+      if (!hsm.isRunning) return null;
+      if (guardPassed) return handler;
     }
-    return false;
+    return null;
+  }
+
+  bool _dispatchHandlers(
+    List<EventHandler<S, E>> eventHandlers,
+    EventData<E> eventData,
+  ) {
+    final handler = _findMatchingHandler(eventHandlers, eventData);
+    if (handler == null) return false;
+    _fireHandler(handler, eventData);
+    return true;
+  }
+
+  void _fireHandler(EventHandler<S, E> handler, EventData<E> eventData) {
+    eventData.handled = true;
+    hsm._notifyEventHandled(this, eventData.event, eventData.data);
+
+    // Internal transition (target == null) runs action without exiting.
+    final target = handler.target;
+    if (target == null) {
+      hsm._notifyInternalTransition(this, eventData.event, eventData.data);
+      handler.action?.call(eventData.event, eventData.data);
+      return;
+    }
+
+    _transition(
+      target,
+      kind: handler.kind,
+      eventData: eventData,
+      action: handler.action,
+      history: handler.history,
+      lca: handler.lca,
+    );
   }
 
   /// Performs the exit logic for this state and any active child.
@@ -277,6 +311,10 @@ base class State<S, E> extends BaseState<S, E> {
       _exiting = false;
     }
 
+    _collectReleasedDeferrals(released);
+  }
+
+  void _collectReleasedDeferrals(Set<EventData<E>>? released) {
     // Collect deferred events for FIFO replay once the full exit pass below
     // the LCA finishes. Skip collection if onExit stopped the machine.
     if (hsm.isRunning && released != null && deferredQueue.isNotEmpty) {
@@ -386,4 +424,31 @@ base class State<S, E> extends BaseState<S, E> {
   void _handleInitialAction(E? event, Object? data) {
     onInitialState?.call();
   }
+}
+
+final class _SelectedTransition<S, E> {
+  final State<S, E> source;
+  final EventHandler<S, E> handler;
+
+  const _SelectedTransition(this.source, this.handler);
+}
+
+sealed class _SelectionResult<S, E> {
+  const _SelectionResult();
+}
+
+final class _UnhandledSelection<S, E> extends _SelectionResult<S, E> {
+  const _UnhandledSelection();
+}
+
+final class _TransitionSelection<S, E> extends _SelectionResult<S, E> {
+  final List<_SelectedTransition<S, E>> transitions;
+
+  const _TransitionSelection(this.transitions);
+}
+
+final class _DeferredSelection<S, E> extends _SelectionResult<S, E> {
+  final List<State<S, E>> deferringStates;
+
+  const _DeferredSelection(this.deferringStates);
 }
