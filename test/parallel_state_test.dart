@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
 import 'package:hierarchical_state_machine/hierarchical_state_machine.dart';
 import 'package:hierarchical_state_machine/plant_uml.dart';
 import 'package:test/test.dart';
@@ -2049,7 +2052,291 @@ void main() {
             expect(machine.getState('p2')!.isActive, isFalse);
           }
         });
+
+        test(
+          'local downward transition into an emptied nested ParallelState '
+          're-enters inactive sibling regions without re-entering active ones',
+          () async {
+            for (final viaJunction in [false, true]) {
+              final log = <String>[];
+              final bp = MachineBlueprint<String, String>(
+                root: .composite(
+                  id: 'root',
+                  initial: 'outerP',
+                  children: [
+                    .parallel(
+                      id: 'outerP',
+                      children: [
+                        .parallel(
+                          id: 'innerP',
+                          on: {
+                            'reopen_r1': .to(
+                              target: viaJunction ? 'j_reopen' : 'r1',
+                              kind: .local,
+                            ),
+                          },
+                          children: [
+                            .composite(
+                              id: 'r1',
+                              initial: 'r1a',
+                              entry: () => log.add('enter:r1'),
+                              exit: () => log.add('exit:r1'),
+                              children: [
+                                .composite(
+                                  id: 'r1a',
+                                  entry: () => log.add('enter:r1a'),
+                                  on: {
+                                    'up_outer': .to(
+                                      target: 'outerP',
+                                      kind: .local,
+                                    ),
+                                  },
+                                ),
+                                if (viaJunction)
+                                  .junction(
+                                    id: 'j_reopen',
+                                    transitions: [.to(target: 'r1')],
+                                  ),
+                              ],
+                            ),
+                            .composite(
+                              id: 'r2',
+                              initial: 'r2a',
+                              entry: () => log.add('enter:r2'),
+                              exit: () => log.add('exit:r2'),
+                              children: [
+                                .composite(
+                                  id: 'r2a',
+                                  entry: () => log.add('enter:r2a'),
+                                  on: {'ping_r2': .to(target: 'r2b')},
+                                ),
+                                .composite(id: 'r2b'),
+                              ],
+                            ),
+                          ],
+                        ),
+                        .composite(id: 'outerR2'),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+
+              final (machine, errors) = bp.compile();
+              expect(errors, isEmpty);
+              machine!.start();
+
+              // Upward .local to outerP empties innerP's regions while keeping
+              // innerP active.
+              expect(await machine.handle('up_outer'), isTrue);
+              expect(machine.getState('innerP')!.isActive, isTrue);
+              expect(machine.getState('r1')!.isActive, isFalse);
+              expect(machine.getState('r2')!.isActive, isFalse);
+
+              // Reopening innerP locally to r1 must also re-enter inactive r2.
+              log.clear();
+              expect(await machine.handle('reopen_r1'), isTrue);
+              expect(machine.getState('r1a')!.isActive, isTrue);
+              expect(machine.getState('r2a')!.isActive, isTrue);
+              expect(log, ['enter:r1', 'enter:r1a', 'enter:r2', 'enter:r2a']);
+
+              // r2 must handle events normally after re-entry.
+              expect(await machine.handle('ping_r2'), isTrue);
+              expect(machine.getState('r2b')!.isActive, isTrue);
+
+              // Reopening r1 again while r2 is active must NOT re-enter r2.
+              log.clear();
+              expect(await machine.handle('reopen_r1'), isTrue);
+              expect(machine.getState('r1a')!.isActive, isTrue);
+              expect(machine.getState('r2b')!.isActive, isTrue);
+              expect(log, ['exit:r1', 'enter:r1', 'enter:r1a']);
+            }
+          },
+        );
+
+        test('earlier intra-region transition blocks later region escaping via '
+            'target initial junction chain', () async {
+          final bp = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'P',
+              children: [
+                .parallel(
+                  id: 'P',
+                  children: [
+                    .composite(
+                      id: 'R1',
+                      initial: 'r1a',
+                      children: [
+                        .composite(
+                          id: 'r1a',
+                          on: {'go': .to(target: 'r1b')},
+                        ),
+                        .composite(id: 'r1b'),
+                      ],
+                    ),
+                    .composite(
+                      id: 'R2',
+                      initial: 'r2a',
+                      children: [
+                        .composite(
+                          id: 'r2a',
+                          on: {'go': .to(target: 'sub')},
+                        ),
+                        .composite(
+                          id: 'sub',
+                          initial: 'j_escape',
+                          children: [
+                            .junction(
+                              id: 'j_escape',
+                              transitions: [.to(target: 'outside')],
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: 'outside'),
+              ],
+            ),
+          );
+
+          final (machine, errors) = bp.compile();
+          expect(errors, isEmpty);
+          machine!.start();
+
+          expect(await machine.handle('go'), isTrue);
+          expect(machine.getState('P')!.isActive, isTrue);
+          expect(machine.getState('r1b')!.isActive, isTrue);
+          expect(machine.getState('r2a')!.isActive, isTrue);
+          expect(machine.getState('sub')!.isActive, isFalse);
+          expect(machine.getState('outside')!.isActive, isFalse);
+        });
+
+        test(
+          'stop() isolates throwing onExit so sibling regions and ancestors '
+          'exit cleanly, cancels timers and tokens, and notifies stop/settled',
+          () {
+            fakeAsync((async) {
+              final log = <String>[];
+              var r1TokenCancelled = false;
+              var r2TokenCancelled = false;
+              var pTokenCancelled = false;
+              var anyTimerFired = false;
+              var stoppedNotified = false;
+              var settledEmitted = false;
+              var settledClosed = false;
+
+              final bp = MachineBlueprint<String, String>(
+                root: .composite(
+                  id: 'root',
+                  initial: 'p',
+                  exit: () => log.add('exit:root'),
+                  children: [
+                    .parallel(
+                      id: 'p',
+                      exit: () => log.add('exit:p'),
+                      doActivity: (token) {
+                        token.whenCancelled(() => pTokenCancelled = true);
+                        return Completer<void>().future;
+                      },
+                      after: [
+                        .to(
+                          duration: const Duration(seconds: 5),
+                          action: () => anyTimerFired = true,
+                        ),
+                      ],
+                      children: [
+                        .composite(
+                          id: 'r1',
+                          doActivity: (token) {
+                            token.whenCancelled(() => r1TokenCancelled = true);
+                            return Completer<void>().future;
+                          },
+                          after: [
+                            .to(
+                              duration: const Duration(seconds: 5),
+                              action: () => anyTimerFired = true,
+                            ),
+                          ],
+                          exit: () {
+                            log.add('exit:r1');
+                            throw StateError('r1 exit boom');
+                          },
+                        ),
+                        .composite(
+                          id: 'r2',
+                          doActivity: (token) {
+                            token.whenCancelled(() => r2TokenCancelled = true);
+                            return Completer<void>().future;
+                          },
+                          after: [
+                            .to(
+                              duration: const Duration(seconds: 5),
+                              action: () => anyTimerFired = true,
+                            ),
+                          ],
+                          exit: () => log.add('exit:r2'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+
+              final (machine, errors) = bp.compile(
+                observer: _StopTrackingObserver(() => stoppedNotified = true),
+              );
+              expect(errors, isEmpty);
+              machine!.onSettled.listen(
+                (_) => settledEmitted = true,
+                onDone: () => settledClosed = true,
+              );
+              machine.start();
+              settledEmitted = false;
+
+              expect(
+                () => machine.stop(),
+                throwsA(
+                  isA<StateError>().having(
+                    (e) => e.message,
+                    'message',
+                    'r1 exit boom',
+                  ),
+                ),
+              );
+              async.flushMicrotasks();
+
+              expect(log, ['exit:r1', 'exit:r2', 'exit:p', 'exit:root']);
+              expect(machine.isRunning, isFalse);
+              expect(machine.getState('r1')!.isActive, isFalse);
+              expect(machine.getState('r2')!.isActive, isFalse);
+              expect(machine.getState('p')!.isActive, isFalse);
+              expect(machine.getState('root')!.isActive, isFalse);
+              expect(r1TokenCancelled, isTrue);
+              expect(r2TokenCancelled, isTrue);
+              expect(pTokenCancelled, isTrue);
+              expect(stoppedNotified, isTrue);
+              expect(settledEmitted, isTrue);
+              expect(settledClosed, isTrue);
+              expect(async.pendingTimers, isEmpty);
+
+              async.elapse(const Duration(seconds: 10));
+              expect(anyTimerFired, isFalse);
+            });
+          },
+        );
       },
     );
   });
+}
+
+final class _StopTrackingObserver extends MachineObserver<String, String> {
+  final void Function() onStopped;
+
+  const _StopTrackingObserver(this.onStopped);
+
+  @override
+  void onMachineStopped(Machine<String, String> machine) => onStopped();
 }

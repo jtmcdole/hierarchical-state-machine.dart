@@ -120,24 +120,14 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     if (!hsm.isRunning) return;
 
     // Enter along nextPath starting at the first state below the LCA.
-    if (lcaIndex < nextPath.length) {
-      nextPath[lcaIndex]._enter(
-        nextPath,
-        lcaIndex,
-        eventData: eventData,
-        history: history,
-      );
-    } else {
-      // Target is the LCA itself (for example, a local transition to an
-      // ancestor or self). Run _enter with an out-of-bounds index so it skips
-      // re-running onEnter and falls through to history or initialState entry.
-      nextState._enter(
-        nextPath,
-        lcaIndex,
-        eventData: eventData,
-        history: history,
-      );
-    }
+    _enterBelowLca(
+      lca,
+      nextState,
+      nextPath,
+      lcaIndex,
+      eventData: eventData,
+      history: history,
+    );
   }
 
   void _transitionUpwardLocal(
@@ -342,21 +332,46 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     runCompoundActions(eventData?.event, eventData?.data);
     if (!hsm.isRunning) return;
 
-    if (lcaIndex < nextPath.length) {
-      nextPath[lcaIndex]._enter(
-        nextPath,
-        lcaIndex,
-        eventData: eventData,
-        history: finalHandler.history,
-      );
-    } else {
-      finalTarget._enter(
-        nextPath,
-        lcaIndex,
-        eventData: eventData,
-        history: finalHandler.history,
-      );
+    _enterBelowLca(
+      compoundLca,
+      finalTarget,
+      nextPath,
+      lcaIndex,
+      eventData: eventData,
+      history: finalHandler.history,
+    );
+  }
+
+  void _enterBelowLca(
+    BaseState<S, E>? lca,
+    BaseState<S, E> target,
+    List<BaseState<S, E>> nextPath,
+    int lcaIndex, {
+    EventData<E>? eventData,
+    HistoryType history = .none,
+  }) {
+    if (lcaIndex >= nextPath.length) {
+      // Target is the LCA itself (for example, a local transition to an
+      // ancestor or self). Run _enter with an out-of-bounds index so it skips
+      // re-running onEnter and falls through to history or initialState entry.
+      target._enter(nextPath, lcaIndex, eventData: eventData, history: history);
+      return;
     }
+    if (lca is ParallelState<S, E>) {
+      lca._enterRegionAndInactiveSiblings(
+        nextPath,
+        lcaIndex,
+        eventData: eventData,
+        history: history,
+      );
+      return;
+    }
+    nextPath[lcaIndex]._enter(
+      nextPath,
+      lcaIndex,
+      eventData: eventData,
+      history: history,
+    );
   }
 
   void _exitToLca(BaseState<S, E>? lca, List<BaseState<S, E>> nextPath) {
@@ -369,31 +384,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
       case ParallelState<S, E>():
         lca._regionCompleted = false;
         lca._completionDispatched = false;
-        // ParallelState.active is always null because all regions are active
-        // concurrently. For a local transition into one region, exit only that
-        // region so sibling regions stay active; when targeting the parallel
-        // state itself, exit every region.
-        final regionIndex = lca.path.length;
-        if (regionIndex < nextPath.length) {
-          if (nextPath[regionIndex] case final State<S, E> region) {
-            try {
-              region._exit(released: released);
-            } finally {
-              lca._pruneJoinsForRegion(region);
-            }
-          }
-        } else {
-          try {
-            for (final region in lca._children) {
-              // Stop exiting further regions if an onExit callback stopped the
-              // machine.
-              if (!hsm.isRunning) return;
-              region._exit(released: released);
-            }
-          } finally {
-            lca._clearJoins();
-          }
-        }
+        _exitParallelLca(lca, nextPath, released);
       case State<S, E>():
         // Composite LCA: exit its single active child subtree bottom-up while
         // keeping the LCA itself active.
@@ -408,6 +399,51 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
         break;
     }
     hsm._flushDeferredReplays(released);
+  }
+
+  void _exitParallelLca(
+    ParallelState<S, E> lca,
+    List<BaseState<S, E>> nextPath,
+    Set<EventData<E>> released,
+  ) {
+    // ParallelState.active is always null because all regions are active
+    // concurrently. For a local transition into one region, exit only that
+    // region so sibling regions stay active; when targeting the parallel
+    // state itself, exit every region.
+    final regionIndex = lca.path.length;
+    if (regionIndex < nextPath.length) {
+      if (nextPath[regionIndex] case final State<S, E> region) {
+        try {
+          region._exit(released: released);
+        } finally {
+          lca._pruneJoinsForRegion(region);
+          _resetEnclosingAncestors(lca);
+        }
+      }
+      return;
+    }
+    try {
+      for (final region in lca._children) {
+        // Stop exiting further regions if an onExit callback stopped the
+        // machine.
+        if (!hsm.isRunning) return;
+        region._exit(released: released);
+      }
+    } finally {
+      lca._clearJoins();
+      _resetEnclosingAncestors(lca);
+    }
+  }
+
+  void _resetEnclosingAncestors(State<S, E> state) {
+    State<S, E> child = state;
+    for (var anc = state.parent; anc != null; child = anc, anc = anc.parent) {
+      if (anc is ParallelState<S, E>) {
+        anc._pruneJoinsForRegion(child);
+      }
+      anc._regionCompleted = false;
+      anc._completionDispatched = false;
+    }
   }
 
   @override

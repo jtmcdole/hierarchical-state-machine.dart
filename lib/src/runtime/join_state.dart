@@ -86,6 +86,7 @@ final class JoinState<S, E> extends BaseState<S, E> {
     handler.kind,
     handler.history,
     null,
+    startIndex: handler.lca?.path.length ?? 0,
   );
 
   @override

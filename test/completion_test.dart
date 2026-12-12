@@ -1510,6 +1510,71 @@ void main() {
           expect(machine.getState('p')!.isActive, isFalse);
         }
       });
+
+      test('reopening a resting region of a nested ParallelState after a '
+          'failed outer completion guard lets outer completion fire on '
+          're-completion', () async {
+        var allowOuter = false;
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'outerP',
+            children: [
+              .parallel(
+                id: 'outerP',
+                completion: [.to(target: 'done', guard: () => allowOuter)],
+                children: [
+                  .parallel(
+                    id: 'innerP',
+                    on: {'reopen': .to(target: 'innerR1', kind: .local)},
+                    children: [
+                      .composite(
+                        id: 'innerR1',
+                        on: {
+                          'complete_inner': .to(target: 'outerP', kind: .local),
+                        },
+                      ),
+                      .composite(id: 'innerR2'),
+                    ],
+                  ),
+                  .composite(
+                    id: 'outerR2',
+                    initial: 'r2_work',
+                    children: [
+                      .composite(
+                        id: 'r2_work',
+                        on: {'finish_r2': .to(target: 'r2_fin')},
+                      ),
+                      .finish(id: 'r2_fin'),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(id: 'done'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile();
+        expect(errors, isEmpty);
+        machine!.start();
+
+        // Complete innerP (upward-local to outerP) and outerR2 while guard is
+        // false so outerP records completion dispatch without transitioning.
+        await machine.handle('complete_inner');
+        await machine.handle('finish_r2');
+        expect(machine.getState('outerP')!.isActive, isTrue);
+        expect(machine.getState('done')!.isActive, isFalse);
+
+        // Reopen innerP locally to innerR1, flip guard true, and re-complete.
+        await machine.handle('reopen');
+        expect(machine.getState('innerR1')!.isActive, isTrue);
+        expect(machine.getState('innerR2')!.isActive, isTrue);
+        allowOuter = true;
+        await machine.handle('complete_inner');
+        expect(machine.getState('done')!.isActive, isTrue);
+        expect(machine.getState('outerP')!.isActive, isFalse);
+      });
     },
   );
 }

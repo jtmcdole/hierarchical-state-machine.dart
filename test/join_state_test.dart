@@ -1326,5 +1326,110 @@ void main() {
       await m3.handle('ir1_go');
       expect(m3.getState('joined')!.isActive, isTrue);
     });
+
+    test(
+      'reopening a nested ParallelState region prunes outer join arrivals and '
+      'round-trips cleanly through Serializer',
+      () async {
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'OuterP',
+            children: [
+              .parallel(
+                id: 'OuterP',
+                children: [
+                  .parallel(
+                    id: 'InnerP',
+                    on: {'reopen_ir1': .to(target: 'ir1_wait', kind: .local)},
+                    children: [
+                      .composite(
+                        id: 'IR1',
+                        initial: 'ir1_wait',
+                        children: [
+                          .composite(
+                            id: 'ir1_wait',
+                            on: {'done1': .to(target: 'ir1_done')},
+                          ),
+                          .composite(
+                            id: 'ir1_done',
+                            completion: [.to(target: 'outerJ')],
+                          ),
+                        ],
+                      ),
+                      .composite(id: 'IR2'),
+                    ],
+                  ),
+                  .composite(
+                    id: 'OuterR2',
+                    initial: 'or2_wait',
+                    children: [
+                      .composite(
+                        id: 'or2_wait',
+                        on: {'done2': .to(target: 'or2_done')},
+                      ),
+                      .composite(
+                        id: 'or2_done',
+                        completion: [.to(target: 'outerJ')],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              .join(
+                id: 'outerJ',
+                transitions: [.to(target: 'joined')],
+              ),
+              .composite(id: 'joined'),
+            ],
+          ),
+        );
+
+        final (m1, e1) = bp.compile();
+        expect(e1, isEmpty);
+        m1!.start();
+
+        // Non-final arrival from nested InnerP records ir1_done on outerJ and
+        // empties InnerP's regions while keeping InnerP active.
+        await m1.handle('done1');
+        expect(m1.getState('InnerP')!.isActive, isTrue);
+        expect(m1.getState('IR1')!.isActive, isFalse);
+        expect(m1.getState('IR2')!.isActive, isFalse);
+
+        // Reopen IR1 locally from InnerP: must prune outerJ's stale arrival
+        // and re-enter IR2.
+        await m1.handle('reopen_ir1');
+        expect(m1.getState('ir1_wait')!.isActive, isTrue);
+        expect(m1.getState('IR2')!.isActive, isTrue);
+
+        // Encode -> decode must succeed without corrupt join arrivals.
+        final snapshot = await m1.serializer.encode(m1);
+        final decodedJson = json.decode(snapshot) as Map<String, Object?>;
+        final statesList = (decodedJson['states'] as List)
+            .cast<Map<String, Object?>>();
+        final joinEntry = statesList.firstWhere((e) => e['id'] == 'outerJ');
+        expect(joinEntry['arrived'], isNull);
+        m1.stop();
+
+        final (m2, e2) = bp.compile();
+        expect(e2, isEmpty);
+        await m2!.serializer.decode(
+          m2,
+          snapshot,
+          stateFactory: (id) => id as String,
+          eventFactory: (e) => e as String,
+          dataFactory: (d) => d,
+        );
+
+        // Completing OuterR2 alone must NOT spuriously fire outerJ.
+        await m2.handle('done2');
+        expect(m2.getState('joined')!.isActive, isFalse);
+        expect(m2.getState('ir1_wait')!.isActive, isTrue);
+
+        // Re-completing IR1 now satisfies outerJ cleanly.
+        await m2.handle('done1');
+        expect(m2.getState('joined')!.isActive, isTrue);
+      },
+    );
   });
 }

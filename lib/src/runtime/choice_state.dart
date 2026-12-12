@@ -55,6 +55,7 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
         handler.kind,
         handler.history,
         eventData,
+        startIndex: handler.lca?.path.length ?? 0,
       );
       if (!hsm.isRunning) return;
       if (resolution == null) {
@@ -92,6 +93,7 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
       defaultChoice.kind,
       defaultChoice.history,
       eventData,
+      startIndex: defaultChoice.lca?.path.length ?? 0,
     );
     if (!hsm.isRunning) return;
     if (resolution == null) {

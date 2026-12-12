@@ -197,8 +197,9 @@ _JunctionResolution<S, E>? _resolveStaticTransition<S, E>(
   BaseState<S, E> target,
   TransitionKind kind,
   HistoryType history,
-  EventData<E>? eventData,
-) {
+  EventData<E>? eventData, {
+  int? startIndex,
+}) {
   if (!source.hsm._hasJunctions) return const _JunctionResolution();
 
   // Upward local transitions complete the enclosing region without
@@ -219,6 +220,7 @@ _JunctionResolution<S, E>? _resolveStaticTransition<S, E>(
     history,
     eventData,
     null,
+    startIndex: startIndex,
   );
 }
 
@@ -295,8 +297,9 @@ _JunctionResolution<S, E>? _resolveTargetWithAncestors<S, E>(
   TransitionKind kind,
   HistoryType history,
   EventData<E>? eventData,
-  Set<BaseState<S, E>>? visiting,
-) {
+  Set<BaseState<S, E>>? visiting, {
+  int? startIndex,
+}) {
   final downstream = _resolveStaticTarget(
     target,
     eventData,
@@ -305,8 +308,8 @@ _JunctionResolution<S, E>? _resolveTargetWithAncestors<S, E>(
   );
   if (!source.hsm.isRunning || downstream == null) return null;
 
-  final startIndex = _transitionStartIndex(source, target, kind);
-  if (!_hasParallelAncestor(target.path, startIndex)) {
+  final index = startIndex ?? _transitionStartIndex(source, target, kind);
+  if (!_hasParallelAncestor(target.path, index)) {
     return downstream;
   }
 
@@ -315,7 +318,7 @@ _JunctionResolution<S, E>? _resolveTargetWithAncestors<S, E>(
   );
   if (!_resolveEnteredParallelSiblings(
     target,
-    startIndex,
+    index,
     eventData,
     visiting,
     chains,
@@ -498,6 +501,7 @@ _JunctionResolution<S, E>? _resolveCompositeEntry<S, E>(
     nextHistory,
     eventData,
     visiting,
+    startIndex: state.path.length,
   );
 }
 

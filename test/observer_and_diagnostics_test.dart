@@ -394,5 +394,49 @@ void main() {
         expect(customLines, [for (final line in expected) '[HSM] $line']);
       },
     );
+
+    test(
+      'stopping a ParallelState root inside onEventHandling resolves handle() '
+      'to false without invoking root guards',
+      () async {
+        var guardCalled = false;
+        final bp = MachineBlueprint<States, Events>(
+          root: .parallel(
+            id: States.parallel,
+            on: {
+              Events.next: .to(
+                guard: (_, _) {
+                  guardCalled = true;
+                  return true;
+                },
+              ),
+            },
+            children: [
+              .composite(id: States.region1),
+              .composite(id: States.region2),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile(
+          observer: _StopOnHandlingObserver<States, Events>(),
+        );
+        expect(errors, isEmpty);
+        machine!.start();
+
+        final handled = await machine.handle(Events.next);
+        expect(handled, isFalse);
+        expect(guardCalled, isFalse);
+        expect(machine.isRunning, isFalse);
+        expect(machine.isHandlingEvent, isFalse);
+      },
+    );
   });
+}
+
+final class _StopOnHandlingObserver<S, E> extends MachineObserver<S, E> {
+  @override
+  void onEventHandling(Machine<S, E> machine, E event, Object? data) {
+    machine.stop();
+  }
 }

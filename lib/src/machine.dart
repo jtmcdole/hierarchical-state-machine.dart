@@ -137,9 +137,73 @@ final class Machine<S, E> {
       'transition callback.',
     );
     return _halt(
-      beforeClear: _root._exit,
+      beforeClear: () => _exitAllForStop(_root),
       notify: () => observer.onMachineStopped(this),
     );
+  }
+
+  /// Best-effort bottom-up exit for [stop], isolating errors per child,
+  /// activity cancellation, observer exit, and [State.onExit] so sibling
+  /// regions and ancestors still tear down cleanly before rethrowing the first
+  /// error.
+  void _exitAllForStop(State<S, E> root) {
+    (Object, StackTrace)? firstError;
+    void runIsolated(void Function() step) {
+      try {
+        step();
+      } catch (error, stackTrace) {
+        firstError ??= (error, stackTrace);
+      }
+    }
+
+    _exitStateForStop(root, runIsolated);
+    if (firstError case (final error, final stackTrace)) {
+      Error.throwWithStackTrace(error, stackTrace);
+    }
+  }
+
+  void _exitStateForStop(
+    State<S, E> state,
+    void Function(void Function()) runIsolated,
+  ) {
+    if (!state.isActive || state._exiting) return;
+    if (state is ParallelState<S, E>) {
+      state._entryGeneration++;
+      for (final child in state._children) {
+        _exitStateForStop(child, runIsolated);
+      }
+    } else if (state.active case final child?) {
+      _exitStateForStop(child, runIsolated);
+    }
+    if (!state.isActive || state._exiting) return;
+
+    state._cancelTimers();
+    runIsolated(state._cancelActivity);
+    if (!state.isActive || state._exiting) return;
+
+    state._exiting = true;
+    try {
+      runIsolated(() => _notifyStateExit(state));
+      if (state.onExit case final onExit?) {
+        runIsolated(onExit);
+      }
+    } finally {
+      _resetStateOnStop(state);
+    }
+  }
+
+  void _resetStateOnStop(State<S, E> state) {
+    if (state.parent?.active == state) {
+      state.parent?._active = null;
+    }
+    state.isActive = false;
+    state._exiting = false;
+    state._regionCompleted = false;
+    state._completionDispatched = false;
+    state._activityCompleted = true;
+    if (state is ParallelState<S, E>) {
+      state._clearJoins();
+    }
   }
 
   /// Immediately halts the machine permanently, clearing runtime state.
@@ -512,6 +576,10 @@ final class Machine<S, E> {
 
     try {
       observer.onEventHandling(this, eventData.event, eventData.data);
+      if (!isRunning) {
+        completer?.complete(false);
+        return;
+      }
       final (status, deferrals) = _root._handle(eventData);
       _drainCompletionQueue();
       if (completer != null) {
@@ -539,31 +607,34 @@ final class Machine<S, E> {
   /// Returns a string that represents all of the active states of the machine.
   String get stateString => _root.stateString;
 
-  // Zero-release-cost debug guards around mid-transition observer callbacks:
-  // in release builds Dart strips assert(), proves tracked == false, and
-  // eliminates the try/finally branch.
-  void _notifyStateEnter(HsmState<S, E> state) {
-    var tracked = false;
-    assert(() {
-      _observerDepth++;
-      tracked = true;
-      return true;
-    }());
-    if (!tracked) {
-      observer.onStateEnter(state);
-      return;
-    }
+  void _runObserved(void Function() notify) {
+    _observerDepth++;
     try {
-      observer.onStateEnter(state);
+      notify();
     } finally {
       _observerDepth--;
     }
   }
 
+  // Zero-release-cost debug guards around mid-transition observer callbacks:
+  // in release builds Dart strips assert(), proves tracked == false, and
+  // eliminates the _runObserved closure branch.
+  void _notifyStateEnter(HsmState<S, E> state) {
+    var tracked = false;
+    assert(() {
+      tracked = true;
+      return true;
+    }());
+    if (!tracked) {
+      observer.onStateEnter(state);
+      return;
+    }
+    _runObserved(() => observer.onStateEnter(state));
+  }
+
   void _notifyStateExit(HsmState<S, E> state) {
     var tracked = false;
     assert(() {
-      _observerDepth++;
       tracked = true;
       return true;
     }());
@@ -571,11 +642,7 @@ final class Machine<S, E> {
       observer.onStateExit(state);
       return;
     }
-    try {
-      observer.onStateExit(state);
-    } finally {
-      _observerDepth--;
-    }
+    _runObserved(() => observer.onStateExit(state));
   }
 
   void _notifyTransition(
@@ -587,7 +654,6 @@ final class Machine<S, E> {
   ) {
     var tracked = false;
     assert(() {
-      _observerDepth++;
       tracked = true;
       return true;
     }());
@@ -595,17 +661,14 @@ final class Machine<S, E> {
       observer.onTransition(source, target, event, data, kind);
       return;
     }
-    try {
-      observer.onTransition(source, target, event, data, kind);
-    } finally {
-      _observerDepth--;
-    }
+    _runObserved(
+      () => observer.onTransition(source, target, event, data, kind),
+    );
   }
 
   void _notifyInternalTransition(HsmState<S, E> state, E? event, Object? data) {
     var tracked = false;
     assert(() {
-      _observerDepth++;
       tracked = true;
       return true;
     }());
@@ -613,17 +676,12 @@ final class Machine<S, E> {
       observer.onInternalTransition(state, event, data);
       return;
     }
-    try {
-      observer.onInternalTransition(state, event, data);
-    } finally {
-      _observerDepth--;
-    }
+    _runObserved(() => observer.onInternalTransition(state, event, data));
   }
 
   void _notifyEventHandled(HsmState<S, E> state, E event, Object? data) {
     var tracked = false;
     assert(() {
-      _observerDepth++;
       tracked = true;
       return true;
     }());
@@ -631,11 +689,7 @@ final class Machine<S, E> {
       observer.onEventHandled(state, event, data);
       return;
     }
-    try {
-      observer.onEventHandled(state, event, data);
-    } finally {
-      _observerDepth--;
-    }
+    _runObserved(() => observer.onEventHandled(state, event, data));
   }
 
   @override
