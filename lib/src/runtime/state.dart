@@ -67,6 +67,13 @@ base class State<S, E> extends BaseState<S, E> {
   /// Called when the state is entering.
   final StateFunction? onEnter;
 
+  /// Optional cancelable ongoing activity started upon entering this state.
+  final ActivityFunction? onActivity;
+
+  CancellationToken? _activityToken;
+  bool _activityCompleted = true;
+  int _stateGeneration = 0;
+
   /// The default state to transition to if we are entered.
   BaseState<S, E>? initialState;
 
@@ -86,6 +93,7 @@ base class State<S, E> extends BaseState<S, E> {
     super.hsm, {
     super.parent,
     this.onEnter,
+    this.onActivity,
     this.onExit,
     this.isSimple = false,
   }) {
@@ -152,7 +160,8 @@ base class State<S, E> extends BaseState<S, E> {
 
   /// Whether this state is considered complete for evaluating its own
   /// [completionHandlers].
-  bool get isCompleted => isActive && (isSimple || isRegionCompleted);
+  bool get isCompleted =>
+      isActive && _activityCompleted && (isSimple || isRegionCompleted);
 
   /// Checks if completion conditions are met and triggers handlers if so.
   void _checkCompletion() {
@@ -195,7 +204,7 @@ base class State<S, E> extends BaseState<S, E> {
     if (!hsm.isRunning || !isActive) return;
     final regionDone = this is ParallelState<S, E>
         ? isCompleted
-        : isRegionCompleted;
+        : (isRegionCompleted && _activityCompleted);
     if (!regionDone) return;
 
     if (parent case final ParallelState<S, E> parallel) {
@@ -330,6 +339,11 @@ base class State<S, E> extends BaseState<S, E> {
     // and already exited this state.
     if (!isActive || _exiting) return;
 
+    _cancelActivity();
+    // Re-check in case a whenCancelled callback called stop() and already
+    // exited this state bottom-up.
+    if (!isActive || _exiting) return;
+
     _exiting = true;
     try {
       hsm._notifyStateExit(this);
@@ -342,9 +356,60 @@ base class State<S, E> extends BaseState<S, E> {
       _exiting = false;
       _regionCompleted = false;
       _completionDispatched = false;
+      _activityCompleted = true;
     }
 
     _collectReleasedDeferrals(released);
+  }
+
+  void _startActivity() {
+    final activity = onActivity;
+    if (activity == null) {
+      _activityCompleted = true;
+      return;
+    }
+    final token = CancellationToken._();
+    final gen = _stateGeneration;
+    _activityToken = token;
+    _activityCompleted = false;
+
+    Future<void>.sync(() => activity(token)).then(
+      (_) => _onActivityDone(token, gen),
+      onError: (Object error, StackTrace stackTrace) =>
+          _onActivityError(token, gen, error, stackTrace),
+    );
+  }
+
+  void _onActivityDone(CancellationToken token, int gen) {
+    if (token.isCancelled ||
+        !isActive ||
+        _stateGeneration != gen ||
+        !hsm.isRunning) {
+      return;
+    }
+    _activityToken = null;
+    _activityCompleted = true;
+    hsm._scheduleAsyncCompletion(this);
+  }
+
+  void _onActivityError(
+    CancellationToken token,
+    int gen,
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    if (token.isCancelled || _stateGeneration != gen) return;
+    _activityToken = null;
+    hsm.observer.onActivityError(this, error, stackTrace);
+  }
+
+  void _cancelActivity() {
+    final token = _activityToken;
+    _activityToken = null;
+    token?._cancel(
+      onError: (error, stackTrace) =>
+          hsm.observer.onActivityError(this, error, stackTrace),
+    );
   }
 
   void _collectReleasedDeferrals(Set<EventData<E>>? released) {
@@ -366,8 +431,10 @@ base class State<S, E> extends BaseState<S, E> {
   void _activateOnEnter() {
     if (isActive) return;
     isActive = true;
+    _stateGeneration++;
     _regionCompleted = false;
     _completionDispatched = false;
+    _activityCompleted = onActivity == null;
     if (parent case final parent?
         when !isRoot && parent is! ParallelState<S, E>) {
       parent._active = this;
@@ -379,6 +446,9 @@ base class State<S, E> extends BaseState<S, E> {
     }
     hsm._notifyStateEnter(this);
     onEnter?.call();
+    if (isActive && hsm.isRunning) {
+      _startActivity();
+    }
   }
 
   // Descends along [path] toward a fork's target ParallelState, activating

@@ -135,6 +135,7 @@ final class PlantUmlEncoder<S, E> {
     _encodeStateDetails(
       id: definition.id,
       entry: definition.entry,
+      doActivity: definition.doActivity,
       exit: definition.exit,
       on: definition.on,
       completion: definition.completion,
@@ -172,6 +173,7 @@ final class PlantUmlEncoder<S, E> {
     _encodeStateDetails(
       id: definition.id,
       entry: definition.entry,
+      doActivity: definition.doActivity,
       exit: definition.exit,
       on: definition.on,
       completion: definition.completion,
@@ -196,6 +198,7 @@ final class PlantUmlEncoder<S, E> {
   void _encodeStateDetails({
     required S id,
     required StateFunction? entry,
+    required ActivityFunction? doActivity,
     required StateFunction? exit,
     required Map<E, TransitionBlueprint<S, E>>? on,
     required List<CompletionBlueprint<S, E>>? completion,
@@ -209,6 +212,9 @@ final class PlantUmlEncoder<S, E> {
 
     if (entry != null) {
       buffer.writeln('$spaces$stateId : onEnter: Action()');
+    }
+    if (doActivity != null) {
+      buffer.writeln('$spaces$stateId : do / Activity()');
     }
     if (exit != null) {
       buffer.writeln('$spaces$stateId : onExit: Action()');

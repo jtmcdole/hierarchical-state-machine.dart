@@ -1,0 +1,57 @@
+part of '../machine.dart';
+
+/// Cooperative cancellation token passed to a state's `doActivity`.
+///
+/// The token is cancelled synchronously right before the state runs its `exit`
+/// behavior, or immediately when the machine stops or terminates.
+final class CancellationToken {
+  bool _isCancelled = false;
+  Completer<void>? _completer;
+  List<void Function()>? _callbacks;
+
+  CancellationToken._();
+
+  /// Whether this activity has been cancelled.
+  bool get isCancelled => _isCancelled;
+
+  /// A future that completes once this token is cancelled.
+  ///
+  /// Returns an already-completed future if [isCancelled] is already `true`.
+  Future<void> get onCancelled {
+    if (_isCancelled) return Future.value();
+    return (_completer ??= Completer<void>()).future;
+  }
+
+  /// Registers [callback] to run synchronously when this token is cancelled.
+  ///
+  /// If [isCancelled] is already `true`, [callback] is invoked immediately.
+  void whenCancelled(void Function() callback) {
+    if (_isCancelled) {
+      callback();
+      return;
+    }
+    (_callbacks ??= []).add(callback);
+  }
+
+  void _cancel({void Function(Object error, StackTrace stackTrace)? onError}) {
+    if (_isCancelled) return;
+    _isCancelled = true;
+
+    final completer = _completer;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+
+    final callbacks = _callbacks;
+    _callbacks = null;
+    if (callbacks == null) return;
+
+    for (final callback in callbacks) {
+      try {
+        callback();
+      } catch (error, stackTrace) {
+        onError?.call(error, stackTrace);
+      }
+    }
+  }
+}
