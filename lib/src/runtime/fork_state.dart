@@ -71,7 +71,8 @@ final class ForkState<S, E> extends BaseState<S, E> {
     // ignore: unused_element_parameter
     HistoryType history = .none,
   }) {
-    hsm.observer.onStateEnter(this);
+    hsm._notifyStateEnter(this);
+    if (!hsm.isRunning) return;
 
     final p = _targetsLca;
     if (p == null) {

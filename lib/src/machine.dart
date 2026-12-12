@@ -33,10 +33,10 @@ part 'runtime/observer.dart';
 
 part 'serializer.dart';
 
-// One-shot lifecycle: unstarted -> running -> stopped.
+// One-shot lifecycle: unstarted -> starting -> running -> stopped.
 // Once stopped or terminated, a machine cannot restart; compile a fresh
 // Machine from the blueprint instead.
-enum _MachineLifecycle { unstarted, running, stopped }
+enum _MachineLifecycle { unstarted, starting, running, stopped }
 
 /// A hierarchical state machine (HSM) container of [S] states that accepts
 /// [E] events.
@@ -94,7 +94,13 @@ final class Machine<S, E> {
   /// from the blueprint instead.
   bool start() {
     if (_lifecycle != .unstarted) return false;
-    observer.onMachineStarting(this);
+    _lifecycle = .starting;
+    try {
+      observer.onMachineStarting(this);
+    } catch (_) {
+      _lifecycle = .unstarted;
+      rethrow;
+    }
     _lifecycle = .running;
     // Hold the event lock during startup so re-entrant handle() calls from
     // onEnter or initial actions queue until the initial tree finishes
@@ -163,8 +169,11 @@ final class Machine<S, E> {
     // Notify observer and termination callback before emitting/closing
     // onSettled so termination hooks finish before settled listeners wake.
     try {
-      observer.onMachineTerminated(this);
-      onTerminated?.call();
+      try {
+        observer.onMachineTerminated(this);
+      } finally {
+        onTerminated?.call();
+      }
     } finally {
       // Defer settling notification if an active event dispatch is unwinding.
       if (!_handlingEvent) {
@@ -178,6 +187,7 @@ final class Machine<S, E> {
     for (final state in _states.values) {
       if (state is State<S, E>) {
         state.isActive = false;
+        state._exiting = false;
         state._active = null;
         state._history = null;
         state.deferredQueue.clear();
@@ -201,8 +211,8 @@ final class Machine<S, E> {
   void _drainQueueAsUnhandled() {
     while (_eventQueue.isNotEmpty) {
       final work = _eventQueue.removeFirst();
-      if (!work.completer.isCompleted) {
-        work.completer.complete(false);
+      if (work.completer case final completer? when !completer.isCompleted) {
+        completer.complete(false);
       }
     }
   }
@@ -247,11 +257,17 @@ final class Machine<S, E> {
   /// Returns a serializer for this machine.
   Serializer<S, E> get serializer => Serializer<S, E>();
 
-  /// Prepends work to the front of the event queue.
-  ///
-  /// Used for replaying deferred events when a state is exited.
-  void _prependWork(EventData<E> event) {
-    _eventQueue.addFirst(_QueuedWork.retry(event));
+  /// Deduplicates and sorts [released] deferred events by arrival ID, then
+  /// prepends them once to the front of [_eventQueue] in FIFO order.
+  void _flushDeferredReplays(Set<EventData<E>> released) {
+    if (!isRunning || released.isEmpty) return;
+    final ordered = [
+      for (final deferral in released)
+        if (!deferral.handled) deferral,
+    ]..sort((a, b) => a.id.compareTo(b.id));
+    for (final deferral in ordered.reversed) {
+      _eventQueue.addFirst(_QueuedWork.retry(deferral));
+    }
   }
 
   /// Passes the event to the machine to handle, with optional [data].
@@ -269,20 +285,23 @@ final class Machine<S, E> {
   ///
   /// See [TransitionBlueprint] for more detail.
   Future<bool> handle(E event, [Object? data]) {
-    observer.onEventQueued(this, event, data);
-
     if (!isRunning) {
       return Future.value(false);
     }
-    final work = _QueuedWork(event, data, _nextEventDataId++);
-    _eventQueue.add(work);
+    observer.onEventQueued(this, event, data);
+    if (!isRunning) {
+      return Future.value(false);
+    }
+
+    final completer = Completer<bool>();
+    _eventQueue.add(_QueuedWork(event, data, _nextEventDataId++, completer));
     if (_handlingEvent) {
-      return work.completer.future;
+      return completer.future;
     }
 
     _handlingEvent = true;
     Future.doWhile(_processEventLoop);
-    return work.completer.future;
+    return completer.future;
   }
 
   /// Runs [body] with the event lock held so re-entrant events wait until
@@ -359,10 +378,10 @@ final class Machine<S, E> {
     try {
       observer.onEventHandling(this, eventData.event, eventData.data);
       final (status, deferrals) = _root._handle(eventData);
-      if (status == .deferred && deferrals != null) {
-        completer.complete(true);
-      } else {
-        completer.complete(status == .handled);
+      if (completer != null) {
+        completer.complete(
+          status == .handled || (status == .deferred && deferrals != null),
+        );
       }
     } catch (error, stackTrace) {
       try {
@@ -374,7 +393,7 @@ final class Machine<S, E> {
           stackTrace,
         );
       } finally {
-        if (!completer.isCompleted) {
+        if (completer != null && !completer.isCompleted) {
           completer.completeError(error, stackTrace);
         }
       }
@@ -490,12 +509,12 @@ final class Machine<S, E> {
 /// Used to store events and their data for future processing by the machine.
 final class _QueuedWork<E> {
   final EventData<E> eventData;
-  final Completer<bool> completer = Completer<bool>();
+  final Completer<bool>? completer;
 
-  _QueuedWork(E event, Object? data, int id)
+  _QueuedWork(E event, Object? data, int id, Completer<bool> this.completer)
     : eventData = EventData<E>(event, data, id);
 
-  _QueuedWork.retry(this.eventData);
+  _QueuedWork.retry(this.eventData) : completer = null;
 
   @override
   String toString() => '$eventData';
