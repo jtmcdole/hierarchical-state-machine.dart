@@ -1,4 +1,5 @@
 # PUBLIC API FOR `library package:hierarchical_state_machine/hierarchical_state_machine.dart`
+## Typedef: `ActionFunction<E, D extends Object?> = void Function(E, D)`
 ## Class: `BasicBlueprint`
 ### Constructors
 ```dart
@@ -177,6 +178,7 @@
   String details;
   S forkId;
 ```
+## Typedef: `GuardFunction<E, D extends Object?> = bool Function(E, D)`
 ## Enum: `HistoryType`
 ### Values
 `none, shallow, deep`
@@ -341,6 +343,7 @@
   Future<void> decode(Machine<S, E> hsm, String source, {bool ignoreFingerPrint, required S Function(Object) stateFactory, required E Function(Object) eventFactory, required Object? Function(Object) dataFactory});
   Future<String> encode(Machine<S, E> hsm);
 ```
+## Typedef: `StateFunction = void Function()`
 ## Enum: `StateType`
 ### Values
 `composite, parallel, choice, fork, finish, terminate`

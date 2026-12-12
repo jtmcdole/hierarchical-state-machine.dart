@@ -96,12 +96,11 @@ final class Machine<S, E> {
     if (_lifecycle != .unstarted) return false;
     observer.onMachineStarting(this);
     _lifecycle = .running;
-    final rootState = root as State<S, E>;
     // Hold the event lock during startup so re-entrant handle() calls from
     // onEnter or initial actions queue until the initial tree finishes
     // entering, then drain in FIFO order.
     _runWithEventLock(() {
-      rootState._enter([rootState], 0);
+      _root._enter([_root], 0);
       // Skip onMachineStarted if an entry callback stopped or terminated the
       // machine during startup.
       if (isRunning) {
@@ -132,7 +131,7 @@ final class Machine<S, E> {
     // transitions, and deferred-event replays halt immediately.
     _lifecycle = .stopped;
     try {
-      _root._exit([]);
+      _root._exit();
     } finally {
       // Permanently release queued work, active flags, history, and deferred
       // queues even if an onExit callback throws.
@@ -233,8 +232,7 @@ final class Machine<S, E> {
     if (_settling == null && _lifecycle == .stopped && !_handlingEvent) {
       return const Stream.empty();
     }
-    _settling ??= StreamController<Machine<S, E>>.broadcast();
-    return _settling!.stream;
+    return (_settling ??= StreamController<Machine<S, E>>.broadcast()).stream;
   }
 
   /// A future that completes when all queued events are processed.
@@ -269,15 +267,15 @@ final class Machine<S, E> {
   /// returns after the transition happened (if any). Asynchronous action
   /// functions are NOT awaited before this function returns.
   ///
-  /// See [EventHandler] for more detail.
+  /// See [TransitionBlueprint] for more detail.
   Future<bool> handle(E event, [Object? data]) {
     observer.onEventQueued(this, event, data);
 
     if (!isRunning) {
       return Future.value(false);
     }
-    final work =
-        (_eventQueue..add(_QueuedWork(event, data, _nextEventDataId++))).last;
+    final work = _QueuedWork(event, data, _nextEventDataId++);
+    _eventQueue.add(work);
     if (_handlingEvent) {
       return work.completer.future;
     }
@@ -361,10 +359,10 @@ final class Machine<S, E> {
     try {
       observer.onEventHandling(this, eventData.event, eventData.data);
       final (status, deferrals) = _root._handle(eventData);
-      if (status == HandledStatus.deferred && deferrals != null) {
+      if (status == .deferred && deferrals != null) {
         completer.complete(true);
       } else {
-        completer.complete(status == HandledStatus.handled);
+        completer.complete(status == .handled);
       }
     } catch (error, stackTrace) {
       try {
@@ -490,7 +488,7 @@ final class Machine<S, E> {
 }
 
 /// Used to store events and their data for future processing by the machine.
-class _QueuedWork<E> {
+final class _QueuedWork<E> {
   final EventData<E> eventData;
   final Completer<bool> completer = Completer<bool>();
 
@@ -507,7 +505,7 @@ class _QueuedWork<E> {
 ///
 /// If an event is deferred - this object is held on to and potentially later
 /// replayed. A copy should never be made of this.
-class EventData<E> {
+final class EventData<E> {
   /// Unique ID for this object, tracked at the [Machine] level.
   final int id;
 

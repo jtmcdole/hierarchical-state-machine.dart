@@ -15,8 +15,8 @@ BaseState<S, E>? lowestCommonAncestor<S, E>(
   BaseState<S, E> left,
   BaseState<S, E> right,
 ) {
-  var iLeft = left.path.iterator;
-  var iRight = right.path.iterator;
+  final iLeft = left.path.iterator;
+  final iRight = right.path.iterator;
   BaseState<S, E>? common;
   while (iLeft.moveNext() && iRight.moveNext()) {
     if (iLeft.current != iRight.current) break;

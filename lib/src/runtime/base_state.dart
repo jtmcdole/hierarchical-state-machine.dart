@@ -57,7 +57,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     // ignore: unused_element_parameter
     EventData<E>? eventData,
     // ignore: unused_element_parameter
-    HistoryType history = HistoryType.none,
+    HistoryType history = .none,
   });
 
   /// Transitions from this state, and any active substates, to [nextState].
@@ -80,7 +80,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     TransitionKind kind = .local,
     EventData<E>? eventData,
     ActionFunction<E?, Object?>? action,
-    HistoryType history = HistoryType.none,
+    HistoryType history = .none,
   }) {
     hsm._notifyTransition(
       this,
@@ -90,14 +90,10 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
       kind,
     );
 
-    var nextPath = nextState.path;
-    // Optimization: we can calculate the LCA index from the path length
-    // because we know LCA is an ancestor of nextState (or null).
-    var lcaIndex = lca == null ? -1 : lca.path.length - 1;
-
-    // LCA is common to both and if they share lineage (thus local), we want
-    // to skip forward to the first state being entered.
-    lcaIndex++;
+    final nextPath = nextState.path;
+    // Optimization: we can calculate the first entry index below LCA directly
+    // from the path length because LCA is an ancestor of nextState (or null).
+    final lcaIndex = lca == null ? 0 : lca.path.length;
 
     // Transition pipeline:
     // 1. Exit active states below the LCA bottom-up.
@@ -138,7 +134,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
       case null:
         // External transition on root: no ancestor stays active, so exit the
         // entire active tree bottom-up including root.
-        hsm._root._exit(nextPath);
+        hsm._root._exit();
       case ParallelState<S, E>():
         // ParallelState.active is always null because all regions are active
         // concurrently. For a local transition into one region, exit only that
@@ -147,21 +143,21 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
         final regionIndex = lca.path.length;
         if (regionIndex < nextPath.length) {
           if (nextPath[regionIndex] case final State<S, E> region) {
-            region._exit(nextPath);
+            region._exit();
           }
         } else {
           for (final region in lca._children) {
             // Stop exiting further regions if an onExit callback stopped the
             // machine.
             if (!hsm.isRunning) return;
-            region._exit(nextPath);
+            region._exit();
           }
         }
       case State<S, E>():
         // Composite LCA: exit its single active child subtree bottom-up while
         // keeping the LCA itself active.
-        lca.active?._exit(nextPath);
-      default:
+        lca.active?._exit();
+      case ChoiceState<S, E>() || ForkState<S, E>() || TerminateState<S, E>():
         break;
     }
   }
@@ -171,17 +167,4 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     final type = '$runtimeType'.split('<').first;
     return '$type($id)';
   }
-}
-
-/// Provides a helper method to create [ForkTransition]s.
-extension ForkTargetExtension<S, E> on BaseState<S, E> {
-  /// Returns a [ForkTransition] targeting this state.
-  ///
-  /// This is a convenience helper for building [ForkState] children.
-  /// You can optionally specify an [action] to run when this branch is entered,
-  /// and a [history] restoration strategy.
-  ForkTransition<S, E> forkTarget({
-    ActionFunction<E?, Object?>? action,
-    HistoryType history = HistoryType.none,
-  }) => ForkTransition(target: this, action: action, history: history);
 }

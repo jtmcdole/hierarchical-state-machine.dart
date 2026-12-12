@@ -5,7 +5,7 @@ part of '../machine.dart';
 /// When a [TerminateState] is entered, the state machine's [Machine.isRunning]
 /// property becomes false, and the [Machine.onTerminated] callback is invoked.
 /// All history and deferred events are cleared across the machine.
-base class TerminateState<S, E> extends BaseState<S, E> {
+final class TerminateState<S, E> extends BaseState<S, E> {
   /// A terminal node that immediately halts the state machine.
   ///
   /// Creates a new [TerminateState] with the specified [id].
@@ -22,7 +22,7 @@ base class TerminateState<S, E> extends BaseState<S, E> {
     // ignore: unused_element_parameter
     EventData<E>? eventData,
     // ignore: unused_element_parameter
-    HistoryType history = HistoryType.none,
+    HistoryType history = .none,
   }) {
     // _transition already exited states below the LCA and ran any transition
     // action before entering this state. Notify the observer and halt the
