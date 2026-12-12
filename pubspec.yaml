@@ -17,7 +17,7 @@ description: >-
   A performant state machine framework inspired by UML.
   Hierarchical parent/child states enable shared event
   handling for cleaner, more efficient logic.
-version: 2.4.0
+version: 3.0.0
 homepage: https://github.com/jtmcdole/hierarchical-state-machine.dart
 
 environment:
@@ -31,6 +31,7 @@ dependencies:
 dev_dependencies:
   analyzer: ^14.0.0
   coverage: ^1.15.0
+  fake_async: ^1.3.3
   lcov_format: ^0.0.4
   lints: ^6.1.0
   melos: ^8.0.0
