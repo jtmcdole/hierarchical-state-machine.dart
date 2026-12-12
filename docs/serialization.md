@@ -57,7 +57,7 @@ class JobPayload {
 
 ## Decoding a machine
 
-To restore a snapshot, compile a new `Machine` from the same blueprint. Do not call `start()` on it first: `decode()` throws a `StateError` if `machine.isRunning` is `true`.
+To restore a snapshot, compile a new `Machine` from the same blueprint. Do not call `start()` on it first: `decode()` throws a `StateError` if the machine is already running or has been stopped or terminated.
 
 Pass three factory callbacks so `decode()` can turn JSON values back into your Dart types:
 
