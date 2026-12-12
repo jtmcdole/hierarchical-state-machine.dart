@@ -385,4 +385,62 @@ void main() {
       expect(m2.start(), isFalse);
     },
   );
+
+  test(
+    'decode runs synchronously so concurrent decode rejects and stop is not resurrected',
+    () async {
+      var enterCount = 0;
+      final blueprint = MachineBlueprint<String, String>(
+        name: 'SyncDecodeTest',
+        root: .composite(
+          id: 'root',
+          initial: 'a',
+          children: [.composite(id: 'a', entry: () => enterCount++)],
+        ),
+      );
+
+      final (m1, errors1) = blueprint.compile();
+      expect(errors1, isEmpty);
+      m1!.start();
+      final snapshot = await m1.serializer.encode(m1);
+
+      // Concurrent decode calls: first succeeds synchronously, second throws StateError.
+      enterCount = 0;
+      final (m2, errors2) = blueprint.compile();
+      expect(errors2, isEmpty);
+      final first = m2!.serializer.decode(
+        m2,
+        snapshot,
+        stateFactory: (id) => id as String,
+        eventFactory: (e) => e as String,
+        dataFactory: (d) => d,
+      );
+      final second = m2.serializer.decode(
+        m2,
+        snapshot,
+        stateFactory: (id) => id as String,
+        eventFactory: (e) => e as String,
+        dataFactory: (d) => d,
+      );
+      final secondExpectation = expectLater(second, throwsStateError);
+      await first;
+      await secondExpectation;
+      expect(enterCount, 1);
+
+      // Stopping right after calling decode cannot be resurrected when awaiting decode.
+      final (m3, errors3) = blueprint.compile();
+      expect(errors3, isEmpty);
+      final decodeFuture = m3!.serializer.decode(
+        m3,
+        snapshot,
+        stateFactory: (id) => id as String,
+        eventFactory: (e) => e as String,
+        dataFactory: (d) => d,
+      );
+      expect(m3.start(), isFalse);
+      expect(m3.stop(), isTrue);
+      await decodeFuture;
+      expect(m3.isRunning, isFalse);
+    },
+  );
 }
