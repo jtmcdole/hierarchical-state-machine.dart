@@ -390,7 +390,11 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
         // keeping the LCA itself active.
         lca._regionCompleted = false;
         lca._completionDispatched = false;
-        lca.active?._exit(released: released);
+        try {
+          lca.active?._exit(released: released);
+        } finally {
+          _resetEnclosingAncestors(lca);
+        }
       case ChoiceState<S, E>() ||
           JunctionState<S, E>() ||
           ForkState<S, E>() ||

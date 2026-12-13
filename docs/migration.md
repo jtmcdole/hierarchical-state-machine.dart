@@ -22,6 +22,8 @@ Version 3.0.0 locks down the blueprint type hierarchy and aligns orthogonal disp
 - `TransitionBlueprint.any(...).copyWith()` throws `UnsupportedError`.
 - When the root composite or parallel state finishes without taking a completion transition, the machine halts without running `root.exit`, clears runtime state, and calls `observer.onMachineStopped`.
 - Simple leaf states that declare a `completion` list evaluate those handlers right after `entry` (and any `doActivity`) finishes.
+- Nested composite completion no longer bubbles up to enclosing composites or parallel regions. A composite completes only on entering its own `FinalBlueprint` child or taking an upward `TransitionKind.local` transition without history. Add a completion transition to a parent `FinalBlueprint` (or upward `.local`) to propagate completion.
+- Entering a composite via `HistoryType.deep` when no history is recorded now enters `deepHistoryDefault` (or `initial`) instead of leaving the composite childless.
 - Inside a `ParallelBlueprint`, if any active region defers an event, deferral takes precedence over sibling transitions in other regions (PSSM `Deferred 004`).
 - An upward `TransitionKind.local` transition without history completes the enclosing region without restarting `initial`. Self-transitions and non-lineage transitions always normalize to `TransitionKind.external`.
 - `Serializer.decode()` accepts legacy `v2.4.0` fingerprints under default verification (`ignoreFingerPrint: false`) and backfills omitted `ParallelState` active flags. Calling `Serializer.encode()` upgrades snapshots to the parent-aware 3.0.0 fingerprint.

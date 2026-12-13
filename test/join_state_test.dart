@@ -1431,5 +1431,116 @@ void main() {
         expect(m2.getState('joined')!.isActive, isTrue);
       },
     );
+
+    test('composite upward .local and local FinalState reset enclosing join '
+        'arrivals and parallel completion latches', () async {
+      // Part 1: Upward .local after a non-final join arrival prunes the join
+      // and round-trips cleanly through Serializer.
+      final bpJoin = MachineBlueprint<String, String>(
+        name: 'CompositeUpwardLocalPrunesJoin',
+        root: .composite(
+          id: 'root',
+          initial: 'P',
+          children: [
+            .parallel(
+              id: 'P',
+              children: [
+                .composite(
+                  id: 'R1',
+                  initial: 'a1',
+                  on: {'finish_r1': .to(target: 'P', kind: .local)},
+                  children: [
+                    .composite(
+                      id: 'a1',
+                      completion: [.to(target: 'J')],
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'R2',
+                  initial: 'b0',
+                  children: [
+                    .composite(
+                      id: 'b0',
+                      on: {'go_b1': .to(target: 'b1')},
+                    ),
+                    .composite(
+                      id: 'b1',
+                      completion: [.to(target: 'J')],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            .join(
+              id: 'J',
+              transitions: [.to(target: 'joined')],
+            ),
+            .composite(id: 'joined'),
+          ],
+        ),
+      );
+
+      final (m1, e1) = bpJoin.compile();
+      expect(e1, isEmpty);
+      m1!.start();
+      await m1.handle('finish_r1');
+
+      final snapshot = await m1.serializer.encode(m1);
+      final (m2, e2) = bpJoin.compile();
+      expect(e2, isEmpty);
+      await m2!.serializer.decode(
+        m2,
+        snapshot,
+        stateFactory: (id) => id as String,
+        eventFactory: (e) => e as String,
+        dataFactory: (d) => d,
+      );
+
+      await m1.handle('go_b1');
+      expect(m1.getState('joined')!.isActive, isFalse);
+      m1.stop();
+      m2.stop();
+
+      // Part 2: Local transition to FinalState resets ParallelState
+      // completion latch so re-entering FinalState re-evaluates completion.
+      var allowDone = false;
+      final bpLatch = MachineBlueprint<String, String>(
+        name: 'CompositeLocalFinalResetsParallelLatch',
+        root: .composite(
+          id: 'root',
+          initial: 'P',
+          children: [
+            .parallel(
+              id: 'P',
+              completion: [.to(target: 'done', guard: () => allowDone)],
+              children: [
+                .composite(
+                  id: 'R1',
+                  initial: 'f1',
+                  on: {'retry_f1': .to(target: 'f1', kind: .local)},
+                  children: [.finish(id: 'f1')],
+                ),
+                .composite(
+                  id: 'R2',
+                  initial: 'f2',
+                  children: [.finish(id: 'f2')],
+                ),
+              ],
+            ),
+            .composite(id: 'done'),
+          ],
+        ),
+      );
+
+      final (m3, e3) = bpLatch.compile();
+      expect(e3, isEmpty);
+      m3!.start();
+      expect(m3.getState('done')!.isActive, isFalse);
+
+      allowDone = true;
+      await m3.handle('retry_f1');
+      expect(m3.getState('done')!.isActive, isTrue);
+    });
   });
 }

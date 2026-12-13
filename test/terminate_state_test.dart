@@ -361,6 +361,88 @@ void main() {
         });
       },
     );
+
+    test(
+      'throwing observer.onStateEnter on TerminateState still terminates the '
+      'machine and cancels sibling resources',
+      () {
+        fakeAsync((async) {
+          var siblingCancelled = false;
+          var siblingTimerFired = false;
+          var settledClosed = false;
+
+          final bp = MachineBlueprint<String, String>(
+            root: .composite(
+              id: 'root',
+              initial: 'p',
+              children: [
+                .parallel(
+                  id: 'p',
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'r1a',
+                      children: [
+                        .composite(
+                          id: 'r1a',
+                          on: {'kill': .to(target: 'term')},
+                        ),
+                        .terminate(id: 'term'),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'r2a',
+                      children: [
+                        .composite(
+                          id: 'r2a',
+                          doActivity: (token) {
+                            token.whenCancelled(() => siblingCancelled = true);
+                            return token.cancelled;
+                          },
+                          after: [
+                            .to(
+                              duration: const Duration(milliseconds: 50),
+                              action: () => siblingTimerFired = true,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+
+          final (machine, errors) = bp.compile(
+            observer: _ThrowOnTerminateEnterObserver('term'),
+          );
+          expect(errors, isEmpty);
+          machine!.start();
+          final sub = machine.onSettled.listen(
+            null,
+            onDone: () => settledClosed = true,
+          );
+          addTearDown(sub.cancel);
+
+          Object? caught;
+          machine.handle('kill').catchError((Object e) {
+            caught = e;
+            return false;
+          });
+          async.flushMicrotasks();
+          async.elapse(const Duration(milliseconds: 100));
+
+          expect(caught, isA<StateError>());
+          expect(machine.isRunning, isFalse);
+          expect(machine.getState('r2a')!.isActive, isFalse);
+          expect(siblingCancelled, isTrue);
+          expect(siblingTimerFired, isFalse);
+          expect(settledClosed, isTrue);
+        });
+      },
+    );
   });
 }
 
@@ -371,4 +453,18 @@ final class _TerminateHookObserver<S, E> extends MachineObserver<S, E> {
 
   @override
   void onMachineTerminated(Machine<S, E> machine) => _onTerminated();
+}
+
+final class _ThrowOnTerminateEnterObserver
+    extends MachineObserver<String, String> {
+  final String targetId;
+
+  const _ThrowOnTerminateEnterObserver(this.targetId);
+
+  @override
+  void onStateEnter(HsmState<String, String> state) {
+    if (state.id == targetId) {
+      throw StateError('observer enter boom');
+    }
+  }
 }
