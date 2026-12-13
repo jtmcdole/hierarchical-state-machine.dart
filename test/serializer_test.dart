@@ -2504,5 +2504,155 @@ void main() {
       mOuter.stop();
       await expectRejectedWithInnerArrival(outerSnap);
     });
+
+    test('decode rejects invalid runtime fields on pseudostates and deferrals on '
+        'FinalState while tolerating explicit false defaults', () async {
+      final bp = MachineBlueprint<String, String>(
+        name: 'PseudostateAndFinalValidation',
+        root: .composite(
+          id: 'root',
+          initial: 's1',
+          children: [
+            .composite(
+              id: 's1',
+              initial: 'a',
+              on: {'leave': .to(target: 's2')},
+              children: [
+                .composite(
+                  id: 'a',
+                  on: {'fin': .to(target: 'f')},
+                ),
+                .finish(id: 'f'),
+              ],
+            ),
+            .composite(id: 's2'),
+            .choice(
+              id: 'ch',
+              defaultTransition: .to(target: 's2'),
+            ),
+            .junction(
+              id: 'jn',
+              transitions: [.to(target: 's2')],
+            ),
+            .terminate(id: 'tm'),
+            .fork(
+              id: 'fk',
+              transitions: [
+                .to(target: 'p1'),
+                .to(target: 'p2'),
+              ],
+            ),
+            .parallel(
+              id: 'P',
+              children: [
+                .composite(
+                  id: 'p1',
+                  completion: [.to(target: 'jn_bar')],
+                ),
+                .composite(
+                  id: 'p2',
+                  completion: [.to(target: 'jn_bar')],
+                ),
+              ],
+            ),
+            .join(
+              id: 'jn_bar',
+              transitions: [.to(target: 's2')],
+            ),
+          ],
+        ),
+      );
+
+      final (m1, e1) = bp.compile();
+      expect(e1, isEmpty);
+      m1!.start();
+      await m1.handle('fin');
+      final baseSnap = await serializer.encode(m1);
+      m1.stop();
+
+      Future<void> expectCorruptRejected(
+        void Function(Map<String, Object?> snap) mutate,
+      ) async {
+        final snap = json.decode(baseSnap) as Map<String, Object?>;
+        mutate(snap);
+        final (m, errs) = bp.compile();
+        expect(errs, isEmpty);
+        await expectLater(
+          serializer.decode(
+            m!,
+            json.encode(snap),
+            stateFactory: (v) => v as String,
+            eventFactory: (v) => v as String,
+            dataFactory: (v) => v,
+          ),
+          throwsFormatException,
+        );
+        expect(m.isRunning, isFalse);
+      }
+
+      // Reject active: true, completed: true, child links, deferrals, and
+      // non-join arrived on pseudostates.
+      for (final pseudoId in ['ch', 'jn', 'tm', 'fk', 'jn_bar']) {
+        await expectCorruptRejected((snap) {
+          final states = (snap['states'] as List).cast<Map<String, Object?>>();
+          states.firstWhere((e) => e['id'] == pseudoId)['active'] = true;
+        });
+        await expectCorruptRejected((snap) {
+          final states = (snap['states'] as List).cast<Map<String, Object?>>();
+          states.firstWhere((e) => e['id'] == pseudoId)['completed'] = true;
+        });
+        await expectCorruptRejected((snap) {
+          final states = (snap['states'] as List).cast<Map<String, Object?>>();
+          states.firstWhere((e) => e['id'] == pseudoId)['activeId'] = 's2';
+        });
+        await expectCorruptRejected((snap) {
+          final states = (snap['states'] as List).cast<Map<String, Object?>>();
+          states.firstWhere((e) => e['id'] == pseudoId)['historyId'] = 's2';
+        });
+        await expectCorruptRejected((snap) {
+          final states = (snap['states'] as List).cast<Map<String, Object?>>();
+          states.firstWhere((e) => e['id'] == pseudoId)['deferrals'] = [0];
+        });
+      }
+      await expectCorruptRejected((snap) {
+        final states = (snap['states'] as List).cast<Map<String, Object?>>();
+        states.firstWhere((e) => e['id'] == 'ch')['arrived'] = ['p1'];
+      });
+      await expectCorruptRejected((snap) {
+        final states = (snap['states'] as List).cast<Map<String, Object?>>();
+        states.firstWhere((e) => e['id'] == 's2')['arrived'] = ['p1'];
+      });
+
+      // Reject deferrals on FinalState.
+      await expectCorruptRejected((snap) {
+        snap['nextEventId'] = 1;
+        snap['deferred'] = [
+          {'id': 0, 'event': 'ping', 'data': null, 'handled': false},
+        ];
+        final states = (snap['states'] as List).cast<Map<String, Object?>>();
+        states.firstWhere((e) => e['id'] == 'f')['deferrals'] = [0];
+      });
+
+      // Explicit active: false / completed: false on pseudostates remain valid.
+      final validSnap = json.decode(baseSnap) as Map<String, Object?>;
+      final validStates = (validSnap['states'] as List)
+          .cast<Map<String, Object?>>();
+      for (final pseudoId in ['ch', 'jn', 'tm', 'fk', 'jn_bar']) {
+        final entry = validStates.firstWhere((e) => e['id'] == pseudoId);
+        entry['active'] = false;
+        entry['completed'] = false;
+      }
+      final (mOk, eOk) = bp.compile();
+      expect(eOk, isEmpty);
+      await serializer.decode(
+        mOk!,
+        json.encode(validSnap),
+        stateFactory: (v) => v as String,
+        eventFactory: (v) => v as String,
+        dataFactory: (v) => v,
+      );
+      expect(mOk.getState('f')!.isActive, isTrue);
+      mOk.stop();
+    });
   });
 }

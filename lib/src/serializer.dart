@@ -373,11 +373,39 @@ final class Serializer<S, E> {
       // This should never happen if the fingerprints matched.
       throw MissingStateError(id, id, 'unable to hydrate missing state');
     }
-    if (state is JoinState<S, E>) {
-      _restoreJoinArrivals(hsm, state, stateData['arrived'], stateFactory);
+    if (state is! State<S, E>) {
+      final rawActive = stateData['active'];
+      if (rawActive != null && rawActive != false) {
+        throw FormatException('Pseudostate "${state.id}" cannot be active');
+      }
+      final rawCompleted = stateData['completed'];
+      if (rawCompleted != null && rawCompleted != false) {
+        throw FormatException(
+          'Pseudostate "${state.id}" cannot be marked completed',
+        );
+      }
+      if (stateData['activeId'] != null ||
+          stateData['historyId'] != null ||
+          stateData['deferrals'] != null) {
+        throw FormatException(
+          'Pseudostate "${state.id}" cannot define child links or deferrals',
+        );
+      }
+      if (state is JoinState<S, E>) {
+        _restoreJoinArrivals(hsm, state, stateData['arrived'], stateFactory);
+      } else if (stateData['arrived'] != null) {
+        throw FormatException(
+          'Non-join state "${state.id}" cannot define arrived branches',
+        );
+      }
       return;
     }
-    if (state is! State<S, E>) return;
+
+    if (stateData['arrived'] != null) {
+      throw FormatException(
+        'Non-join state "${state.id}" cannot define arrived branches',
+      );
+    }
 
     final rawActive = stateData['active'];
     if (rawActive != null && rawActive is! bool) {
@@ -394,7 +422,15 @@ final class Serializer<S, E> {
     }
     state._regionCompleted = rawCompleted == true;
 
-    _restoreDeferrals(state, stateData['deferrals'], eventPool);
+    if (state is FinalState<S, E>) {
+      if (stateData['deferrals'] != null) {
+        throw FormatException(
+          'Final state "${state.id}" cannot have deferred events',
+        );
+      }
+    } else {
+      _restoreDeferrals(state, stateData['deferrals'], eventPool);
+    }
 
     // Ignore legacy activeId/historyId on ParallelState when decoding v2.x
     // snapshots so inactive ParallelStates cannot retain stale child links.

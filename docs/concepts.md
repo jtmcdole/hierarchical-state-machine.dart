@@ -150,7 +150,7 @@ Keep these rules in mind when writing callbacks:
 4. Entry callbacks run top-down from the lowest common ancestor to the target state.
 5. If the target has an `initial` child, `initialAction` runs after the target's `entry` and before the child's `entry`.
 
-State callbacks (`entry`, `exit`, `guard`, and `action`) must not throw during `handle()`. If an exception escapes a synchronous transition callback, call `machine.stop()` and compile a fresh `Machine` rather than continuing with a half-transitioned state tree.
+State callbacks (`entry`, `exit`, `guard`, and `action`) and `MachineObserver` hooks must not throw during `handle()`. If an exception escapes a synchronous transition callback, call `machine.stop()` and compile a fresh `Machine` rather than continuing with a half-transitioned state tree.
 
 ## Run-to-Completion and the event queue
 
