@@ -569,7 +569,7 @@
 ## Typedef: `StateFunction = void Function()`
 ## Enum: `StateType`
 ### Values
-`composite, parallel, choice, junction, fork, join, entryPoint, finish, terminate`
+`composite, parallel, choice, junction, fork, join, entryPoint, exitPoint, finish, terminate`
 ### Fields
 ```dart
   List<StateType> values;

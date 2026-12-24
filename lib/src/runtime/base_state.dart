@@ -560,6 +560,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
           ForkState<S, E>() ||
           JoinState<S, E>() ||
           EntryPointState<S, E>() ||
+          ExitPointState<S, E>() ||
           TerminateState<S, E>():
         break;
     }

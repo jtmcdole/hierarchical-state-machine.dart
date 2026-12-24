@@ -3,7 +3,11 @@ import 'package:hierarchical_state_machine/src/machine.dart'
     show EntryPointState, State;
 import 'package:test/test.dart';
 
+import 'shared_exit_port_fixture.dart' as other_lib;
+
 enum _Ent { warm, cold, fast, bad }
+
+enum SharedExitPort { done }
 
 void main() {
   group('EntryPoint compiler and static validation', () {
@@ -516,6 +520,42 @@ void main() {
         for (final e in ie.whereType<BorderPointValidationError<String>>())
           e.message,
       ], contains(contains('must originate outside "outer"')));
+    });
+
+    test('rejects colliding cross-library entryPoints storage keys on the '
+        'same owner state (L2)', () {
+      final collideBp = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          initial: 'comp',
+          children: [
+            .composite(
+              id: 'comp',
+              initial: 's1',
+              entryPoints: {
+                SharedExitPort.done: .to(target: 's1'),
+                other_lib.SharedExitPort.done: .to(target: 's2'),
+              },
+              children: [
+                .composite(id: 's1'),
+                .composite(id: 's2'),
+              ],
+            ),
+          ],
+        ),
+      );
+      final (m, errors) = collideBp.compile();
+      expect(m, isNull);
+      expect(
+        errors,
+        contains(
+          isA<BorderPointValidationError<String>>().having(
+            (e) => e.message,
+            'message',
+            contains('colliding storage keys'),
+          ),
+        ),
+      );
     });
   });
 }
