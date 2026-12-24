@@ -124,3 +124,25 @@ final class InvalidRootError extends ValidationError {
   /// Thrown when the root state is not a composite or parallel state.
   InvalidRootError() : super('Root must be a State or ParallelState');
 }
+
+/// Thrown when an `EntryPoint` or `ExitPoint` border pseudostate fails
+/// static PSSM validation during compilation.
+final class BorderPointValidationError<S> extends ValidationError {
+  /// The identifier of the state declaring or referencing the invalid border
+  /// point.
+  final S ownerId;
+
+  /// The border port identifier involved in the error, if any.
+  final Enum? port;
+
+  /// Additional details about the validation failure.
+  final String details;
+
+  /// Creates a [BorderPointValidationError] for [ownerId] and optional [port].
+  BorderPointValidationError(this.ownerId, this.port, this.details)
+    : super(
+        port == null
+            ? 'BorderPoint on "$ownerId" validation failed: $details'
+            : 'BorderPoint "$ownerId::${port.name}" validation failed: $details',
+      );
+}

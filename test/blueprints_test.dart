@@ -145,7 +145,7 @@ void main() {
           );
 
       final copy = original.copyWith(
-        target: _BlueprintStates.ending,
+        target: (to: _BlueprintStates.ending),
         action: (to: (e, d) {}),
         kind: TransitionKind.external,
         history: HistoryType.shallow,
@@ -235,7 +235,7 @@ void main() {
       );
 
       final copy = original.copyWith(
-        target: _BlueprintStates.ending,
+        target: (to: _BlueprintStates.ending),
         action: (to: act),
         kind: TransitionKind.external,
         history: HistoryType.deep,
