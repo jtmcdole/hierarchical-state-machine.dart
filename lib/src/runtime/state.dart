@@ -225,7 +225,6 @@ base class State<S, E> extends BaseState<S, E> {
           joinDispatch.join,
           action: action == null ? null : (_, _) => action(),
           outgoing: joinDispatch.outgoing,
-          outgoingResolution: resolution,
         );
         return;
       } else {
@@ -285,8 +284,11 @@ base class State<S, E> extends BaseState<S, E> {
     }
     final selected = join._selectOutgoingOnFinalArrival(this);
     if (selected == null) return null;
-    final (outgoing, resolution) = selected;
-    return (handler, resolution, _JoinDispatch(join, outgoing: outgoing));
+    return (
+      handler,
+      selected.resolution,
+      _JoinDispatch(join, outgoing: selected),
+    );
   }
 
   void _propagateOrHaltCompletion() {
@@ -348,22 +350,26 @@ base class State<S, E> extends BaseState<S, E> {
   // Phase 1 (read-only) transition selection for orthogonal 2-phase dispatch.
   // Evaluates active descendant first, then own handlers, then own deferrals,
   // without mutating deferredQueue, isActive, or notifying observers.
-  _SelectionResult<S, E> _selectTransitions(EventData<E> eventData) {
+  _SelectionResult<S, E> _selectTransitions(
+    EventData<E> eventData, {
+    _TentativeArrivals<S, E>? tentative,
+  }) {
     if (!isActive) return const _UnhandledSelection();
-    if (active?._selectTransitions(eventData) case final result?
-        when result is! _UnhandledSelection<S, E>) {
+    if (active?._selectTransitions(eventData, tentative: tentative)
+        case final result? when result is! _UnhandledSelection<S, E>) {
       return result;
     }
     if (!hsm.isRunning) return const _UnhandledSelection();
-    return _selectOwnTransition(eventData);
+    return _selectOwnTransition(eventData, tentative: tentative);
   }
 
-  _SelectionResult<S, E> _selectOwnTransition(EventData<E> eventData) {
+  _SelectionResult<S, E> _selectOwnTransition(
+    EventData<E> eventData, {
+    _TentativeArrivals<S, E>? tentative,
+  }) {
     if (handlers[eventData.event] case final eventHandlers?) {
-      if (_findMatchingHandler(eventHandlers, eventData) case (
-        final handler,
-        final resolution,
-      )) {
+      if (_findMatchingHandler(eventHandlers, eventData, tentative: tentative)
+          case (final handler, final resolution)) {
         return _TransitionSelection([
           _SelectedTransition(this, handler, resolution),
         ]);
@@ -379,8 +385,9 @@ base class State<S, E> extends BaseState<S, E> {
 
   (EventHandler<S, E>, _JunctionResolution<S, E>)? _findMatchingHandler(
     List<EventHandler<S, E>> eventHandlers,
-    EventData<E> eventData,
-  ) {
+    EventData<E> eventData, {
+    _TentativeArrivals<S, E>? tentative,
+  }) {
     for (final handler in eventHandlers) {
       final guardPassed =
           handler.guard?.call(eventData.event, eventData.data) ?? true;
@@ -399,6 +406,7 @@ base class State<S, E> extends BaseState<S, E> {
         handler.history,
         eventData,
         startIndex: handler.lca?.path.length ?? 0,
+        tentative: tentative,
       );
       if (!hsm.isRunning) return null;
       if (resolution != null) {
@@ -474,6 +482,9 @@ base class State<S, E> extends BaseState<S, E> {
   }
 
   void _resetOnExit() {
+    if (parent case final ParallelState<S, E> parallel) {
+      parallel._pruneBarriersForRegion(this);
+    }
     if (parent?.active == this) {
       parent?._active = null;
     }
@@ -648,7 +659,7 @@ base class State<S, E> extends BaseState<S, E> {
     State<S, E> child = this;
     for (var anc = this.parent; anc != null; child = anc, anc = anc.parent) {
       if (anc is ParallelState<S, E>) {
-        anc._pruneJoinsForRegion(child);
+        anc._pruneBarriersForRegion(child);
       }
       if (clearCompletion) {
         anc._regionCompleted = false;
@@ -780,12 +791,14 @@ base class State<S, E> extends BaseState<S, E> {
         );
         return;
       }
-      final resolution = target._resolveStaticChain(
+      final resolution = target._resolveStaticChainInternal(
         eventData,
         null,
         this,
         .local,
-        true,
+        null,
+        null,
+        isEnteredAnchor: true,
       );
       if (!hsm.isRunning) return;
       if (resolution == null) {
@@ -860,14 +873,21 @@ final class _SelectedTransition<S, E> {
   BaseState<S, E>? get effectiveTarget =>
       resolution.directChain?.last.target ?? handler.target;
 
-  HistoryType get effectiveHistory =>
-      resolution.directChain?.last.history ?? handler.history;
-
-  (TransitionKind, BaseState<S, E>?) effectiveGeometry() {
-    if (resolution.directChain case final chain?) {
-      return source._compoundJunctionGeometry(source, chain, handler.kind);
-    }
-    return (handler.kind, handler.lca);
+  BaseState<S, E>? get transitionDomain {
+    final target = handler.target;
+    if (target == null) return source;
+    final baseDomain = switch (resolution.directChain) {
+      final chain? => _compoundTransitionDomain(source, chain, handler.kind),
+      null => _edgeDomain(
+        source,
+        target,
+        handler.kind,
+        handler.history,
+        handler.lca,
+      ),
+    };
+    if (!resolution.hasDomain) return baseDomain;
+    return _shallowestState(baseDomain, resolution.transitionDomain);
   }
 }
 

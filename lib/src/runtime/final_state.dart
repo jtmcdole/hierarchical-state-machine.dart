@@ -15,8 +15,10 @@ final class FinalState<S, E> extends State<S, E> {
   }
 
   @override
-  _SelectionResult<S, E> _selectTransitions(EventData<E> eventData) =>
-      const _UnhandledSelection();
+  _SelectionResult<S, E> _selectTransitions(
+    EventData<E> eventData, {
+    _TentativeArrivals<S, E>? tentative,
+  }) => const _UnhandledSelection();
 
   /// Final states are always completed.
   @override

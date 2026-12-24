@@ -417,6 +417,39 @@ void main() {
             ),
           ),
         );
+
+        // H7: ParallelState EntryPoint targeting its own ExitPoint returns
+        // BorderPointValidationError cleanly instead of throwing TypeError.
+        final parallelPassThrough =
+            PortMachineBlueprint<String, String, _Ent, _Ext>(
+              root: .composite(
+                id: 'root',
+                initial: 'p',
+                children: [
+                  .parallel(
+                    id: 'p',
+                    entryPoints: {.warm: .to(exit: .abort)},
+                    exitPoints: {.abort: .to(target: 'done')},
+                    children: [
+                      .composite(
+                        id: 'r1',
+                        initial: 'a1',
+                        children: [.composite(id: 'a1')],
+                      ),
+                      .composite(
+                        id: 'r2',
+                        initial: 'b1',
+                        children: [.composite(id: 'b1')],
+                      ),
+                    ],
+                  ),
+                  .composite(id: 'done'),
+                ],
+              ),
+            );
+        final (m6, e6) = parallelPassThrough.compile();
+        expect(m6, isNull);
+        expect(e6.whereType<BorderPointValidationError<String>>(), isNotEmpty);
       },
     );
 

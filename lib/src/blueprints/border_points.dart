@@ -906,6 +906,9 @@ final class _BorderPointCompiler<S, E> {
       }
       exitState.requiredRegions.add(region);
     }
+    if (exitState.isSynchronizing) {
+      machine._hasSynchronizingExitPoints = true;
+    }
   }
 
   void _detectBorderCycles() {

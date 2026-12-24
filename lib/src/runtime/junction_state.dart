@@ -25,15 +25,35 @@ final class JunctionState<S, E> extends BaseState<S, E> {
   JunctionState(super.id, super.hsm, {super.parent});
 
   /// Resolves a valid static outgoing chain (and any downstream initial
-  /// junction or entry-point resolutions) starting from this junction,
+  /// junction or border-point resolutions) starting from this junction,
   /// returning `null` if every path fails its guard or dead-ends.
   _JunctionResolution<S, E>? _resolveStaticChain(
     EventData<E>? eventData, [
     Set<BaseState<S, E>>? visiting,
     BaseState<S, E>? originSource,
     TransitionKind? incomingKind,
-    bool isEnteredAnchor = false,
+    _TentativeArrivals<S, E>? tentative,
+    _ResolutionAccept<S, E>? accept,
   ]) {
+    return _resolveStaticChainInternal(
+      eventData,
+      visiting,
+      originSource,
+      incomingKind,
+      tentative,
+      accept,
+    );
+  }
+
+  _JunctionResolution<S, E>? _resolveStaticChainInternal(
+    EventData<E>? eventData,
+    Set<BaseState<S, E>>? visiting,
+    BaseState<S, E>? originSource,
+    TransitionKind? incomingKind,
+    _TentativeArrivals<S, E>? tentative,
+    _ResolutionAccept<S, E>? accept, {
+    bool isEnteredAnchor = false,
+  }) {
     final activeVisiting = visiting ?? {};
     if (!activeVisiting.add(this)) return null;
     try {
@@ -50,6 +70,8 @@ final class JunctionState<S, E> extends BaseState<S, E> {
           activeVisiting,
           originSource,
           incomingKind,
+          tentative,
+          accept,
           isEnteredAnchor: isEnteredAnchor,
         );
         if (!hsm.isRunning) return null;
@@ -63,6 +85,8 @@ final class JunctionState<S, E> extends BaseState<S, E> {
           activeVisiting,
           originSource,
           incomingKind,
+          tentative,
+          accept,
           isEnteredAnchor: isEnteredAnchor,
         );
       }
@@ -72,54 +96,69 @@ final class JunctionState<S, E> extends BaseState<S, E> {
     }
   }
 
+  _JunctionResolution<S, E> _prependBranch(
+    EventHandler<S, E> branch,
+    _JunctionResolution<S, E> downstream,
+  ) => _JunctionResolution<S, E>(
+    directChain: [branch, ...downstream.directChain!],
+    initialChains: downstream.initialChains,
+    entryBranches: downstream.entryBranches,
+    exitBranches: downstream.exitBranches,
+    exitPointArrival: downstream.exitPointArrival,
+    hasDomain: downstream.hasDomain,
+    transitionDomain: downstream.transitionDomain,
+  );
+
+  _JunctionResolution<S, E> _wrapDirectBranch(
+    EventHandler<S, E> branch,
+    _JunctionResolution<S, E> downstream,
+  ) => _JunctionResolution<S, E>(
+    directChain: [branch],
+    initialChains: downstream.initialChains,
+    entryBranches: downstream.entryBranches,
+    exitBranches: downstream.exitBranches,
+    exitPointArrival: downstream.exitPointArrival,
+    hasDomain: downstream.hasDomain,
+    transitionDomain: downstream.transitionDomain,
+  );
+
   _JunctionResolution<S, E>? _resolveBranchDownstream(
     EventHandler<S, E> branch,
     EventData<E>? eventData,
     Set<BaseState<S, E>> visiting,
     BaseState<S, E>? originSource,
-    TransitionKind? incomingKind, {
+    TransitionKind? incomingKind,
+    _TentativeArrivals<S, E>? tentative,
+    _ResolutionAccept<S, E>? accept, {
     bool isEnteredAnchor = false,
   }) {
     final target = branch.target!;
     if (target is JunctionState<S, E>) {
-      final downstream = target._resolveStaticChain(
-        eventData,
-        visiting,
-        originSource,
-        incomingKind,
-        isEnteredAnchor,
-      );
-      if (downstream == null) return null;
-      return _JunctionResolution<S, E>(
-        directChain: [branch, ...downstream.directChain!],
-        initialChains: downstream.initialChains,
-        entryBranches: downstream.entryBranches,
-        exitBranches: downstream.exitBranches,
-      );
+      return target
+          ._resolveStaticChainInternal(
+            eventData,
+            visiting,
+            originSource,
+            incomingKind,
+            tentative,
+            accept == null
+                ? null
+                : (downstream, nextT) =>
+                      accept(_prependBranch(branch, downstream), nextT),
+            isEnteredAnchor: isEnteredAnchor,
+          )
+          ?._transformIfNullAccept(accept, (d) => _prependBranch(branch, d));
     }
 
     if (target is ExitPointState<S, E>) {
-      if (originSource != null &&
-          !identical(originSource, target.owner) &&
-          !originSource.isDescendantOf(target.owner)) {
-        return null;
-      }
-      final arrivingSource =
-          originSource is State<S, E> &&
-              originSource.isDescendantOf(target.owner)
-          ? originSource
-          : this;
-      final downstream = target._resolveArrival(
-        arrivingSource,
+      return _resolveExitPointBranch(
+        branch,
+        target,
         eventData,
-        visiting: visiting,
-      );
-      if (downstream == null) return null;
-      return _JunctionResolution<S, E>(
-        directChain: [branch],
-        initialChains: downstream.initialChains,
-        entryBranches: downstream.entryBranches,
-        exitBranches: downstream.exitBranches,
+        visiting,
+        originSource,
+        tentative,
+        accept,
       );
     }
 
@@ -133,6 +172,8 @@ final class JunctionState<S, E> extends BaseState<S, E> {
         eventData,
         visiting,
         originSource,
+        tentative,
+        accept,
         isEnteredAnchor: isEnteredAnchor,
       );
       if (localRes != null) return localRes.$1;
@@ -145,27 +186,25 @@ final class JunctionState<S, E> extends BaseState<S, E> {
     final effectiveKind = anchor != null && anchor.isAncestorOf(target)
         ? (incomingKind ?? branch.kind)
         : branch.kind;
-    final downstream = _resolveTargetWithAncestors(
+    return _resolveTargetWithAncestors<S, E>(
       effectiveSource,
       target,
       effectiveKind,
       branch.history,
       eventData,
       visiting,
+      tentative,
       startIndex:
           isEnteredAnchor &&
               anchor is ParallelState<S, E> &&
               anchor.isAncestorOf(target)
           ? anchor.path.length - 1
           : null,
-    );
-    if (downstream == null) return null;
-    return _JunctionResolution<S, E>(
-      directChain: [branch],
-      initialChains: downstream.initialChains,
-      entryBranches: downstream.entryBranches,
-      exitBranches: downstream.exitBranches,
-    );
+      accept: accept == null
+          ? null
+          : (downstream, nextT) =>
+                accept(_wrapDirectBranch(branch, downstream), nextT),
+    )?._transformIfNullAccept(accept, (d) => _wrapDirectBranch(branch, d));
   }
 
   /// Handles upward-local completion and region-scoped parallel history for
@@ -176,12 +215,24 @@ final class JunctionState<S, E> extends BaseState<S, E> {
     State<S, E> target,
     EventData<E>? eventData,
     Set<BaseState<S, E>> visiting,
-    BaseState<S, E> originSource, {
+    BaseState<S, E> originSource,
+    _TentativeArrivals<S, E>? tentative,
+    _ResolutionAccept<S, E>? accept, {
     required bool isEnteredAnchor,
   }) {
     if (branch.history == .none) {
       if (target.isAncestorOf(originSource)) {
-        return (_JunctionResolution<S, E>(directChain: [branch]),);
+        return (
+          _emitResolution(
+            _JunctionResolution<S, E>(
+              directChain: [branch],
+              hasDomain: true,
+              transitionDomain: target,
+            ),
+            tentative,
+            accept,
+          ),
+        );
       }
       if (isEnteredAnchor && identical(target, originSource)) {
         if (target is ParallelState<S, E>) {
@@ -191,10 +242,22 @@ final class JunctionState<S, E> extends BaseState<S, E> {
               branch,
               eventData,
               visiting,
+              tentative,
+              accept,
             ),
           );
         }
-        return (_JunctionResolution<S, E>(directChain: [branch]),);
+        return (
+          _emitResolution(
+            _JunctionResolution<S, E>(
+              directChain: [branch],
+              hasDomain: true,
+              transitionDomain: target,
+            ),
+            tentative,
+            accept,
+          ),
+        );
       }
       return null;
     }
@@ -204,20 +267,18 @@ final class JunctionState<S, E> extends BaseState<S, E> {
       originSource,
       branch.history,
     );
-    final downstream = _resolveStaticTarget(
-      historyTarget,
-      eventData,
-      history: regionHistory,
-      visiting: visiting,
-    );
-    if (downstream == null) return (null,);
     return (
-      _JunctionResolution<S, E>(
-        directChain: [branch],
-        initialChains: downstream.initialChains,
-        entryBranches: downstream.entryBranches,
-        exitBranches: downstream.exitBranches,
-      ),
+      _resolveStaticTarget<S, E>(
+        historyTarget,
+        eventData,
+        history: regionHistory,
+        visiting: visiting,
+        tentative: tentative,
+        accept: accept == null
+            ? null
+            : (downstream, nextT) =>
+                  accept(_wrapDirectBranch(branch, downstream), nextT),
+      )?._transformIfNullAccept(accept, (d) => _wrapDirectBranch(branch, d)),
     );
   }
 
@@ -245,16 +306,72 @@ final class JunctionState<S, E> extends BaseState<S, E> {
     EventHandler<S, E> branch,
     EventData<E>? eventData,
     Set<BaseState<S, E>> visiting,
+    _TentativeArrivals<S, E>? tentative,
+    _ResolutionAccept<S, E>? accept,
   ) {
     final targetSub = path[parallel.path.length] as State<S, E>;
-    var merged = _JunctionResolution<S, E>(directChain: [branch]);
-    for (final child in parallel._children) {
-      if (identical(child, targetSub)) continue;
-      final sub = _resolveStaticTarget(child, eventData, visiting: visiting);
-      if (!hsm.isRunning || sub == null) return null;
-      merged = merged._mergeNested(sub);
+    final specs = <_RegionEntrySpec<S, E>>[
+      for (final child in parallel._children)
+        if (!identical(child, targetSub))
+          (
+            target: child,
+            history: .none,
+            isExplicit: false,
+            startIndex: child.path.length,
+            originSource: null,
+          ),
+    ];
+    return parallel
+        ._resolveConcurrentEntry(
+          specs,
+          eventData,
+          visiting,
+          tentative,
+          accept == null
+              ? null
+              : (sub, nextT) => accept(_wrapDirectBranch(branch, sub), nextT),
+        )
+        ?._transformIfNullAccept(accept, (s) => _wrapDirectBranch(branch, s));
+  }
+
+  _JunctionResolution<S, E>? _resolveExitPointBranch(
+    EventHandler<S, E> branch,
+    ExitPointState<S, E> target,
+    EventData<E>? eventData,
+    Set<BaseState<S, E>> visiting,
+    BaseState<S, E>? originSource,
+    _TentativeArrivals<S, E>? tentative,
+    _ResolutionAccept<S, E>? accept,
+  ) {
+    if (originSource != null &&
+        !identical(originSource, target.owner) &&
+        !originSource.isDescendantOf(target.owner)) {
+      return null;
     }
-    return merged;
+    final arrivingSource =
+        originSource is State<S, E> && originSource.isDescendantOf(target.owner)
+        ? originSource
+        : this;
+    return target
+        ._resolveArrival(
+          arrivingSource,
+          eventData,
+          visiting: visiting,
+          tentative: tentative,
+          accept: accept == null
+              ? null
+              : (downstream, nextT) => accept(
+                  _wrapDirectBranch(
+                    branch,
+                    downstream,
+                  )._withDomain(target.owner),
+                  nextT,
+                ),
+        )
+        ?._transformIfNullAccept(
+          accept,
+          (d) => _wrapDirectBranch(branch, d)._withDomain(target.owner),
+        );
   }
 
   /// Enters this junction directly from an [EntryPointState] or
@@ -329,6 +446,9 @@ final class JunctionState<S, E> extends BaseState<S, E> {
       );
       return;
     }
+    final lastJunction = chain.length >= 2
+        ? chain[chain.length - 2].target
+        : this;
     _executeJunctionChain(
       source,
       chain,
@@ -336,6 +456,7 @@ final class JunctionState<S, E> extends BaseState<S, E> {
       eventData: eventData,
       action: incomingAction,
       transitionSource: transitionSource,
+      arrivingVertex: lastJunction,
       overrideExitKind: overrideExitKind,
     );
   }
@@ -352,7 +473,7 @@ final class JunctionState<S, E> extends BaseState<S, E> {
       _executeEnteredChain(chain, eventData);
       return;
     }
-    final resolution = _resolveStaticChain(eventData, null, this, .local, true);
+    final resolution = _resolveStaticChain(eventData, null, this);
     if (resolution == null || !hsm.isRunning) return;
     _runWithResolution(
       resolution,
@@ -399,12 +520,16 @@ final class JunctionState<S, E> extends BaseState<S, E> {
     }
 
     final origin = anchor ?? this;
+    final lastJunction = chain.length >= 2
+        ? chain[chain.length - 2].target
+        : this;
     _executeJunctionChain(
       origin,
       chain,
       kind: .local,
       eventData: eventData,
       action: incomingAction,
+      arrivingVertex: lastJunction,
     );
   }
 
@@ -524,23 +649,76 @@ final class JunctionState<S, E> extends BaseState<S, E> {
 /// Pre-resolved static chains and border-point selections computed during
 /// Phase 1 lookahead so Phase 2 execution never re-evaluates static guards.
 final class _JunctionResolution<S, E> {
+  /// Direct outgoing junction segments when the transition target itself is a
+  /// [JunctionState].
   final List<EventHandler<S, E>>? directChain;
+
+  /// Pre-resolved chains for any [JunctionState] encountered along initial,
+  /// history-default, fork, or border-point entry of the destination.
   final Map<JunctionState<S, E>, List<EventHandler<S, E>>> initialChains;
+
+  /// Pre-selected outgoing branches for composite [EntryPointState]s visited
+  /// during static lookahead.
   final Map<EntryPointState<S, E>, EventHandler<S, E>> entryBranches;
+
+  /// Pre-selected outgoing branches for [ExitPointState]s firing during static
+  /// lookahead.
   final Map<ExitPointState<S, E>, EventHandler<S, E>> exitBranches;
+
+  /// Arrival metadata when the transition terminates at an [ExitPointState].
+  final _ExitPointArrival<S, E>? exitPointArrival;
+
+  /// Whether [transitionDomain] was explicitly folded from one or more
+  /// resolved compound/nested segments (`null` [transitionDomain] with
+  /// `hasDomain: true` means above root, i.e., full-machine exit).
+  final bool hasDomain;
+
+  /// Shallowest enclosing state left unexited across all resolved segments,
+  /// enabling O(1) orthogonal conflict detection in [ParallelState].
+  final BaseState<S, E>? transitionDomain;
 
   const _JunctionResolution({
     this.directChain,
     this.initialChains = const {},
     this.entryBranches = const {},
     this.exitBranches = const {},
+    this.exitPointArrival,
+    this.hasDomain = false,
+    this.transitionDomain,
   });
+}
+
+extension _JunctionResolutionX<S, E> on _JunctionResolution<S, E> {
+  _JunctionResolution<S, E> _withDomain(BaseState<S, E>? domain) =>
+      _JunctionResolution<S, E>(
+        directChain: directChain,
+        initialChains: initialChains,
+        entryBranches: entryBranches,
+        exitBranches: exitBranches,
+        exitPointArrival: exitPointArrival,
+        hasDomain: true,
+        transitionDomain: hasDomain
+            ? _shallowestState(transitionDomain, domain)
+            : domain,
+      );
+
+  _JunctionResolution<S, E> _withDomainIfNullAccept(
+    _ResolutionAccept<S, E>? accept,
+    BaseState<S, E>? domain,
+  ) => accept == null ? _withDomain(domain) : this;
+
+  _JunctionResolution<S, E> _transformIfNullAccept(
+    _ResolutionAccept<S, E>? accept,
+    _JunctionResolution<S, E> Function(_JunctionResolution<S, E>) fn,
+  ) => accept == null ? fn(this) : this;
 
   bool get _isEmpty =>
       directChain == null &&
       initialChains.isEmpty &&
       entryBranches.isEmpty &&
-      exitBranches.isEmpty;
+      exitBranches.isEmpty &&
+      exitPointArrival == null &&
+      !hasDomain;
 
   _JunctionResolution<S, E> _mergeNested(_JunctionResolution<S, E> other) {
     final chains = other.initialChains.isEmpty
@@ -552,15 +730,290 @@ final class _JunctionResolution<S, E> {
     final exits = other.exitBranches.isEmpty
         ? exitBranches
         : {...exitBranches, ...other.exitBranches};
+    final mergedHasDomain = hasDomain || other.hasDomain;
+    final BaseState<S, E>? mergedDomain;
+    if (hasDomain && other.hasDomain) {
+      mergedDomain = _shallowestState(transitionDomain, other.transitionDomain);
+    } else {
+      mergedDomain = hasDomain ? transitionDomain : other.transitionDomain;
+    }
     return _JunctionResolution<S, E>(
       directChain: directChain,
       initialChains: chains,
       entryBranches: entries,
       exitBranches: exits,
+      exitPointArrival: _mergeExitPointArrivals(
+        exitPointArrival,
+        other.exitPointArrival,
+      ),
+      hasDomain: mergedHasDomain,
+      transitionDomain: mergedDomain,
     );
   }
 }
 
+/// Continuation invoked by static resolvers when a [ParallelState] needs
+/// backtracking across coupled orthogonal regions (PSSM §8.5.7.2).
+typedef _ResolutionAccept<S, E> =
+    _JunctionResolution<S, E>? Function(
+      _JunctionResolution<S, E> resolution,
+      _TentativeArrivals<S, E>? tentative,
+    );
+
+_JunctionResolution<S, E>? _emitResolution<S, E>(
+  _JunctionResolution<S, E> res,
+  _TentativeArrivals<S, E>? tentative,
+  _ResolutionAccept<S, E>? accept,
+) => accept == null ? res : accept(res, tentative);
+
+_TentativeArrivals<S, E> _withTentativePark<S, E>(
+  _TentativeArrivals<S, E>? tentative,
+  ExitPointState<S, E> exitPoint,
+  State<S, E> region,
+) {
+  final next = tentative != null
+      ? _cloneTentative(tentative)
+      : <ExitPointState<S, E>, Set<State<S, E>>>{};
+  _recordTentativeParkOnMap(next, exitPoint, region);
+  return next;
+}
+
+void _recordTentativeParkOnMap<S, E>(
+  _TentativeArrivals<S, E> map,
+  ExitPointState<S, E> exitPoint,
+  State<S, E> region,
+) {
+  if (exitPoint.owner case final ParallelState<S, E> parallel) {
+    _pruneRegionFromParallelBarriersOnMap(
+      map,
+      parallel,
+      region,
+      skip: exitPoint,
+    );
+  }
+  (map[exitPoint] ??= {...exitPoint._arrivedRegions}).add(region);
+}
+
+void _clearTentativeBarrierOnMap<S, E>(
+  _TentativeArrivals<S, E> map,
+  ExitPointState<S, E> ep,
+) {
+  if (ep._arrivedRegions.isEmpty) {
+    map.remove(ep);
+  } else {
+    map[ep] = {};
+  }
+}
+
+_TentativeArrivals<S, E> _withoutTentativeBarrier<S, E>(
+  _TentativeArrivals<S, E>? tentative,
+  ExitPointState<S, E> exitPoint,
+) {
+  final next = tentative != null
+      ? _cloneTentative(tentative)
+      : <ExitPointState<S, E>, Set<State<S, E>>>{};
+  if (exitPoint.owner case final ParallelState<S, E> parallel) {
+    _clearActiveParallelBarriersOnMap(next, parallel);
+  } else {
+    _clearTentativeBarrierOnMap(next, exitPoint);
+  }
+  return next;
+}
+
+_TentativeArrivals<S, E>? _seedExitedBarriers<S, E>(
+  BaseState<S, E> source,
+  List<BaseState<S, E>> nextPath,
+  int startIndex,
+  _TentativeArrivals<S, E>? tentative,
+) {
+  if (!source.hsm._hasSynchronizingExitPoints) return tentative;
+  final lca = startIndex > 0 ? nextPath[startIndex - 1] : null;
+  if (lca != null && !lca.isActive) return tentative;
+  final next = tentative != null
+      ? _cloneTentative(tentative)
+      : <ExitPointState<S, E>, Set<State<S, E>>>{};
+  switch (lca) {
+    case null:
+      _clearActiveParallelBarriersOnMap(next, source.hsm._root);
+    case ParallelState<S, E>():
+      _seedExitedParallelLca(next, lca, nextPath);
+    case State<S, E>():
+      if (lca.active case final activeChild?) {
+        _clearActiveParallelBarriersOnMap(next, activeChild);
+      }
+    default:
+      break;
+  }
+  return next.isEmpty && tentative == null ? null : next;
+}
+
+void _seedExitedParallelLca<S, E>(
+  _TentativeArrivals<S, E> map,
+  ParallelState<S, E> lca,
+  List<BaseState<S, E>> nextPath,
+) {
+  final regionIndex = lca.path.length;
+  if (regionIndex < nextPath.length &&
+      nextPath[regionIndex] is! EntryPointState<S, E>) {
+    if (nextPath[regionIndex] case final State<S, E> region) {
+      _clearActiveParallelBarriersOnMap(map, region);
+    }
+    return;
+  }
+  _clearActiveParallelBarriersOnMap(map, lca);
+}
+
+void _clearActiveParallelBarriersOnMap<S, E>(
+  _TentativeArrivals<S, E> map,
+  State<S, E> state,
+) {
+  if (state is ParallelState<S, E>) {
+    for (final ep in state._exitPoints.values) {
+      if (ep.isSynchronizing) _clearTentativeBarrierOnMap(map, ep);
+    }
+    for (final region in state._children) {
+      if (region.isActive) {
+        _clearActiveParallelBarriersOnMap(map, region);
+      }
+    }
+    return;
+  }
+  if (state.active case final activeChild?) {
+    _clearActiveParallelBarriersOnMap(map, activeChild);
+  }
+}
+
+void _pruneRegionFromParallelBarriersOnMap<S, E>(
+  _TentativeArrivals<S, E> map,
+  ParallelState<S, E> parallel,
+  State<S, E> region, {
+  ExitPointState<S, E>? skip,
+}) {
+  for (final ep in parallel._exitPoints.values) {
+    if (!ep.isSynchronizing || identical(ep, skip)) continue;
+    final current = map.containsKey(ep) ? map[ep]! : ep._arrivedRegions;
+    if (current.contains(region)) {
+      final updated = {...current}..remove(region);
+      if (updated.length == ep._arrivedRegions.length &&
+          updated.containsAll(ep._arrivedRegions)) {
+        map.remove(ep);
+      } else {
+        map[ep] = updated;
+      }
+    }
+  }
+}
+
+_ExitPointArrival<S, E>? _mergeExitPointArrivals<S, E>(
+  _ExitPointArrival<S, E>? first,
+  _ExitPointArrival<S, E>? second,
+) {
+  if (first == null) return second;
+  if (second == null) return first;
+  final exitedOwners = Set<State<S, E>>.identity();
+  _collectExitedOwners(first, exitedOwners);
+  _collectExitedOwners(second, exitedOwners);
+  final kept = <_ExitPointArrival<S, E>>[];
+  _collectSurvivingArrivals(first, exitedOwners, kept);
+  _collectSurvivingArrivals(second, exitedOwners, kept);
+  _ExitPointArrival<S, E>? tail;
+  for (var i = kept.length - 1; i >= 0; i--) {
+    final node = kept[i];
+    tail = _ExitPointArrival<S, E>(
+      exitPoint: node.exitPoint,
+      region: node.region,
+      selectedBranch: node.selectedBranch,
+      next: tail,
+    );
+  }
+  return tail;
+}
+
+void _collectExitedOwners<S, E>(
+  _ExitPointArrival<S, E>? head,
+  Set<State<S, E>> out,
+) {
+  for (_ExitPointArrival<S, E>? cur = head; cur != null; cur = cur.next) {
+    if (cur.isFinal) out.add(cur.exitPoint.owner);
+  }
+}
+
+void _collectSurvivingArrivals<S, E>(
+  _ExitPointArrival<S, E>? head,
+  Set<State<S, E>> exitedOwners,
+  List<_ExitPointArrival<S, E>> out,
+) {
+  for (_ExitPointArrival<S, E>? cur = head; cur != null; cur = cur.next) {
+    final owner = cur.exitPoint.owner;
+    if (!cur.isFinal &&
+        exitedOwners.any(
+          (o) => identical(owner, o) || owner.isDescendantOf(o),
+        )) {
+      continue;
+    }
+    out.add(cur);
+  }
+}
+
+/// Returns the shallower of [a] and [b] in the state hierarchy (`null`
+/// represents above-root and is strictly shallower than every state).
+BaseState<S, E>? _shallowestState<S, E>(
+  BaseState<S, E>? a,
+  BaseState<S, E>? b,
+) {
+  if (a == null || b == null) return null;
+  return a.path.length <= b.path.length ? a : b;
+}
+
+/// Computes the transition domain (enclosing unexited state) of a single
+/// resolved transition edge for O(1) orthogonal conflict detection.
+BaseState<S, E>? _edgeDomain<S, E>(
+  BaseState<S, E> source,
+  BaseState<S, E> target,
+  TransitionKind kind,
+  HistoryType history,
+  BaseState<S, E>? lca,
+) {
+  if (target is ExitPointState<S, E>) return target.owner;
+  var domain = lca;
+  if (target is ForkState<S, E>) {
+    domain = _shallowestState(domain, target.lca);
+  }
+  if (domain != null &&
+      identical(domain, target) &&
+      !(kind == .local && history == .none)) {
+    domain = domain.parent;
+  }
+  return domain;
+}
+
+/// Computes the transition domain of a compound static junction [chain]
+/// originating from [source] with [incomingKind].
+BaseState<S, E>? _compoundTransitionDomain<S, E>(
+  BaseState<S, E> source,
+  List<EventHandler<S, E>> chain,
+  TransitionKind incomingKind,
+) {
+  final finalHandler = chain.last;
+  final finalTarget = finalHandler.target!;
+  if (finalTarget is ExitPointState<S, E>) return finalTarget.owner;
+  final (compoundKind, compoundLca) = source._compoundJunctionGeometry(
+    source,
+    chain,
+    incomingKind,
+  );
+  return _edgeDomain(
+    source,
+    finalTarget,
+    compoundKind,
+    finalHandler.history,
+    compoundLca,
+  );
+}
+
+/// Statically validates a transition from [source] to [target], returning a
+/// [_JunctionResolution] if all required static paths succeed, or `null` if
+/// the compound transition is disabled.
 _JunctionResolution<S, E>? _resolveStaticTransition<S, E>(
   BaseState<S, E> source,
   BaseState<S, E> target,
@@ -568,11 +1021,12 @@ _JunctionResolution<S, E>? _resolveStaticTransition<S, E>(
   HistoryType history,
   EventData<E>? eventData, {
   int? startIndex,
+  _TentativeArrivals<S, E>? tentative,
 }) {
   if (!source.hsm._hasStaticPseudostates) return const _JunctionResolution();
 
   if (target is ExitPointState<S, E>) {
-    return target._resolveArrival(source, eventData);
+    return target._resolveArrival(source, eventData, tentative: tentative);
   }
 
   // Direct sibling simple-leaf fast path (no ParallelState exited or entered).
@@ -587,6 +1041,9 @@ _JunctionResolution<S, E>? _resolveStaticTransition<S, E>(
       source.parent is! ParallelState<S, E>) {
     return const _JunctionResolution();
   }
+
+  // Upward local transitions complete the enclosing region without
+  // re-entering target's initial state.
   if (kind == .local &&
       history == .none &&
       target is State<S, E> &&
@@ -594,7 +1051,7 @@ _JunctionResolution<S, E>? _resolveStaticTransition<S, E>(
     return const _JunctionResolution();
   }
   if (target is JunctionState<S, E>) {
-    return target._resolveStaticChain(eventData, null, source, kind);
+    return target._resolveStaticChain(eventData, null, source, kind, tentative);
   }
   return _resolveTargetWithAncestors(
     source,
@@ -603,6 +1060,7 @@ _JunctionResolution<S, E>? _resolveStaticTransition<S, E>(
     history,
     eventData,
     null,
+    tentative,
     startIndex: startIndex,
   );
 }
@@ -630,60 +1088,17 @@ int _transitionStartIndex<S, E>(
   return lca == null ? 0 : lca.path.length;
 }
 
-bool _hasParallelAncestor<S, E>(List<BaseState<S, E>> path, int startIndex) {
-  for (var i = startIndex; i < path.length - 1; i++) {
-    if (path[i] is ParallelState<S, E>) return true;
-  }
-  return false;
-}
-
-bool _resolveEnteredParallelSiblings<S, E>(
-  BaseState<S, E> target,
+int _nextEnteredParallelIndex<S, E>(
+  List<BaseState<S, E>> path,
   int startIndex,
-  EventData<E>? eventData,
-  Set<BaseState<S, E>>? visiting,
-  Map<JunctionState<S, E>, List<EventHandler<S, E>>> chains,
-  Map<EntryPointState<S, E>, EventHandler<S, E>> entries,
-  Map<ExitPointState<S, E>, EventHandler<S, E>> exits,
 ) {
-  final path = target.path;
   for (var i = startIndex; i < path.length - 1; i++) {
-    if (path[i] case final ParallelState<S, E> parallel) {
-      if (path[i + 1] is EntryPointState<S, E>) continue;
-      if (!_resolveUntargetedRegions(
-        parallel,
-        path[i + 1],
-        eventData,
-        visiting,
-        chains,
-        entries,
-        exits,
-      )) {
-        return false;
-      }
+    if (path[i] is ParallelState<S, E> &&
+        path[i + 1] is! EntryPointState<S, E>) {
+      return i;
     }
   }
-  return true;
-}
-
-bool _resolveUntargetedRegions<S, E>(
-  ParallelState<S, E> parallel,
-  BaseState<S, E> targetedRegion,
-  EventData<E>? eventData,
-  Set<BaseState<S, E>>? visiting,
-  Map<JunctionState<S, E>, List<EventHandler<S, E>>> chains,
-  Map<EntryPointState<S, E>, EventHandler<S, E>> entries,
-  Map<ExitPointState<S, E>, EventHandler<S, E>> exits,
-) {
-  for (final region in parallel._children) {
-    if (identical(region, targetedRegion)) continue;
-    final sub = _resolveStaticTarget(region, eventData, visiting: visiting);
-    if (!parallel.hsm.isRunning || sub == null) return false;
-    chains.addAll(sub.initialChains);
-    entries.addAll(sub.entryBranches);
-    exits.addAll(sub.exitBranches);
-  }
-  return true;
+  return -1;
 }
 
 ParallelState<S, E>? _reenteringParallelLca<S, E>(
@@ -697,36 +1112,12 @@ ParallelState<S, E>? _reenteringParallelLca<S, E>(
     for (final region in lcaParallel._children) {
       if (!identical(region, targetRegion) &&
           !region.isActive &&
-          !lcaParallel._isArrivedAtJoin(region)) {
+          !lcaParallel._isArrivedAtBarrier(region)) {
         return lcaParallel;
       }
     }
   }
   return null;
-}
-
-bool _resolveInactiveParallelSiblings<S, E>(
-  ParallelState<S, E> parallel,
-  BaseState<S, E> targetedRegion,
-  EventData<E>? eventData,
-  Set<BaseState<S, E>>? visiting,
-  Map<JunctionState<S, E>, List<EventHandler<S, E>>> chains,
-  Map<EntryPointState<S, E>, EventHandler<S, E>> entries,
-  Map<ExitPointState<S, E>, EventHandler<S, E>> exits,
-) {
-  for (final region in parallel._children) {
-    if (identical(region, targetedRegion) ||
-        region.isActive ||
-        parallel._isArrivedAtJoin(region)) {
-      continue;
-    }
-    final sub = _resolveStaticTarget(region, eventData, visiting: visiting);
-    if (!parallel.hsm.isRunning || sub == null) return false;
-    chains.addAll(sub.initialChains);
-    entries.addAll(sub.entryBranches);
-    exits.addAll(sub.exitBranches);
-  }
-  return true;
 }
 
 _JunctionResolution<S, E>? _resolveTargetWithAncestors<S, E>(
@@ -735,200 +1126,350 @@ _JunctionResolution<S, E>? _resolveTargetWithAncestors<S, E>(
   TransitionKind kind,
   HistoryType history,
   EventData<E>? eventData,
-  Set<BaseState<S, E>>? visiting, {
+  Set<BaseState<S, E>>? visiting,
+  _TentativeArrivals<S, E>? tentative, {
   int? startIndex,
+  _ResolutionAccept<S, E>? accept,
 }) {
-  final downstream = _resolveStaticTarget(
+  final index = startIndex ?? _transitionStartIndex(source, target, kind);
+  final effectiveTentative = _seedExitedBarriers(
+    source,
+    target.path,
+    index,
+    tentative,
+  );
+  final lcaParallel = _reenteringParallelLca(target.path, index);
+  if (lcaParallel != null) {
+    final targetRegion = target.path[index];
+    final specs = <_RegionEntrySpec<S, E>>[
+      for (final region in lcaParallel._children)
+        if (identical(region, targetRegion))
+          (
+            target: target,
+            history: history,
+            isExplicit: true,
+            startIndex: index,
+            originSource: null,
+          )
+        else if (!region.isActive && !lcaParallel._isArrivedAtBarrier(region))
+          (
+            target: region,
+            history: .none,
+            isExplicit: false,
+            startIndex: region.path.length,
+            originSource: null,
+          ),
+    ];
+    return lcaParallel._resolveConcurrentEntry(
+      specs,
+      eventData,
+      visiting,
+      effectiveTentative,
+      accept,
+      false,
+    );
+  }
+  return _resolveTargetFromIndex(
+    target,
+    index,
+    history,
+    eventData,
+    visiting,
+    effectiveTentative,
+    accept: accept,
+  );
+}
+
+_JunctionResolution<S, E>? _resolveTargetFromIndex<S, E>(
+  BaseState<S, E> target,
+  int startIndex,
+  HistoryType history,
+  EventData<E>? eventData,
+  Set<BaseState<S, E>>? visiting,
+  _TentativeArrivals<S, E>? tentative, {
+  _ResolutionAccept<S, E>? accept,
+  bool wrapJunction = false,
+  BaseState<S, E>? junctionAnchor,
+}) {
+  if (wrapJunction &&
+      target is ForkState<S, E> &&
+      (visiting?.contains(target) ?? false)) {
+    return _resolveForkFromIndex(
+      target,
+      target._targetsLca!,
+      startIndex,
+      eventData,
+      visiting!,
+      tentative,
+      accept,
+    );
+  }
+  if (wrapJunction && target is JunctionState<S, E> && junctionAnchor != null) {
+    return _resolveWrappedInitialJunction(
+      target,
+      junctionAnchor,
+      eventData,
+      visiting,
+      tentative,
+      accept,
+    );
+  }
+  final path = target.path;
+  final parIdx = _nextEnteredParallelIndex(path, startIndex);
+  if (parIdx >= 0) {
+    final parallel = path[parIdx] as ParallelState<S, E>;
+    final targetRegion = path[parIdx + 1];
+    final specs = <_RegionEntrySpec<S, E>>[
+      for (final region in parallel._children)
+        if (identical(region, targetRegion))
+          (
+            target: target,
+            history: history,
+            isExplicit: true,
+            startIndex: parIdx + 1,
+            originSource: junctionAnchor,
+          )
+        else
+          (
+            target: region,
+            history: .none,
+            isExplicit: false,
+            startIndex: region.path.length,
+            originSource: null,
+          ),
+    ];
+    return parallel._resolveConcurrentEntry(
+      specs,
+      eventData,
+      visiting,
+      tentative,
+      accept,
+    );
+  }
+
+  if (wrapJunction && target is JunctionState<S, E>) {
+    return _resolveWrappedInitialJunction(
+      target,
+      target,
+      eventData,
+      visiting,
+      tentative,
+      accept,
+    );
+  }
+
+  return _resolveStaticTarget(
     target,
     eventData,
     history: history,
     visiting: visiting,
-  );
-  if (!source.hsm.isRunning || downstream == null) return null;
-
-  final index = startIndex ?? _transitionStartIndex(source, target, kind);
-  final lcaParallel = _reenteringParallelLca(target.path, index);
-  if (!_hasParallelAncestor(target.path, index) && lcaParallel == null) {
-    return downstream;
-  }
-
-  final chains = Map<JunctionState<S, E>, List<EventHandler<S, E>>>.of(
-    downstream.initialChains,
-  );
-  final entries = Map<EntryPointState<S, E>, EventHandler<S, E>>.of(
-    downstream.entryBranches,
-  );
-  final exits = Map<ExitPointState<S, E>, EventHandler<S, E>>.of(
-    downstream.exitBranches,
-  );
-
-  if (lcaParallel != null &&
-      !_resolveInactiveParallelSiblings(
-        lcaParallel,
-        target.path[index],
-        eventData,
-        visiting,
-        chains,
-        entries,
-        exits,
-      )) {
-    return null;
-  }
-  if (!_resolveEnteredParallelSiblings(
-    target,
-    index,
-    eventData,
-    visiting,
-    chains,
-    entries,
-    exits,
-  )) {
-    return null;
-  }
-  return _JunctionResolution<S, E>(
-    initialChains: chains,
-    entryBranches: entries,
-    exitBranches: exits,
+    tentative: tentative,
+    accept: accept,
   );
 }
+
+_JunctionResolution<S, E>? _resolveWrappedInitialJunction<S, E>(
+  JunctionState<S, E> target,
+  BaseState<S, E> anchor,
+  EventData<E>? eventData,
+  Set<BaseState<S, E>>? visiting,
+  _TentativeArrivals<S, E>? tentative,
+  _ResolutionAccept<S, E>? accept,
+) => target
+    ._resolveStaticChainInternal(
+      eventData,
+      visiting,
+      anchor,
+      .local,
+      tentative,
+      accept == null
+          ? null
+          : (sub, nextT) => accept(_wrapInitialJunction(target, sub), nextT),
+      isEnteredAnchor: true,
+    )
+    ?._transformIfNullAccept(accept, (s) => _wrapInitialJunction(target, s));
+
+_JunctionResolution<S, E> _wrapInitialJunction<S, E>(
+  JunctionState<S, E> junction,
+  _JunctionResolution<S, E> sub,
+) => _JunctionResolution<S, E>(
+  initialChains: {junction: sub.directChain!, ...sub.initialChains},
+  entryBranches: sub.entryBranches,
+  exitBranches: sub.exitBranches,
+  exitPointArrival: sub.exitPointArrival,
+  hasDomain: sub.hasDomain,
+  transitionDomain: sub.transitionDomain,
+)._withDomain(_compoundTransitionDomain(junction, sub.directChain!, .local));
 
 _JunctionResolution<S, E>? _resolveStaticTarget<S, E>(
   BaseState<S, E> target,
   EventData<E>? eventData, {
   HistoryType history = .none,
   Set<BaseState<S, E>>? visiting,
+  _TentativeArrivals<S, E>? tentative,
+  _ResolutionAccept<S, E>? accept,
 }) => switch (target) {
-  EntryPointState<S, E>() => target._resolveStaticEntry(eventData, visiting),
-  JunctionState<S, E>() => target._resolveStaticChain(eventData, visiting),
+  EntryPointState<S, E>() => target._resolveStaticEntry(
+    eventData,
+    visiting,
+    tentative,
+    accept,
+  ),
+  ExitPointState<S, E>() => target._resolveArrival(
+    target.owner,
+    eventData,
+    visiting: visiting,
+    tentative: tentative,
+    accept: accept,
+  ),
+  JunctionState<S, E>() => target._resolveStaticChainInternal(
+    eventData,
+    visiting,
+    null,
+    null,
+    tentative,
+    accept,
+  ),
   ParallelState<S, E>() => _resolveParallelEntry(
     target,
     eventData,
     history,
     visiting,
+    tentative,
+    accept,
   ),
-  ForkState<S, E>() => _resolveForkEntry(target, eventData, visiting),
+  ForkState<S, E>() => _resolveForkEntry(
+    target,
+    eventData,
+    visiting,
+    tentative,
+    accept,
+  ),
   State<S, E>() =>
     target.isSimple
-        ? const _JunctionResolution()
-        : _resolveCompositeEntry(target, eventData, history, visiting),
+        ? _emitResolution(const _JunctionResolution(), tentative, accept)
+        : _resolveCompositeEntry(
+            target,
+            eventData,
+            history,
+            visiting,
+            tentative,
+            accept,
+          ),
   ChoiceState<S, E>() ||
   JoinState<S, E>() ||
-  ExitPointState<S, E>() ||
   FinalState<S, E>() ||
-  TerminateState<S, E>() => const _JunctionResolution(),
+  TerminateState<S, E>() => _emitResolution(
+    const _JunctionResolution(),
+    tentative,
+    accept,
+  ),
 };
 
 _JunctionResolution<S, E>? _resolveForkEntry<S, E>(
   ForkState<S, E> fork,
   EventData<E>? eventData,
   Set<BaseState<S, E>>? visiting,
+  _TentativeArrivals<S, E>? tentative,
+  _ResolutionAccept<S, E>? accept,
 ) {
   final p = fork._targetsLca;
-  if (p == null) return const _JunctionResolution();
+  if (p == null) {
+    return _emitResolution(const _JunctionResolution(), tentative, accept);
+  }
 
   final activeVisiting = visiting ?? {};
   if (!activeVisiting.add(fork)) return null;
   try {
-    final chains = <JunctionState<S, E>, List<EventHandler<S, E>>>{};
-    final entries = <EntryPointState<S, E>, EventHandler<S, E>>{};
-    final exits = <ExitPointState<S, E>, EventHandler<S, E>>{};
     final outerStart = fork.lca == null ? 0 : fork.lca!.path.length;
-    if (!_resolveEnteredParallelSiblings(
+    final effectiveTentative = _seedExitedBarriers(
+      fork,
+      p.path,
+      outerStart,
+      tentative,
+    );
+    return _resolveForkFromIndex<S, E>(
+      fork,
       p,
       outerStart,
       eventData,
       activeVisiting,
-      chains,
-      entries,
-      exits,
-    )) {
-      return null;
-    }
-
-    for (final region in p._children) {
-      final branch = p._findTransitionForRegion(region, fork.children);
-      if (!_resolveForkRegion(
-        p,
-        region,
-        branch,
-        eventData,
-        activeVisiting,
-        chains,
-        entries,
-        exits,
-      )) {
-        return null;
-      }
-    }
-    return _JunctionResolution<S, E>(
-      initialChains: chains,
-      entryBranches: entries,
-      exitBranches: exits,
-    );
+      effectiveTentative,
+      accept == null
+          ? null
+          : (res, nextT) => accept(res._withDomain(fork.lca), nextT),
+    )?._withDomainIfNullAccept(accept, fork.lca);
   } finally {
     activeVisiting.remove(fork);
   }
 }
 
-bool _resolveForkRegion<S, E>(
+_JunctionResolution<S, E>? _resolveForkFromIndex<S, E>(
+  ForkState<S, E> fork,
   ParallelState<S, E> p,
-  State<S, E> region,
-  ForkTransition<S, E>? branch,
+  int startIndex,
   EventData<E>? eventData,
   Set<BaseState<S, E>> visiting,
-  Map<JunctionState<S, E>, List<EventHandler<S, E>>> chains,
-  Map<EntryPointState<S, E>, EventHandler<S, E>> entries,
-  Map<ExitPointState<S, E>, EventHandler<S, E>> exits,
+  _TentativeArrivals<S, E>? tentative,
+  _ResolutionAccept<S, E>? accept,
 ) {
-  if (branch == null) {
-    final sub = _resolveStaticTarget(region, eventData, visiting: visiting);
-    if (!p.hsm.isRunning || sub == null) return false;
-    chains.addAll(sub.initialChains);
-    entries.addAll(sub.entryBranches);
-    exits.addAll(sub.exitBranches);
-    return true;
-  }
-
-  final branchTarget = branch.target;
-  if (!_resolveEnteredParallelSiblings(
-    branchTarget,
-    p.path.length,
-    eventData,
-    visiting,
-    chains,
-    entries,
-    exits,
-  )) {
-    return false;
-  }
-
-  if (branchTarget is JunctionState<S, E>) {
-    final sub = branchTarget._resolveStaticChain(
+  final parIdx = _nextEnteredParallelIndex(p.path, startIndex);
+  if (parIdx >= 0) {
+    final outer = p.path[parIdx] as ParallelState<S, E>;
+    final targetRegion = p.path[parIdx + 1];
+    final specs = <_RegionEntrySpec<S, E>>[
+      for (final region in outer._children)
+        if (identical(region, targetRegion))
+          (
+            target: fork,
+            history: .none,
+            isExplicit: true,
+            startIndex: parIdx + 1,
+            originSource: null,
+          )
+        else
+          (
+            target: region,
+            history: .none,
+            isExplicit: false,
+            startIndex: region.path.length,
+            originSource: null,
+          ),
+    ];
+    return outer._resolveConcurrentEntry(
+      specs,
       eventData,
       visiting,
-      branchTarget,
-      .local,
-      true,
+      tentative,
+      accept,
     );
-    if (!p.hsm.isRunning || sub == null) return false;
-    chains[branchTarget] = sub.directChain!;
-    chains.addAll(sub.initialChains);
-    entries.addAll(sub.entryBranches);
-    exits.addAll(sub.exitBranches);
-    return true;
   }
-
-  final sub = _resolveStaticTarget(
-    branchTarget,
+  final specs = <_RegionEntrySpec<S, E>>[
+    for (final region in p._children)
+      switch (p._findTransitionForRegion(region, fork.children)) {
+        final branch? => (
+          target: branch.target,
+          history: branch.history,
+          isExplicit: true,
+          startIndex: p.path.length,
+          originSource: null,
+        ),
+        null => (
+          target: region,
+          history: .none,
+          isExplicit: false,
+          startIndex: region.path.length,
+          originSource: null,
+        ),
+      },
+  ];
+  return p._resolveConcurrentEntry(
+    specs,
     eventData,
-    history: branch.history,
-    visiting: visiting,
+    visiting,
+    tentative,
+    accept,
   );
-  if (!p.hsm.isRunning || sub == null) return false;
-  chains.addAll(sub.initialChains);
-  entries.addAll(sub.entryBranches);
-  exits.addAll(sub.exitBranches);
-  return true;
 }
 
 _JunctionResolution<S, E>? _resolveParallelEntry<S, E>(
@@ -936,20 +1477,27 @@ _JunctionResolution<S, E>? _resolveParallelEntry<S, E>(
   EventData<E>? eventData,
   HistoryType history,
   Set<BaseState<S, E>>? visiting,
+  _TentativeArrivals<S, E>? tentative,
+  _ResolutionAccept<S, E>? accept,
 ) {
   final HistoryType regionHistory = history == .deep ? .deep : .none;
-  var merged = _JunctionResolution<S, E>();
-  for (final region in parallel._children) {
-    final sub = _resolveStaticTarget(
-      region,
-      eventData,
-      history: regionHistory,
-      visiting: visiting,
-    );
-    if (!parallel.hsm.isRunning || sub == null) return null;
-    merged = merged._mergeNested(sub);
-  }
-  return merged;
+  final specs = <_RegionEntrySpec<S, E>>[
+    for (final region in parallel._children)
+      (
+        target: region,
+        history: regionHistory,
+        isExplicit: false,
+        startIndex: region.path.length,
+        originSource: null,
+      ),
+  ];
+  return parallel._resolveConcurrentEntry(
+    specs,
+    eventData,
+    visiting,
+    tentative,
+    accept,
+  );
 }
 
 _JunctionResolution<S, E>? _resolveCompositeEntry<S, E>(
@@ -957,24 +1505,23 @@ _JunctionResolution<S, E>? _resolveCompositeEntry<S, E>(
   EventData<E>? eventData,
   HistoryType history,
   Set<BaseState<S, E>>? visiting,
+  _TentativeArrivals<S, E>? tentative,
+  _ResolutionAccept<S, E>? accept,
 ) {
   final entryTarget = _compositeStaticEntryTarget(state, history);
-  if (entryTarget == null) return const _JunctionResolution();
+  if (entryTarget == null) {
+    return _emitResolution(const _JunctionResolution(), tentative, accept);
+  }
   final (nextTarget, nextHistory) = entryTarget;
 
   if (nextTarget is JunctionState<S, E>) {
-    final sub = nextTarget._resolveStaticChain(
+    return _resolveWrappedInitialJunction(
+      nextTarget,
+      state,
       eventData,
       visiting,
-      state,
-      .local,
-      true,
-    );
-    if (sub == null) return null;
-    return _JunctionResolution<S, E>(
-      initialChains: {nextTarget: sub.directChain!, ...sub.initialChains},
-      entryBranches: sub.entryBranches,
-      exitBranches: sub.exitBranches,
+      tentative,
+      accept,
     );
   }
   return _resolveTargetWithAncestors(
@@ -984,7 +1531,9 @@ _JunctionResolution<S, E>? _resolveCompositeEntry<S, E>(
     nextHistory,
     eventData,
     visiting,
+    tentative,
     startIndex: state.path.length,
+    accept: accept,
   );
 }
 
