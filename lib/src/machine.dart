@@ -111,7 +111,21 @@ final class Machine<S, E> {
     // onEnter or initial actions queue until the initial tree finishes
     // entering and completion events drain, then drain user events in FIFO order.
     _runWithEventLock(() {
-      _root._enter([_root], 0);
+      if (_hasStaticPseudostates) {
+        final resolution = _resolveStaticTarget(_root, null);
+        if (!isRunning) return;
+        if (resolution == null) {
+          throw StateError(
+            'Machine($name) could not start because an initial static '
+            'pseudostate or border point on ${_root.id} had no valid path.',
+          );
+        }
+        _root._runWithResolution(resolution, () {
+          _root._enter([_root], 0);
+        });
+      } else {
+        _root._enter([_root], 0);
+      }
       _drainCompletionQueue();
       // Skip onMachineStarted if an entry or completion callback stopped,
       // terminated, or completed the machine during startup.
@@ -247,7 +261,10 @@ final class Machine<S, E> {
   void _clearRuntimeState() {
     _completionQueue.clear();
     _queuedCompletions.clear();
+    _pendingDeferredReleases.clear();
     _pendingJunctionChains = null;
+    _pendingEntryBranches = null;
+    _inResolvedTransition = false;
     final activitiesToCancel = <State<S, E>>[];
     for (final state in _states.values) {
       if (state is JoinState<S, E>) {
@@ -328,9 +345,12 @@ final class Machine<S, E> {
   final Queue<_QueuedWork<S, E>> _eventQueue = Queue<_QueuedWork<S, E>>();
   final Queue<State<S, E>> _completionQueue = Queue<State<S, E>>();
   final Set<State<S, E>> _queuedCompletions = {};
+  final Set<EventData<E>> _pendingDeferredReleases = {};
   Map<JunctionState<S, E>, List<EventHandler<S, E>>>? _pendingJunctionChains;
+  Map<EntryPointState<S, E>, EventHandler<S, E>>? _pendingEntryBranches;
   StreamController<Machine<S, E>>? _settling;
   bool _hasStaticPseudostates = false;
+  bool _inResolvedTransition = false;
 
   /// Enqueues [state] for completion evaluation at the end of the current RTC
   /// step with deduplication.
@@ -373,14 +393,18 @@ final class Machine<S, E> {
   /// Drains pending async completion events, routing errors to
   /// [MachineObserver.onAsyncError] without escaping `Future.doWhile`.
   void _drainAsyncCompletions() {
-    while (isRunning && _completionQueue.isNotEmpty) {
-      final state = _completionQueue.removeFirst();
-      _queuedCompletions.remove(state);
-      try {
-        state._checkCompletion();
-      } catch (error, stackTrace) {
-        observer.onAsyncError(state, error, stackTrace);
+    try {
+      while (isRunning && _completionQueue.isNotEmpty) {
+        final state = _completionQueue.removeFirst();
+        _queuedCompletions.remove(state);
+        try {
+          state._checkCompletion();
+        } catch (error, stackTrace) {
+          observer.onAsyncError(state, error, stackTrace);
+        }
       }
+    } finally {
+      _flushPendingDeferredReplays();
     }
   }
 
@@ -413,14 +437,20 @@ final class Machine<S, E> {
   /// Returns a serializer for this machine.
   Serializer<S, E> get serializer => Serializer<S, E>();
 
-  /// Deduplicates and sorts [released] deferred events by arrival ID, then
-  /// prepends them once to the front of [_eventQueue] in FIFO order.
-  void _flushDeferredReplays(Set<EventData<E>> released) {
-    if (!isRunning || released.isEmpty) return;
+  /// Deduplicates and sorts deferred events released during the current RTC
+  /// step by arrival ID, then prepends them once to the front of
+  /// [_eventQueue] in FIFO order.
+  void _flushPendingDeferredReplays() {
+    if (_pendingDeferredReleases.isEmpty) return;
+    if (!isRunning) {
+      _pendingDeferredReleases.clear();
+      return;
+    }
     final ordered = [
-      for (final deferral in released)
+      for (final deferral in _pendingDeferredReleases)
         if (!deferral.handled) deferral,
     ]..sort((a, b) => a.id.compareTo(b.id));
+    _pendingDeferredReleases.clear();
     for (final deferral in ordered.reversed) {
       _eventQueue.addFirst(_EventWork<S, E>.retry(deferral));
     }
@@ -475,6 +505,11 @@ final class Machine<S, E> {
       threw = true;
       rethrow;
     } finally {
+      if (!threw) {
+        _flushPendingDeferredReplays();
+      } else {
+        _pendingDeferredReleases.clear();
+      }
       if (!threw &&
           isRunning &&
           (_eventQueue.isNotEmpty || _completionQueue.isNotEmpty)) {
@@ -552,6 +587,8 @@ final class Machine<S, E> {
       _drainCompletionQueue();
     } catch (error, stackTrace) {
       observer.onAsyncError(state, error, stackTrace);
+    } finally {
+      _flushPendingDeferredReplays();
     }
   }
 
@@ -589,6 +626,8 @@ final class Machine<S, E> {
           completer.completeError(error, stackTrace);
         }
       }
+    } finally {
+      _flushPendingDeferredReplays();
     }
   }
 

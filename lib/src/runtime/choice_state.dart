@@ -79,9 +79,9 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
     if (deadEndTarget != null) {
       throw StateError(
         'ChoiceState($id) matched a guarded transition to $deadEndTarget, '
-        'but a downstream JunctionBlueprint had no passing guard or '
-        'defaultTransition after the source state already exited. Add a '
-        'defaultTransition to the downstream junction, or use a '
+        'but a downstream JunctionBlueprint or border point had no passing '
+        'guard or defaultTransition after the source state already exited. Add '
+        'a defaultTransition to the downstream junction, or use a '
         'JunctionBlueprint instead of ChoiceBlueprint for static lookahead.',
       );
     }
@@ -100,10 +100,11 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
     if (resolution == null) {
       throw StateError(
         'ChoiceState($id) defaultTransition to $defaultTarget could not reach a '
-        'valid state because a downstream JunctionBlueprint had no passing '
-        'guard or defaultTransition after the source state already exited. Add '
-        'a defaultTransition to the downstream junction, or use a '
-        'JunctionBlueprint instead of ChoiceBlueprint for static lookahead.',
+        'valid state because a downstream JunctionBlueprint or border point '
+        'had no passing guard or defaultTransition after the source state '
+        'already exited. Add a defaultTransition to the downstream junction, '
+        'or use a JunctionBlueprint instead of ChoiceBlueprint for static '
+        'lookahead.',
       );
     }
 

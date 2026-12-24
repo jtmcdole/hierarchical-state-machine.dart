@@ -769,12 +769,11 @@ base class State<S, E> extends BaseState<S, E> {
     if (target is JunctionState<S, E>) {
       if (hsm._pendingJunctionChains?.remove(target) case final chain?) {
         hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
-        _executeJunctionChain(
-          this,
+        target._executeEnteredChain(
           chain,
-          kind: .local,
-          eventData: eventData,
-          action: action,
+          eventData,
+          source: this,
+          incomingAction: action,
         );
         return;
       }
@@ -783,17 +782,57 @@ base class State<S, E> extends BaseState<S, E> {
         null,
         this,
         .local,
+        true,
       );
-      if (resolution == null || !hsm.isRunning) return;
+      if (!hsm.isRunning) return;
+      if (resolution == null) {
+        throw StateError(
+          'State($id) initial transition to $target could not reach a valid '
+          'state because a downstream JunctionBlueprint or border point had '
+          'no passing guard or defaultTransition.',
+        );
+      }
       hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
-      _runWithJunctionResolution(
+      _runWithResolution(
         resolution,
-        () => _executeJunctionChain(
-          this,
+        () => target._executeEnteredChain(
           resolution.directChain!,
-          kind: .local,
+          eventData,
+          source: this,
+          incomingAction: action,
+        ),
+      );
+      return;
+    }
+    if (!hsm._inResolvedTransition &&
+        hsm._hasStaticPseudostates &&
+        (target is ForkState<S, E> ||
+            target is EntryPointState<S, E> ||
+            (target is State<S, E> && !target.isSimple))) {
+      final resolution = _resolveStaticTransition(
+        this,
+        target,
+        .local,
+        .none,
+        eventData,
+        startIndex: path.length,
+      );
+      if (!hsm.isRunning) return;
+      if (resolution == null) {
+        throw StateError(
+          'State($id) initial transition to $target could not reach a valid '
+          'state because a downstream JunctionBlueprint or border point had '
+          'no passing guard or defaultTransition.',
+        );
+      }
+      hsm._notifyInternalTransition(this, eventData?.event, eventData?.data);
+      _runWithResolution(
+        resolution,
+        () => _transition(
+          target,
           eventData: eventData,
           action: action,
+          lca: this,
         ),
       );
       return;
