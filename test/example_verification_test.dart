@@ -97,5 +97,46 @@ void main() {
         ]),
       );
     });
+
+    test('border_points.dart compiles and runs', () async {
+      final result = await Process.run('dart', [
+        'run',
+        'example/border_points.dart',
+      ], stdoutEncoding: utf8);
+
+      expect(
+        result.exitCode,
+        0,
+        reason:
+            'Example should run successfully\n'
+            'STDOUT: ${result.stdout}\n'
+            'STDERR: ${result.stderr}',
+      );
+
+      expect(
+        LineSplitter.split(result.stdout as String),
+        containsAllInOrder([
+          'Compiled DeploymentWorkflow with EntryPoint and ExitPoint ports',
+          '1. Warm start into session::entry(warm)',
+          '  enter session',
+          '  action: warm resume',
+          '   ready active: true',
+          '2. Chain session::exit(success) -> pipeline::entry(fast)',
+          '  exit session',
+          '  enter pipeline',
+          '   pipeline active: compileFast=true, testFast=true, telemetry=true',
+          '3. Synchronize buildDone + testsDone through pipeline::exit(success)',
+          '   after buildDone, pipeline still active: true',
+          '   testsDone while releaseApproved=false handled: false',
+          '  exit pipeline',
+          '  action: promote release',
+          '   deployed active: true',
+          '4. Reset and cold start with hasWarmCache=true',
+          '  enter session',
+          '   cachedInit active: true',
+          '5. PlantUML includes border stereotypes: entryPoint=true, exitPoint=true',
+        ]),
+      );
+    });
   });
 }

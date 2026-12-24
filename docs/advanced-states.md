@@ -430,7 +430,144 @@ The compiler enforces UML §14.2.3.7 and reports violations as `JoinValidationEr
 2. A join must receive at least two incoming completion transitions.
 3. The lowest common ancestor of all incoming sources must be a `ParallelBlueprint`, and each source must belong to a distinct orthogonal region.
 4. The join itself must reside outside its source `ParallelBlueprint`.
-5. The join must define at least one outgoing transition (or `defaultTransition`) with a non-null target.
+5. The join must define at least one outgoing transition (or `defaultTransition`) with a non-null target or exit port.
+
+## EntryPoint and ExitPoint border pseudostates
+
+Use `entryPoints` and `exitPoints` on a `CompositeBlueprint` or `ParallelBlueprint` to expose named border ports (PSSM §8.5.7.2). Callers connect to those ports without coupling to internal substates.
+
+Define enum types for your entry and exit ports. Standard `MachineBlueprint<S, E>` accepts any `Enum` value using qualified names such as `EntryPort.warm`. When you want Dart dot-shorthand (`.warm`, `.abort`) and compile-time port type checks, build the tree with `PortMachineBlueprint<S, E, EntryPort, ExitPort>`:
+
+```dart
+enum EntryPort { warm, cold, fast }
+enum ExitPort { success, abort }
+
+final blueprint = PortMachineBlueprint<AppState, AppEvent, EntryPort, ExitPort>(
+  root: .composite(
+    id: .root,
+    initial: .idle,
+    children: [
+      .composite(
+        id: .idle,
+        on: {
+          .warmStart: .to(target: .session, entry: .warm),
+          .coldStart: .to(target: .session, entry: .cold),
+        },
+      ),
+      .composite(
+        id: .session,
+        initial: .fullInit,
+        entryPoints: {
+          .warm: .to(target: .ready),
+          .cold: .any([
+            .to(target: .cachedInit, guard: (_, _) => isCached),
+            .to(target: .fullInit),
+          ]),
+          // Perform default entry on session (PSSM Entry 002-A).
+          .fast: .defaultEntry(),
+        },
+        exitPoints: {
+          .success: .to(target: .deployed),
+          .abort: .to(target: .error, action: (_, _) => logAbort()),
+        },
+        children: [
+          .composite(id: .cachedInit),
+          .composite(id: .fullInit),
+          .composite(
+            id: .ready,
+            on: {
+              .done: .to(exit: .success),
+              .fault: .to(exit: .abort),
+            },
+          ),
+        ],
+      ),
+      .composite(id: .deployed),
+      .composite(id: .error),
+    ],
+  ),
+);
+```
+
+### EntryPoint behavior
+
+Entering a state through an `EntryPoint` runs callbacks in strict PSSM order:
+
+1. Exit the source state up to the lowest common ancestor, then run the incoming transition action.
+2. Enter the owning state (`owner.entry`).
+3. Run the selected `EntryPoint` outgoing action, then enter the target substate.
+
+Three outgoing shapes are supported in `entryPoints`:
+
+- `.to(target: ...)` enters a single substate (or chains into a nested `EntryPoint`).
+- `.any([...])` depends on the owning state type. On a composite state, it evaluates guards statically before the source exits (matching `TransitionBlueprint.any([...])` and `JunctionBlueprint`, not dynamic `ChoiceBlueprint`). On a `ParallelBlueprint`, it fans out concurrently into distinct regions while untargeted regions take their default `initial` states. If any parallel entry branch carries a guard, all branch guards must return `true` before the transition fires (PSSM `Entry 002-E`).
+- `.defaultEntry()` enters the owning state and runs its default entry behavior (PSSM `Entry 002-A` and `Entry 002-D`). Composite states enter their `initial` child, and parallel states enter every region by default.
+
+### ExitPoint behavior
+
+Leaving a state through an `ExitPoint` runs callbacks in strict PSSM order:
+
+1. Exit the internal source state up to the owning state, then run the incoming transition action.
+2. Exit the owning state (including any remaining active parallel regions and `owner.exit`).
+3. Run the selected `ExitPoint` outgoing action, then enter the outer target.
+
+Two outgoing shapes are supported in `exitPoints`:
+
+- `.to(target: ...)` (or `.to(exit: ...)`) routes to a single outer target (or chains into an enclosing `ExitPoint`) with an optional guard and action.
+- `.any([...])` evaluates guarded outgoing branches statically before exiting the source state (matching `TransitionBlueprint.any([...])` and `JunctionBlueprint`), selecting the first branch whose guard returns `true`.
+
+```mermaid
+flowchart LR
+    entry_fast(["entry: fast"])
+    exit_success(["exit: success"])
+    exit_abort(["exit: abort"])
+    deployed["deployed"]
+    error["error"]
+
+    subgraph pipeline["pipeline (Parallel)"]
+        subgraph buildRegion["buildRegion"]
+            compileDefault["compileDefault"]
+            compileFast["compileFast"]
+        end
+        subgraph testRegion["testRegion"]
+            testDefault["testDefault"]
+            testFast["testFast"]
+        end
+        subgraph telemetryRegion["telemetryRegion"]
+            telemetryActive["telemetryActive"]
+        end
+    end
+
+    entry_fast --> compileFast
+    entry_fast --> testFast
+    compileFast -->|buildDone| exit_success
+    testFast -->|testsDone| exit_success
+    compileFast -->|abort| exit_abort
+    exit_success -->|"[releaseApproved]"| deployed
+    exit_abort --> error
+```
+
+On a `ParallelBlueprint`, the number of incoming regions determines whether an `ExitPoint` preempts or synchronizes:
+
+- One incoming region exits every active region and the parallel state right away.
+- Two or more incoming regions act as an orthogonal barrier. Earlier regions exit up to the parallel state and park without exiting sibling regions. Once the final required region arrives and an outgoing guard passes, the parallel state exits and the outgoing branch runs.
+
+When an internal transition writes `.to(exit: .abort)`, the compiler walks up the ancestor chain to the nearest composite or parallel state declaring `.abort`. Pass `owner: AppState.outer` when you want to target a shadowed exit point on an outer ancestor.
+
+### Validation rules for border points
+
+The compiler checks border points during `compile()` and reports violations as `BorderPointValidationError` (alongside `MissingStateError`, `JoinValidationError`, `InvalidInitialStateError`, and `TransitionError`):
+
+1. Only composite and parallel states can declare `entryPoints` or `exitPoints` (never simple leaf states).
+2. Every `entry:` target must exist on the target state. Every `exit:` target must resolve to a strict enclosing ancestor. On a composite state, an `EntryPoint` can also pass through directly to an `ExitPoint` on the same owner (rejected on `ParallelBlueprint`).
+3. Incoming transitions and intermediate border branches targeting another border point cannot set `history` (put `history` on the final outgoing border branch instead).
+4. Incoming `EntryPoint` transitions must start outside the owner (where the default `kind` normalizes to `TransitionKind.external`), or start on the owner itself with explicit `TransitionKind.external` (descendants must exit via an `ExitPoint` or outer pseudostate first). UML 2.5.1 §14.2.4.9 rejects `TransitionKind.local` transitions terminating on an `EntryPoint` of the source or an enclosing ancestor. Outgoing `EntryPoint` branches reject `TransitionKind.external` and must target vertices inside the owner (or an `ExitPoint` on the same composite owner).
+5. Incoming `ExitPoint` transitions must start inside the owner (or from the owner with `TransitionKind.local` through an interior `JunctionBlueprint` per PSSM `Transition 011-D`; external transitions and sources outside the owner cannot route through an interior `JunctionBlueprint` to an `ExitPoint`), and outgoing branches must target vertices outside or on the boundary of the owner. Outgoing `ExitPoint` branches targeting another `ExitPoint` reject explicit `TransitionKind.local`.
+6. On a `ParallelBlueprint`, an `EntryPoint` cannot target the same orthogonal region twice, and an `ExitPoint` cannot receive two incoming edges from the same region. On a non-orthogonal composite state, an `ExitPoint` accepts at most one incoming edge.
+7. Cycles formed only by border points and pseudostates (without passing through an active state) are rejected.
+8. All `entryPoints` on one state must have unique `'<EnumType>.<portName>'` keys, and all `exitPoints` on one state must have unique keys.
+
+See [example/border_points.dart](../example/border_points.dart) for a complete runnable workflow using `EntryPoint` and `ExitPoint` ports.
 
 ## Terminate pseudostates
 
@@ -479,10 +616,11 @@ sequenceDiagram
 )
 ```
 
-Two rules keep deferred events consistent across nested and parallel states:
+Three rules keep deferred events consistent across nested and parallel states:
 
 - If the next active state also defers the event, it goes back into that state's deferred queue.
 - Inside a parallel state, if any active region defers an event while a sibling region has a matching handler, the deferral takes priority and the sibling transition does not run (matching PSSM `Deferred 004-A/B`).
+- Composite and nested-parallel direct children of a `ParallelBlueprint` act as orthogonal regions. They cannot declare `defer` (`InvalidRegionError`, per UML 2.5.1 §14.2.2 and PSSM §8.5.5). Place `defer` on a substate inside the region or on the enclosing `ParallelBlueprint`.
 
 ## Next steps
 

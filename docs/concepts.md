@@ -19,7 +19,7 @@ flowchart LR
 Separating the blueprint from the runtime machine gives you three benefits:
 
 - You can compile one blueprint into many independent `Machine` instances.
-- The compiler checks for duplicate IDs, missing targets, invalid initial states, pseudostate cycles, invalid forks, invalid joins, and negative timer durations before your code runs.
+- The compiler checks for duplicate IDs, missing targets, invalid initial states, pseudostate cycles, invalid forks, invalid joins, invalid border points, and negative timer durations before your code runs.
 - The compiler precomputes state paths and lowest common ancestors (LCAs), so transitions do not search the tree at runtime.
 
 ```dart
@@ -226,12 +226,13 @@ The engine follows UML 2.5.1 and PSSM v1.0 closely. It implements pooled complet
 | History on transitions and parallel deep history | Transitions specify `history: .shallow` or `.deep`, and `CompositeBlueprint` holds optional default history transitions; targeting a `ParallelBlueprint` with `.deep` restores all regions deeply. | History pseudostates belong to a single `Region`; restoring all regions in UML requires a `fork` to each region's `H*`. |
 | Implicit `Region` model | Direct children of `ParallelBlueprint` are its orthogonal regions without a separate `Region` class. | Separate `Region` metaclass without `entry` or `exit` behaviors. |
 | Deterministic declaration order | `TransitionBlueprint.any`, `ChoiceBlueprint.transitions`, `JunctionBlueprint.transitions`, and orthogonal regions evaluate in declaration order, short-circuiting on the first passing guard. | UML and PSSM leave equal-priority tie-breaking and region ordering non-deterministic. |
-| Required `defaultTransition` on `ChoiceBlueprint` | Compile-time required fallback prevents deadlocked choices unless a matched guarded branch dead-ends on a `JunctionBlueprint` (or composite with an initial junction) and no later guarded branch resolves, or `defaultTransition` itself dead-ends (both throw `StateError` without falling back to `defaultTransition`). | UML §14.2.3.7 recommends an `[else]` branch but leaves omission as a runtime fault. |
+| Required `defaultTransition` on `ChoiceBlueprint` | Compile-time required fallback prevents deadlocked choices unless a matched guarded branch dead-ends on a `JunctionBlueprint` or border point (or composite with an initial junction) and no later guarded branch resolves, or `defaultTransition` itself dead-ends (both throw `StateError` without falling back to `defaultTransition`). | UML §14.2.3.7 recommends an `[else]` branch but leaves omission as a runtime fault. |
 | Graceful `Machine.stop()` | `stop()` exits active states bottom-up through `root`, completes pending `handle()` futures with `false`, and closes `onSettled`. | UML and PSSM define only abrupt `Terminate` without a graceful exit-running stop. |
-| JSON `Serializer` and wake-up | Snapshots active states, history, deferrals, completion flags, and partial join arrivals with a SHA-1 fingerprint; `decode()` runs `entry` top-down without running `initial` transitions. | Outside UML and PSSM. |
+| JSON `Serializer` and wake-up | Snapshots active states, history, deferrals, completion flags, partial join arrivals, and partial exit-point arrivals with a SHA-1 fingerprint; `decode()` runs `entry` top-down without running `initial` transitions. | Outside UML and PSSM. |
 | Blueprint transforms and `MachineObserver` | Immutable `copyWith` and `replaceState` replace UML behavioral inheritance, and `MachineObserver` provides passive tracing hooks. | UML §14.3 Redefinition and PSSM harness tracing. |
+| `EntryPoint` and `ExitPoint` ports | First-class `EntryPointState` and `ExitPointState` border pseudostates owned by composite and parallel states; use `PortMachineBlueprint<S, E, Ent, Ext>` for enum dot-shorthand, or `MachineBlueprint<S, E>` for qualified multi-enum ports. | UML §14.2.3.7 and PSSM §8.5.7.2 `ConnectionPointActivation`. |
 | Deferred `handle()` resolution | `handle()` resolves to `true` as soon as a state defers the event, avoiding deadlocks for single-threaded Dart callers (without guaranteeing eventual handling on replay). | PSSM `Deferred 007` blocks synchronous `CallEvent` callers until replay; async `SignalEvent` is fire-and-forget. |
 
 ## Next steps
 
-Read [Advanced states](advanced-states.md) to learn about parallel regions, completion transitions, `doActivity`, `after` timers, history restoration, `Choice`, `Junction`, `Fork`, `Join`, `Terminate`, and event deferral.
+Read [Advanced states](advanced-states.md) to learn about parallel regions, completion transitions, `doActivity`, `after` timers, history restoration, `Choice`, `Junction`, `Fork`, `Join`, `EntryPoint`, `ExitPoint`, `Terminate`, and event deferral.

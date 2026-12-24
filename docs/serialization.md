@@ -1,6 +1,6 @@
 # Serialization
 
-You can save a running machine to a JSON string and restore it later into a new `Machine` instance. Serialization preserves active states, composite history pointers, deferred events, region completion flags, partially arrived join branches, and event ID counters.
+You can save a running machine to a JSON string and restore it later into a new `Machine` instance. Serialization preserves active states, composite history pointers, deferred events, region completion flags, partially arrived join branches, partially arrived orthogonal exit-point regions, and event ID counters.
 
 ## How serialization works
 
@@ -81,7 +81,7 @@ await restored!.serializer.decode(
 
 A normal `start()` call enters the root state and walks `initial` transitions. Calling `start()` during restoration would overwrite the saved states.
 
-Instead, `decode()` restores active flags, history pointers, completion flags, partial join arrivals, and deferred queues. It validates active-tree consistency (throwing `FormatException` on corrupt snapshots) and marks the machine as running. Next, it invokes `observer.onStateEnter(state)` and `state.onEnter` top-down in breadth-first declaration order, restarting each active state's `doActivity` and full `after` timer durations. Finally, it invokes `observer.onMachineStarted(machine)`.
+Instead, `decode()` restores active flags, history pointers, completion flags, partial join arrivals, partial exit-point arrivals, and deferred queues. It validates active-tree consistency (throwing `FormatException` on corrupt snapshots) and marks the machine as running. Next, it invokes `observer.onStateEnter(state)` and `state.onEnter` top-down in breadth-first declaration order, restarting each active state's `doActivity` and full `after` timer durations. Finally, it invokes `observer.onMachineStarted(machine)`.
 
 This wake-up step restarts ongoing activities and full relative timers automatically without running `initial` transitions or resurrecting exited regions.
 
@@ -123,10 +123,10 @@ The encoder writes a deterministic JSON object with five top-level keys:
 
 Each field has a specific role:
 
-- `states` lists every state sorted by ID. Composite entries store `active`, `activeId`, `historyId`, `deferrals`, and `completed` (when a region completed via an upward local transition without an active `FinalState`). `ParallelState` entries store `active`, `deferrals`, and `completed` without `activeId` or `historyId`. `JoinState` entries include `arrived` when one or more branches have arrived without triggering the join yet.
+- `states` lists every state sorted by ID. Composite entries store `active`, `activeId`, `historyId`, `deferrals`, and `completed` (when a region completed via an upward local transition without an active `FinalState`). `ParallelState` entries store `active`, `deferrals`, `completed`, and `exitPointArrivals` (when one or more regions are parked at a synchronizing `ExitPoint`) without `activeId` or `historyId`. `exitPointArrivals` maps `"<EnumType>.<portName>"` to a sorted list of arrived region IDs; colliding keys on the same state are rejected during `compile()`. `JoinState` entries include `arrived` when one or more branches have arrived without triggering the join yet.
 - `deferred` is a shared event pool. Storing IDs in `deferrals` keeps a single shared `EventData` object when multiple regions of a parallel state defer the same event.
 - `nextEventId` preserves the per-machine event counter so new events never collide with restored deferred IDs.
-- `fingerprint` is a SHA-1 hash of the machine name, sorted state IDs, parent state IDs, state types, and each state's `defer` set.
+- `fingerprint` is a SHA-1 hash of the machine name, state IDs, parent IDs, state types, `defer` sets, and synchronizing `ExitPoint` barriers. Machines without synchronizing exit points keep their exact 3.0.0 fingerprints. Because exit-point keys use `port.runtimeType`, keep synchronizing port enum names stable across builds. Do not obfuscate or minify persisted port enums in JS or Wasm builds.
 
 ## Handling blueprint changes with fingerprints
 

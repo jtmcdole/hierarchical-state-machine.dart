@@ -1,3 +1,34 @@
+## 4.0.0
+
+Version 4.0.0 adds OMG PSSM v1.0 `EntryPoint` and `ExitPoint` border pseudostates (`§8.5.7.2`). They support typed enum ports, static guard lookahead, orthogonal entry fan-out, and barrier synchronization across orthogonal exits.
+
+> Upgrading from 3.x? Read the [3.x to 4.0 migration guide](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/migration.md#migrating-from-3x-to-40) for breaking API updates.
+
+### New features
+
+- Add first-class `entryPoints` and `exitPoints` declarations on `CompositeBlueprint` and `ParallelBlueprint` using `BorderTransitionBlueprint` (`.to(...)`, `.any([...])`, and `.defaultEntry()`).
+- Add `PortMachineBlueprint<S, E, Ent, Ext>` for Dart enum dot-shorthand (`.warm`, `.abort`) and compile-time port checks. Standard `<S, E>` typedefs stay compatible with `MachineBlueprint<S, E>`.
+- Support `entry:`, `exit:`, and `owner:` targets across event transitions, completions, `after` timers, `ChoiceBlueprint`, `JunctionBlueprint`, `ForkBlueprint`, `JoinBlueprint`, and history defaults.
+- Support static guard lookahead across chained border points and concurrent `ParallelBlueprint` entry fan-out (with default entry for untargeted regions). Also support composite `EntryPoint -> ExitPoint` pass-through and nested orthogonal `ExitPoint` barriers.
+- Add `BorderPointValidationError`, `StateType.entryPoint`, `StateType.exitPoint`, `HsmState.debugLabel`, and `HsmState.port` for compile-time validation and observer diagnostics.
+- Add a runnable border-point example in `example/border_points.dart` and expand `docs/advanced-states.md`, `docs/concepts.md`, `docs/serialization.md`, and `docs/plantuml.md`.
+
+### Serialization and PlantUML
+
+- Persist partial orthogonal `ExitPoint` arrivals in `Serializer` snapshots (`exitPointArrivals`). Hash synchronizing `ExitPoint` definitions into the SHA-1 fingerprint while keeping borderless 3.0.0 fingerprints unchanged.
+- Reject colliding `'<EnumType>.<portName>'` border port keys on the same owning state at compile time, and reject active leaf regions or pseudostate `exitPointArrivals` during `decode()`.
+- Render `<<entryPoint>>` and `<<exitPoint>>` nodes, chained border arrows, same-owner pass-throughs, and outer `JoinBlueprint -> ExitPoint` edges in `PlantUmlEncoder`. Omit `--`/`||` separators per `ParallelBlueprint` only when it contains cross-region pseudostates or border points, or when edges cross its region boundaries.
+
+### Breaking changes
+
+- Add `BorderPointValidationError` to the sealed `ValidationError` hierarchy and add `entryPoint` and `exitPoint` to `StateType`, requiring exhaustive switches to handle the new variants.
+- Add nullable `String? get debugLabel` and `Enum? get port` to the sealed `HsmState` interface.
+- Make `DefaultTransitionBlueprint.target` and `DefaultCompletionBlueprint.target` nullable (`S?`) so default branches can target `exit:` ports. Update their `copyWith` `target` parameter to `({S? to})? target`.
+- Parameterize `BasicBlueprintHelpers` and blueprint `copyWith` extensions over port type parameters (`<S, E, Ent, Ext>`, `<S, Ent, Ext>`, `<S, E, Ent>`, and `<S, Ent>`) to preserve port types when transforming `PortMachineBlueprint` trees.
+- Reject `defer` sets on composite and nested-parallel direct children of a `ParallelBlueprint` (`InvalidRegionError`, per UML 2.5.1 §14.2.2 and PSSM §8.5.5).
+- Make `Machine.start()` throw `StateError` without entering the root state when an initial `JunctionBlueprint`, `ForkBlueprint`, `EntryPoint`, or `ExitPoint` chain has no passing guard or `defaultTransition`.
+- See the [3.x to 4.0 migration guide](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/migration.md#migrating-from-3x-to-40) for upgrade details.
+
 ## 3.0.0
 
 Version 3.0.0 aligns `hierarchical_state_machine` with UML 2.5.1 and PSSM v1.0. It seals the blueprint hierarchy, adds static junctions, join barriers, cancelable activities, relative timers, and default history transitions, and upgrades orthogonal dispatch and serialization.
