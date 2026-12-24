@@ -22,8 +22,8 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
 
   /// Compiles the blueprint into a runnable [Machine].
   ///
-  /// Returns a tuple containing the compiled [Machine] (if successful) and a list
-  /// of [ValidationError]s encountered during compilation.
+  /// Returns a tuple containing the compiled [Machine] (if successful) and a
+  /// list of [ValidationError]s encountered during compilation.
   (Machine<S, E>?, List<ValidationError>) compile({
     void Function()? onTerminated,
     MachineObserver<S, E>? observer,
@@ -53,17 +53,18 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       return (null, errors);
     }
 
-    // Pass 1b: Instantiate first-class EntryPointState nodes on composite
-    // and parallel owners before resolving transitions so incoming edges can
-    // target EntryPointState directly.
-    final borders = _BorderPointCompiler<S, E>(
+    // Pass 2: Register and wire first-class EntryPoint / ExitPoint border
+    // pseudostates directly on their owning states.
+    final borderCompiler = _BorderPointCompiler<S, E>(
       machine: machine,
       statesMap: statesMap,
       defToState: defToState,
       errors: errors,
-    )..registerDeclarations(root);
+    );
+    borderCompiler.registerDeclarations(root);
+    borderCompiler.wireBorderBranches();
 
-    // Pass 2: Resolve transition targets, initial states, joins, and cycles.
+    // Pass 3: Resolve transition targets, initial states, joins, and cycles.
     final resolvedStates = Set<BaseState<S, E>>.identity();
     final incomingByJoin = <JoinState<S, E>, List<State<S, E>>>{};
     _resolveHierarchy(
@@ -72,13 +73,19 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       defToState,
       resolvedStates,
       incomingByJoin,
-      borders,
+      borderCompiler,
       errors,
     );
-    borders.wireBorderBranches();
-    _finalizeJoins(defToState, statesMap, incomingByJoin, errors);
+    _finalizeJoins(
+      defToState,
+      statesMap,
+      incomingByJoin,
+      borderCompiler,
+      errors,
+    );
     _detectPseudostateCycles(defToState, errors);
-    borders.finalize();
+    // Pass 4: Finalize orthogonal exit-point barriers and border-point cycles.
+    borderCompiler.finalize();
 
     if (errors.isNotEmpty) {
       return (null, errors);
@@ -167,7 +174,6 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
           errors,
         );
       case ForkBlueprint<S, E>():
-        // children will be filled in resolve.
         return _recordState(
           def,
           ForkState<S, E>(def.id, hsm, parent: parent, children: []),
@@ -205,14 +211,11 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     for (final event in def.defer) {
       parallel.addDeferral(event);
     }
-    // record state before visiting the children.
     _recordState(def, parallel, statesMap, defToState, errors);
     if (def.children.isEmpty) {
       errors.add(InvalidRegionError<S>(null, def.id));
     }
     for (final childDef in def.children) {
-      // Each direct child of a parallel state is an orthogonal region and must
-      // be a composite or nested parallel state, not a pseudo-state or final.
       if (childDef is! CompositeBlueprint<S, E> &&
           childDef is! ParallelBlueprint<S, E>) {
         errors.add(InvalidRegionError(childDef.id, def.id));
@@ -262,7 +265,6 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     for (final event in def.defer) {
       composite.addDeferral(event);
     }
-    // record state before visiting the children.
     _recordState(def, composite, statesMap, defToState, errors);
     for (final childDef in def.children) {
       _createState(childDef, composite, hsm, statesMap, defToState, errors);
@@ -276,7 +278,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     Set<BaseState<S, E>> resolvedStates,
     Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
-    _BorderPointCompiler<S, E> borders,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
     final state = defToState[def];
@@ -290,7 +292,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
           defToState,
           resolvedStates,
           incomingByJoin,
-          borders,
+          borderCompiler,
           errors,
         );
       case (
@@ -304,18 +306,18 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
           defToState,
           resolvedStates,
           incomingByJoin,
-          borders,
+          borderCompiler,
           errors,
         );
       case (final ForkBlueprint<S, E> fork, final ForkState<S, E> s):
-        _resolveFork(fork, s, statesMap, errors);
+        _resolveFork(fork, s, statesMap, borderCompiler, errors);
       case (final ChoiceBlueprint<S, E> choice, final ChoiceState<S, E> s):
-        _resolveChoice(choice, s, statesMap, errors);
+        _resolveChoice(choice, s, statesMap, borderCompiler, errors);
       case (
         final JunctionBlueprint<S, E> junction,
         final JunctionState<S, E> s,
       ):
-        _resolveJunction(junction, s, statesMap, errors);
+        _resolveJunction(junction, s, statesMap, borderCompiler, errors);
       case _:
         break;
     }
@@ -325,17 +327,22 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     ChoiceBlueprint<S, E> def,
     ChoiceState<S, E> choice,
     Map<S, BaseState<S, E>> statesMap,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
     final defaultDef = def.defaultTransition;
     final defaultHandler = _resolveBranch(
       choice,
       targetId: defaultDef.target,
+      entry: defaultDef.entry,
+      exit: defaultDef.exit,
+      owner: defaultDef.owner,
       guard: null,
       action: defaultDef.action,
       kind: defaultDef.kind,
       history: defaultDef.history,
       statesMap: statesMap,
+      borderCompiler: borderCompiler,
       errors: errors,
       missingContext: 'default transition',
       joinContext: 'choice default',
@@ -345,18 +352,20 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       choice.defaultChoice = defaultHandler;
     }
 
-    // Recursively expand TransitionBlueprint.any branches in declaration order
-    // so each leaf branch becomes a guarded choice transition.
     for (final trans in def.transitions) {
       for (final branch in trans.transitions) {
         final handler = _resolveBranch(
           choice,
           targetId: branch.target,
+          entry: branch.entry,
+          exit: branch.exit,
+          owner: branch.owner,
           guard: branch.guard,
           action: branch.action,
           kind: branch.kind,
           history: branch.history,
           statesMap: statesMap,
+          borderCompiler: borderCompiler,
           errors: errors,
           missingContext: 'choice option',
           joinContext: 'choice option',
@@ -373,6 +382,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     JunctionBlueprint<S, E> def,
     JunctionState<S, E> junction,
     Map<S, BaseState<S, E>> statesMap,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
     final flatBranches = [
@@ -394,11 +404,15 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       final handler = _resolveBranch(
         junction,
         targetId: branchDef.target,
+        entry: branchDef.entry,
+        exit: branchDef.exit,
+        owner: branchDef.owner,
         guard: branchDef.guard,
         action: branchDef.action,
         kind: branchDef.kind,
         history: branchDef.history,
         statesMap: statesMap,
+        borderCompiler: borderCompiler,
         errors: errors,
         missingContext: 'junction transition',
         joinContext: 'junction',
@@ -413,11 +427,15 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       junction.defaultBranch = _resolveBranch(
         junction,
         targetId: defaultDef.target,
+        entry: defaultDef.entry,
+        exit: defaultDef.exit,
+        owner: defaultDef.owner,
         guard: null,
         action: defaultDef.action,
         kind: defaultDef.kind,
         history: defaultDef.history,
         statesMap: statesMap,
+        borderCompiler: borderCompiler,
         errors: errors,
         missingContext: 'junction default transition',
         joinContext: 'junction default',
@@ -429,16 +447,41 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
   EventHandler<S, E>? _resolveBranch(
     BaseState<S, E> source, {
     required S? targetId,
+    Enum? entry,
+    Enum? exit,
+    S? owner,
     required GuardFunction<E?, Object?>? guard,
     required ActionFunction<E?, Object?>? action,
     required TransitionKind kind,
     required HistoryType history,
     required Map<S, BaseState<S, E>> statesMap,
+    required _BorderPointCompiler<S, E> borderCompiler,
     required List<ValidationError> errors,
     required String missingContext,
     required String joinContext,
     required String historyPrefix,
   }) {
+    if (entry != null || exit != null || owner != null) {
+      final target = borderCompiler.resolveIncomingTarget(
+        source,
+        targetId: targetId,
+        entry: entry,
+        exit: exit,
+        explicitOwner: owner,
+        history: history,
+      );
+      if (target == null) return null;
+      return _buildBorderEventHandler(
+        source,
+        target,
+        borderCompiler: borderCompiler,
+        guard: guard,
+        action: action,
+        kind: kind,
+        errors: errors,
+      );
+    }
+
     if (targetId == null) {
       errors.add(
         TransitionError<S>(
@@ -478,39 +521,38 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     return handler;
   }
 
+  EventHandler<S, E> _buildBorderEventHandler(
+    BaseState<S, E> source,
+    BaseState<S, E> target, {
+    required _BorderPointCompiler<S, E> borderCompiler,
+    required GuardFunction<E?, Object?>? guard,
+    required ActionFunction<E?, Object?>? action,
+    required TransitionKind kind,
+    required List<ValidationError> errors,
+  }) {
+    final (effectiveKind, lca) = _borderEdgeGeometry(
+      source,
+      target,
+      kind,
+      borderCompiler,
+      errors,
+    );
+    return EventHandler<S, E>(
+      target: target,
+      guard: guard,
+      action: action,
+      kind: effectiveKind,
+    )..lca = lca;
+  }
+
   void _resolveFork(
     ForkBlueprint<S, E> def,
     ForkState<S, E> fork,
     Map<S, BaseState<S, E>> statesMap,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
-    for (final transDef in def.transitions) {
-      final targetId = transDef.target;
-      final target = statesMap[targetId];
-      if (target == null) {
-        errors.add(MissingStateError(targetId, def.id, 'fork branch'));
-        continue;
-      }
-      _rejectNonCompletionJoinTarget(target, def.id, 'fork', errors);
-
-      final forkTrans = ForkTransition(
-        target: target,
-        action: transDef.action,
-        history: transDef.history,
-      );
-
-      _validateParallelHistory(
-        fork,
-        target,
-        forkTrans.history,
-        errors,
-        prefix: 'fork transition',
-      );
-
-      fork.children.add(forkTrans);
-    }
-
-    // 1. Fork states must have more than one target states.
+    _populateForkBranches(def, fork, statesMap, borderCompiler, errors);
     if (fork.children.length < 2) {
       errors.add(
         ForkValidationError(
@@ -519,27 +561,21 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         ),
       );
     }
-
     if (fork.children.isEmpty) return;
 
     final targets = [for (final child in fork.children) child.target];
-
-    // 2. The LCA of all the targets must be a parallel state.
     final lca = targets.lca();
     if (lca is! ParallelState<S, E>) {
       errors.add(
         ForkValidationError(
           fork.id,
-          'The Lowest Common Ancestor of all fork targets must be a ParallelState. '
-          'Found: $lca',
+          'The Lowest Common Ancestor of all fork targets must be a '
+          'ParallelState. Found: $lca',
         ),
       );
       return;
     }
 
-    // Compute the exit boundary between this fork and its target parallel
-    // state, rejecting forks placed inside their own target parallel state or
-    // crossing directly between orthogonal regions of an enclosing parallel.
     final p = fork.targetsLca = lca;
     if (fork.isDescendantOf(p)) {
       errors.add(
@@ -554,24 +590,88 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     fork.lca = exitLca;
     _validateOrthogonalTransition(fork, p, exitLca, errors);
 
-    // 3. Number of targets <= number of orthogonal regions.
-    final regions = p.regions;
-    if (fork.children.length > regions.length) {
+    if (fork.children.length > p.regions.length) {
       errors.add(
         ForkValidationError(
           fork.id,
-          'Number of fork targets (${fork.children.length}) exceeds the number of '
-          'orthogonal regions (${regions.length}) in $p.',
+          'Number of fork targets (${fork.children.length}) exceeds the number '
+          'of orthogonal regions (${p.regions.length}) in $p.',
         ),
       );
     }
+    _validateForkRegions(fork, p, targets, errors);
+  }
 
-    // 4. Each orthogonal region targeted at most once.
+  void _populateForkBranches(
+    ForkBlueprint<S, E> def,
+    ForkState<S, E> fork,
+    Map<S, BaseState<S, E>> statesMap,
+    _BorderPointCompiler<S, E> borderCompiler,
+    List<ValidationError> errors,
+  ) {
+    for (final transDef in def.transitions) {
+      final target = _resolveForkBranchTarget(
+        def,
+        fork,
+        transDef,
+        statesMap,
+        borderCompiler,
+        errors,
+      );
+      if (target == null) continue;
+      final forkTrans = ForkTransition(
+        target: target,
+        action: transDef.action,
+        history: transDef.history,
+      );
+      _validateParallelHistory(
+        fork,
+        target,
+        forkTrans.history,
+        errors,
+        prefix: 'fork transition',
+      );
+      fork.children.add(forkTrans);
+    }
+  }
+
+  BaseState<S, E>? _resolveForkBranchTarget(
+    ForkBlueprint<S, E> def,
+    ForkState<S, E> fork,
+    ForkTransitionBlueprint<S, E> transDef,
+    Map<S, BaseState<S, E>> statesMap,
+    _BorderPointCompiler<S, E> borderCompiler,
+    List<ValidationError> errors,
+  ) {
+    if (transDef.entry != null) {
+      return borderCompiler.resolveIncomingTarget(
+        fork,
+        targetId: transDef.target,
+        entry: transDef.entry,
+        exit: null,
+        explicitOwner: null,
+        history: transDef.history,
+      );
+    }
+    final target = statesMap[transDef.target];
+    if (target == null) {
+      errors.add(MissingStateError(transDef.target, def.id, 'fork branch'));
+      return null;
+    }
+    _rejectNonCompletionJoinTarget(target, def.id, 'fork', errors);
+    return target;
+  }
+
+  void _validateForkRegions(
+    ForkState<S, E> fork,
+    ParallelState<S, E> p,
+    List<BaseState<S, E>> targets,
+    List<ValidationError> errors,
+  ) {
     final regionMap = <BaseState<S, E>, BaseState<S, E>>{};
     for (final target in targets) {
       final path = target.path;
       final pIndex = path.indexOf(p);
-
       if (pIndex == -1 || pIndex == path.length - 1) {
         errors.add(
           ForkValidationError(
@@ -583,6 +683,15 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       }
 
       final region = path[pIndex + 1];
+      if (region is! State<S, E>) {
+        errors.add(
+          ForkValidationError(
+            fork.id,
+            'Target $target does not belong to an orthogonal region of $p.',
+          ),
+        );
+        continue;
+      }
       final other = regionMap[region];
       if (other != null) {
         errors.add(
@@ -594,7 +703,6 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         );
         continue;
       }
-
       regionMap[region] = target;
     }
   }
@@ -606,7 +714,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     Set<BaseState<S, E>> resolvedStates,
     Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
-    _BorderPointCompiler<S, E> borders,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
     if (def.initial case final initialId?) {
@@ -636,6 +744,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       state,
       'shallow history default',
       statesMap,
+      borderCompiler,
       errors,
     );
     state.deepHistoryDefault = _resolveHistoryDefault(
@@ -644,19 +753,28 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       state,
       'deep history default',
       statesMap,
+      borderCompiler,
       errors,
     );
 
-    _resolveTransitions(def.id, state, def.on, statesMap, borders, errors);
+    _resolveTransitions(
+      def.id,
+      state,
+      def.on,
+      statesMap,
+      borderCompiler,
+      errors,
+    );
     _resolveCompletions(
       def.id,
       state,
       def.completion,
       statesMap,
       incomingByJoin,
+      borderCompiler,
       errors,
     );
-    _resolveAfter(def.id, state, def.after, statesMap, errors);
+    _resolveAfter(def.id, state, def.after, statesMap, borderCompiler, errors);
 
     for (final childDef in def.children) {
       _resolveHierarchy(
@@ -665,7 +783,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         defToState,
         resolvedStates,
         incomingByJoin,
-        borders,
+        borderCompiler,
         errors,
       );
     }
@@ -677,9 +795,27 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     State<S, E> state,
     String context,
     Map<S, BaseState<S, E>> statesMap,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
     if (defaultDef == null) return null;
+    if (defaultDef.entry != null) {
+      final ownerState = statesMap[defaultDef.target];
+      if (ownerState != null && !ownerState.isDescendantOf(state)) {
+        errors.add(InvalidInitialStateError(defaultDef.target, stateId));
+        return null;
+      }
+      final target = borderCompiler.resolveIncomingTarget(
+        state,
+        targetId: defaultDef.target,
+        entry: defaultDef.entry,
+        exit: null,
+        explicitOwner: null,
+        history: .none,
+      );
+      if (target == null) return null;
+      return (target, defaultDef.action);
+    }
     final target = statesMap[defaultDef.target];
     if (target == null) {
       errors.add(MissingStateError(defaultDef.target, stateId, context));
@@ -700,19 +836,27 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     Set<BaseState<S, E>> resolvedStates,
     Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
-    _BorderPointCompiler<S, E> borders,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
-    _resolveTransitions(def.id, state, def.on, statesMap, borders, errors);
+    _resolveTransitions(
+      def.id,
+      state,
+      def.on,
+      statesMap,
+      borderCompiler,
+      errors,
+    );
     _resolveCompletions(
       def.id,
       state,
       def.completion,
       statesMap,
       incomingByJoin,
+      borderCompiler,
       errors,
     );
-    _resolveAfter(def.id, state, def.after, statesMap, errors);
+    _resolveAfter(def.id, state, def.after, statesMap, borderCompiler, errors);
 
     for (final childDef in def.children) {
       _resolveHierarchy(
@@ -721,7 +865,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         defToState,
         resolvedStates,
         incomingByJoin,
-        borders,
+        borderCompiler,
         errors,
       );
     }
@@ -732,18 +876,16 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     State<S, E> state,
     Map<E, TransitionBlueprint<S, E>>? on,
     Map<S, BaseState<S, E>> statesMap,
-    _BorderPointCompiler<S, E> borders,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
     if (on == null) return;
-    // Expand TransitionBlueprint.any branches in declaration order and resolve
-    // each event handler's target, LCA, and orthogonal boundary rules.
     for (final MapEntry(key: event, value: transDef) in on.entries) {
       for (final subDef in transDef.transitions) {
         _resolveTransitionDefinition(
           subDef,
           statesMap,
-          borders,
+          borderCompiler,
           errors,
           stateId,
           event,
@@ -759,6 +901,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     List<CompletionBlueprint<S>>? completions,
     Map<S, BaseState<S, E>> statesMap,
     Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
     if (completions == null) return;
@@ -769,6 +912,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         state,
         statesMap,
         incomingByJoin,
+        borderCompiler,
         errors,
       );
     }
@@ -780,8 +924,16 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     State<S, E> state,
     Map<S, BaseState<S, E>> statesMap,
     Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
+    if (compDef.entry != null ||
+        compDef.exit != null ||
+        compDef.owner != null) {
+      _resolveBorderCompletion(compDef, state, borderCompiler, errors);
+      return;
+    }
+
     final targetId = compDef.target;
     final target = targetId != null ? statesMap[targetId] : null;
     if (targetId != null && target == null) {
@@ -824,16 +976,76 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     _validateOrthogonalTransition(state, target, lca, errors);
   }
 
+  void _resolveBorderCompletion(
+    CompletionBlueprint<S> compDef,
+    State<S, E> state,
+    _BorderPointCompiler<S, E> borderCompiler,
+    List<ValidationError> errors,
+  ) {
+    final target = borderCompiler.resolveIncomingTarget(
+      state,
+      targetId: compDef.target,
+      entry: compDef.entry,
+      exit: compDef.exit,
+      explicitOwner: compDef.owner,
+      history: compDef.history,
+    );
+    if (target == null) return;
+    final (effectiveKind, lca) = _borderEdgeGeometry(
+      state,
+      target,
+      compDef.kind,
+      borderCompiler,
+      errors,
+    );
+    state.addCompletionHandler(
+      target: target,
+      guard: compDef.guard,
+      action: compDef.action,
+      kind: effectiveKind,
+    );
+    state.completionHandlers.last.lca = lca;
+  }
+
+  (TransitionKind, BaseState<S, E>?) _borderEdgeGeometry(
+    BaseState<S, E> source,
+    BaseState<S, E> target,
+    TransitionKind requestedKind,
+    _BorderPointCompiler<S, E> borderCompiler,
+    List<ValidationError> errors,
+  ) {
+    if (target is EntryPointState<S, E>) {
+      borderCompiler.validateEntryTransitionKind(source, target, requestedKind);
+    }
+    final geometryTarget = target is EntryPointState<S, E>
+        ? target.owner
+        : target;
+    final effectiveKind = _effectiveKind(source, geometryTarget, requestedKind);
+    final lca = _resolveLca(source, geometryTarget, effectiveKind);
+    if (target is EntryPointState<S, E>) {
+      _validateOrthogonalTransition(source, target.owner, lca, errors);
+    }
+    return (effectiveKind, lca);
+  }
+
   void _resolveAfter(
     S stateId,
     State<S, E> state,
     List<AfterBlueprint<S>>? after,
     Map<S, BaseState<S, E>> statesMap,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
     if (after == null) return;
     for (final afterDef in after) {
-      _resolveAfterDefinition(afterDef, stateId, state, statesMap, errors);
+      _resolveAfterDefinition(
+        afterDef,
+        stateId,
+        state,
+        statesMap,
+        borderCompiler,
+        errors,
+      );
     }
   }
 
@@ -842,6 +1054,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     S stateId,
     State<S, E> state,
     Map<S, BaseState<S, E>> statesMap,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
     if (afterDef.duration < Duration.zero) {
@@ -849,10 +1062,18 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         TransitionError(
           stateId,
           afterDef.target,
-          'after transition duration must be non-negative: ${afterDef.duration}',
+          'after transition duration must be non-negative: '
+          '${afterDef.duration}',
         ),
       );
     }
+    if (afterDef.entry != null ||
+        afterDef.exit != null ||
+        afterDef.owner != null) {
+      _resolveBorderAfter(afterDef, state, borderCompiler, errors);
+      return;
+    }
+
     final targetId = afterDef.target;
     final target = targetId != null ? statesMap[targetId] : null;
     if (targetId != null && target == null) {
@@ -869,55 +1090,83 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       kind: effectiveKind,
       history: afterDef.history,
     );
-    if (target != null) {
-      _rejectNonCompletionJoinTarget(target, stateId, 'after', errors);
-      final lca = _resolveLca(state, target, effectiveKind);
-      handler.lca = lca;
-      _validateParallelHistory(
-        state,
-        target,
-        afterDef.history,
-        errors,
-        prefix: 'after',
-      );
-      _validateOrthogonalTransition(state, target, lca, errors);
-    }
+    if (target == null) return;
+    _rejectNonCompletionJoinTarget(target, stateId, 'after', errors);
+    final lca = _resolveLca(state, target, effectiveKind);
+    handler.lca = lca;
+    _validateParallelHistory(
+      state,
+      target,
+      afterDef.history,
+      errors,
+      prefix: 'after',
+    );
+    _validateOrthogonalTransition(state, target, lca, errors);
+  }
+
+  void _resolveBorderAfter(
+    AfterBlueprint<S> afterDef,
+    State<S, E> state,
+    _BorderPointCompiler<S, E> borderCompiler,
+    List<ValidationError> errors,
+  ) {
+    final target = borderCompiler.resolveIncomingTarget(
+      state,
+      targetId: afterDef.target,
+      entry: afterDef.entry,
+      exit: afterDef.exit,
+      explicitOwner: afterDef.owner,
+      history: afterDef.history,
+    );
+    if (target == null) return;
+    final (effectiveKind, lca) = _borderEdgeGeometry(
+      state,
+      target,
+      afterDef.kind,
+      borderCompiler,
+      errors,
+    );
+    final handler = state.addAfterHandler(
+      duration: afterDef.duration,
+      target: target,
+      guard: afterDef.guard,
+      action: afterDef.action,
+      kind: effectiveKind,
+    );
+    handler.lca = lca;
   }
 
   void _resolveTransitionDefinition(
     TransitionBlueprint<S, E> transDef,
     Map<S, BaseState<S, E>> statesMap,
-    _BorderPointCompiler<S, E> borders,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
     S stateId,
     E event,
     State<S, E> state,
   ) {
-    if (transDef.entry != null) {
-      final borderTarget = borders.resolveIncomingTarget(
+    if (transDef.entry != null ||
+        transDef.exit != null ||
+        transDef.owner != null) {
+      final target = borderCompiler.resolveIncomingTarget(
         state,
         targetId: transDef.target,
         entry: transDef.entry,
+        exit: transDef.exit,
         explicitOwner: transDef.owner,
         history: transDef.history,
       );
-      if (borderTarget == null) return;
-      borders.validateEntryTransitionKind(state, borderTarget, transDef.kind);
-      final effectiveKind = _effectiveKind(
+      if (target == null) return;
+      final built = _buildBorderEventHandler(
         state,
-        borderTarget.owner,
-        transDef.kind,
-      );
-      final lca = _resolveLca(state, borderTarget.owner, effectiveKind);
-      final handlers = state.addHandler(
-        event,
-        target: borderTarget,
+        target,
+        borderCompiler: borderCompiler,
         guard: transDef.guard,
         action: transDef.action,
-        kind: effectiveKind,
+        kind: transDef.kind,
+        errors: errors,
       );
-      handlers.last.lca = lca;
-      _validateOrthogonalTransition(state, borderTarget.owner, lca, errors);
+      (state.handlers[event] ??= []).add(built);
       return;
     }
 
@@ -979,13 +1228,21 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     Map<S, BaseState<S, E>> statesMap,
     Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
     for (final MapEntry(key: def, value: state) in defToState.entries) {
       if (def is JoinBlueprint<S, E> && state is JoinState<S, E>) {
         final incoming = incomingByJoin[state] ?? <State<S, E>>[];
         final sourceParallel = _validateJoinIncoming(state, incoming, errors);
-        _resolveJoinOutgoing(def, state, sourceParallel, statesMap, errors);
+        _resolveJoinOutgoing(
+          def,
+          state,
+          sourceParallel,
+          statesMap,
+          borderCompiler,
+          errors,
+        );
       }
     }
   }
@@ -1076,6 +1333,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     JoinState<S, E> join,
     ParallelState<S, E>? sourceParallel,
     Map<S, BaseState<S, E>> statesMap,
+    _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
     if (def.transitions.isEmpty && def.defaultTransition == null) {
@@ -1092,6 +1350,9 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     for (final outDef in def.transitions) {
       final handler = _resolveJoinOutgoingBranch(
         targetId: outDef.target,
+        entry: outDef.entry,
+        exit: outDef.exit,
+        owner: outDef.owner,
         guard: outDef.guard,
         action: outDef.action,
         kind: outDef.kind,
@@ -1100,6 +1361,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         join: join,
         sourceParallel: sourceParallel,
         statesMap: statesMap,
+        borderCompiler: borderCompiler,
         errors: errors,
         context: 'join outgoing transition',
       );
@@ -1109,6 +1371,9 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     if (def.defaultTransition case final defaultDef?) {
       join.defaultOutgoing = _resolveJoinOutgoingBranch(
         targetId: defaultDef.target,
+        entry: defaultDef.entry,
+        exit: defaultDef.exit,
+        owner: defaultDef.owner,
         guard: null,
         action: defaultDef.action,
         kind: defaultDef.kind,
@@ -1117,6 +1382,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         join: join,
         sourceParallel: sourceParallel,
         statesMap: statesMap,
+        borderCompiler: borderCompiler,
         errors: errors,
         context: 'join default transition',
       );
@@ -1125,6 +1391,9 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
 
   CompletionHandler<S, E>? _resolveJoinOutgoingBranch({
     required S? targetId,
+    Enum? entry,
+    Enum? exit,
+    S? owner,
     required bool Function()? guard,
     required void Function()? action,
     required TransitionKind kind,
@@ -1133,9 +1402,30 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     required JoinState<S, E> join,
     required ParallelState<S, E>? sourceParallel,
     required Map<S, BaseState<S, E>> statesMap,
+    required _BorderPointCompiler<S, E> borderCompiler,
     required List<ValidationError> errors,
     required String context,
   }) {
+    if (entry != null || exit != null || owner != null) {
+      final target = borderCompiler.resolveIncomingTarget(
+        entry != null ? join : (sourceParallel ?? join),
+        targetId: targetId,
+        entry: entry,
+        exit: exit,
+        explicitOwner: owner,
+        history: history,
+      );
+      if (target == null) return null;
+      return _buildJoinBorderHandler(
+        target,
+        sourceParallel: sourceParallel,
+        guard: guard,
+        action: action,
+        kind: kind,
+        errors: errors,
+      );
+    }
+
     if (targetId == null) {
       errors.add(
         JoinValidationError(
@@ -1153,8 +1443,6 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     }
     _rejectNonCompletionJoinTarget(target, joinId, context, errors);
 
-    // Leaving a join always exits sourceParallel, so downward targets inside
-    // sourceParallel must be external (while upward targets remain local).
     final effectiveKind = switch (sourceParallel) {
       null => kind,
       final p when p.isAncestorOf(target) => TransitionKind.external,
@@ -1172,6 +1460,48 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       final lca = _resolveLca(sourceParallel, target, effectiveKind);
       handler.lca = lca;
       _validateOrthogonalTransition(sourceParallel, target, lca, errors);
+    }
+    return handler;
+  }
+
+  CompletionHandler<S, E> _buildJoinBorderHandler(
+    BaseState<S, E> target, {
+    required ParallelState<S, E>? sourceParallel,
+    required bool Function()? guard,
+    required void Function()? action,
+    required TransitionKind kind,
+    required List<ValidationError> errors,
+  }) {
+    final geometryTarget = target is EntryPointState<S, E>
+        ? target.owner
+        : target;
+    final effectiveKind = switch (sourceParallel) {
+      null => kind,
+      final p
+          when identical(p, geometryTarget) ||
+              p.isAncestorOf(geometryTarget) ||
+              (target is EntryPointState<S, E> &&
+                  geometryTarget.isAncestorOf(p)) =>
+        TransitionKind.external,
+      final p => _effectiveKind(p, geometryTarget, kind),
+    };
+    final handler = CompletionHandler<S, E>(
+      target: target,
+      guard: guard,
+      action: action,
+      kind: effectiveKind,
+    );
+    if (sourceParallel != null) {
+      final lca = _resolveLca(sourceParallel, geometryTarget, effectiveKind);
+      handler.lca = lca;
+      if (target is EntryPointState<S, E>) {
+        _validateOrthogonalTransition(
+          sourceParallel,
+          target.owner,
+          lca,
+          errors,
+        );
+      }
     }
     return handler;
   }
