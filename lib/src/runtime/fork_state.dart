@@ -16,8 +16,8 @@ final class ForkTransition<S, E> {
   final HistoryType history;
 
   /// A [ForkTransition] specifies a [target] state within an orthogonal region
-  /// of a [ParallelState], along with an optional [action] to execute during
-  /// the transition and a [history] type for entry.
+  /// of a [ParallelState], along with an optional [action] and [history] type
+  /// for entry.
   ForkTransition({required this.target, this.action, this.history = .none});
 
   @override

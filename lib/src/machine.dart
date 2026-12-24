@@ -265,6 +265,7 @@ final class Machine<S, E> {
     _pendingDeferredReleases.clear();
     _pendingJunctionChains = null;
     _pendingEntryBranches = null;
+    _pendingExitBranches = null;
     _inResolvedTransition = false;
     final activitiesToCancel = <State<S, E>>[];
     for (final state in _states.values) {
@@ -349,6 +350,7 @@ final class Machine<S, E> {
   final Set<EventData<E>> _pendingDeferredReleases = {};
   Map<JunctionState<S, E>, List<EventHandler<S, E>>>? _pendingJunctionChains;
   Map<EntryPointState<S, E>, EventHandler<S, E>>? _pendingEntryBranches;
+  Map<ExitPointState<S, E>, EventHandler<S, E>>? _pendingExitBranches;
   StreamController<Machine<S, E>>? _settling;
   bool _hasStaticPseudostates = false;
   bool _inResolvedTransition = false;
