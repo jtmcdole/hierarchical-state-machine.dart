@@ -153,10 +153,12 @@
 ## Class: `HsmState`
 ### Fields
 ```dart
+  String? debugLabel;
   S id;
   bool isActive;
   HsmState<S, E>? parent;
   List<HsmState<S, E>> path;
+  Enum? port;
 ```
 ## Class: `InvalidInitialStateError`
 ### Constructors
@@ -171,7 +173,7 @@
 ## Class: `InvalidRegionError`
 ### Constructors
 ```dart
-  InvalidRegionError(S? childId, S parallelId);
+  InvalidRegionError(S? childId, S parallelId, [String? message]);
 ```
 ### Fields
 ```dart
@@ -567,7 +569,7 @@
 ## Typedef: `StateFunction = void Function()`
 ## Enum: `StateType`
 ### Values
-`composite, parallel, choice, junction, fork, join, finish, terminate`
+`composite, parallel, choice, junction, fork, join, entryPoint, finish, terminate`
 ### Fields
 ```dart
   List<StateType> values;

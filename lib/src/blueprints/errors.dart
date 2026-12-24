@@ -108,14 +108,16 @@ final class InvalidRegionError<S> extends ValidationError {
   /// The identifier of the enclosing parallel state.
   final S parallelId;
 
-  /// Thrown when a [ParallelBlueprint] has no regions or a direct child that is
-  /// not a composite or parallel region.
-  InvalidRegionError(this.childId, this.parallelId)
+  /// Thrown when a [ParallelBlueprint] has no regions, a direct child that is
+  /// not a composite or parallel region, or an invalid region configuration
+  /// such as a `defer` set on a composite or parallel region container.
+  InvalidRegionError(this.childId, this.parallelId, [String? message])
     : super(
-        childId == null
-            ? 'Parallel state "$parallelId" must have at least one region'
-            : 'Direct child "$childId" of parallel state "$parallelId" '
-                  'must be a composite or parallel region',
+        message ??
+            (childId == null
+                ? 'Parallel state "$parallelId" must have at least one region'
+                : 'Direct child "$childId" of parallel state "$parallelId" '
+                      'must be a composite or parallel region'),
       );
 }
 

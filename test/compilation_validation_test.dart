@@ -240,8 +240,8 @@ void main() {
 
         final runtimeChoice =
             machine!.getState('choice') as ChoiceState<String, String>;
-        expect(runtimeChoice.defaultChoice.lca, isNotNull);
-        expect(runtimeChoice.defaultChoice.lca!.id, equals('root'));
+        expect(runtimeChoice.defaultChoice!.lca, isNotNull);
+        expect(runtimeChoice.defaultChoice!.lca!.id, equals('root'));
         expect(runtimeChoice.choiceOptions[0].lca, isNotNull);
         expect(runtimeChoice.choiceOptions[0].lca!.id, equals('root'));
       },
@@ -339,7 +339,7 @@ void main() {
       final runtimeChoice =
           machine!.getState('choice') as ChoiceState<String, String>;
       expect(runtimeChoice, isNotNull);
-      expect(runtimeChoice.defaultChoice.target!.id, equals('s1'));
+      expect(runtimeChoice.defaultChoice!.target!.id, equals('s1'));
       expect(runtimeChoice.choiceOptions.length, equals(1));
       expect(runtimeChoice.choiceOptions[0].target!.id, equals('s2'));
     });

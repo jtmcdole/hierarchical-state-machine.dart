@@ -6,6 +6,16 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
   @override
   final S id;
 
+  /// Human-readable debug label for border pseudostates, or `null` for
+  /// standard user-declared states.
+  @override
+  final String? debugLabel;
+
+  /// The enum port identifier for a border pseudostate, or `null` for standard
+  /// states and non-border pseudostates.
+  @override
+  Enum? get port => null;
+
   /// The machine this state is attached to.
   final Machine<S, E> hsm;
 
@@ -20,7 +30,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
   late final List<BaseState<S, E>> path;
 
   /// Creates a new [BaseState] with the specified identity and hierarchy.
-  BaseState(this.id, this.hsm, {this.parent}) {
+  BaseState(this.id, this.hsm, {this.parent, this.debugLabel}) {
     path = List.unmodifiable([...?parent?.path, this]);
   }
 
@@ -399,6 +409,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
           JunctionState<S, E>() ||
           ForkState<S, E>() ||
           JoinState<S, E>() ||
+          EntryPointState<S, E>() ||
           TerminateState<S, E>():
         break;
     }

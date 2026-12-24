@@ -22,12 +22,14 @@ part 'runtime/choice_state.dart';
 part 'runtime/junction_state.dart';
 part 'runtime/fork_state.dart';
 part 'runtime/join_state.dart';
+part 'runtime/entry_point_state.dart';
 part 'runtime/final_state.dart';
 part 'runtime/terminate_state.dart';
 
 // Blueprints
 part 'blueprints/errors.dart';
 part 'blueprints/machine.dart';
+part 'blueprints/border_points.dart';
 part 'blueprints/transitions.dart';
 part 'blueprints/states.dart';
 part 'blueprints/lca.dart';
@@ -328,7 +330,7 @@ final class Machine<S, E> {
   final Set<State<S, E>> _queuedCompletions = {};
   Map<JunctionState<S, E>, List<EventHandler<S, E>>>? _pendingJunctionChains;
   StreamController<Machine<S, E>>? _settling;
-  bool _hasJunctions = false;
+  bool _hasStaticPseudostates = false;
 
   /// Enqueues [state] for completion evaluation at the end of the current RTC
   /// step with deduplication.
