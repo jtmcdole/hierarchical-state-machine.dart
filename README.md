@@ -40,7 +40,7 @@ Add the package to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  hierarchical_state_machine: ^3.0.0
+  hierarchical_state_machine: ^4.0.0
 ```
 
 Define your state and event enums, build a `MachineBlueprint`, compile it, and send events:
@@ -126,7 +126,7 @@ Exit callbacks run bottom-up, the transition action runs in between, and entry c
 | Cancelable `doActivity` | Bind async background work to state lifetime with automatic `CancellationToken` cleanup. | [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md) |
 | Relative timers (`after`) | Fire `fake_async`-friendly timeout transitions grouped per duration and cancelled on exit. | [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md) |
 | Shallow and deep history | Return to a composite state where you left off, with optional default history transitions. | [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md) |
-| Choice, Junction, Fork, Join, Final, and Terminate | Branch dynamically or statically, enter or synchronize orthogonal regions, or halt execution. | [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md) |
+| Choice, Junction, Fork, Join, EntryPoint, ExitPoint, Final, and Terminate | Branch dynamically or statically, encapsulate sub-machine entry and exit ports, enter or synchronize orthogonal regions, or halt execution. | [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md) |
 | Event deferral | Pause events in states that cannot handle them yet and replay them on exit. | [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md) |
 | JSON serialization | Snapshot a settled machine with a blueprint fingerprint and restore it later. | [Serialization](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/serialization.md) |
 | PlantUML export | Generate PlantUML statechart diagrams directly from any `MachineBlueprint`. | [PlantUML export](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/plantuml.md) |
@@ -138,12 +138,13 @@ Runnable programs live in the `example/` directory:
 - [example/main.dart](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/example/main.dart) combines composite states, choice branching, parallel regions, history, forks, termination, and PlantUML export.
 - [example/keyboard.dart](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/example/keyboard.dart) models independent Caps Lock and Num Lock keys with a parallel state.
 - [example/copy_with.dart](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/example/copy_with.dart) extends a staging CI/CD blueprint into a production blueprint with `copyWith` and `replaceState`.
+- [example/border_points.dart](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/example/border_points.dart) demonstrates typed `EntryPoint` and `ExitPoint` ports, static lookahead, orthogonal fan-out, and barrier synchronization.
 
 ## Documentation
 
 - [Core concepts](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/concepts.md): blueprints, compilation, event bubbling, transition kinds, execution order, queues, observers, and blueprint reuse.
-- [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md): parallel regions, completion transitions, `doActivity`, `after` timers, shallow and deep history defaults, `Choice`, `Junction`, `Fork`, `Join`, `Terminate`, and event deferral.
+- [Advanced states](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/advanced-states.md): parallel regions, completion transitions, `doActivity`, `after` timers, shallow and deep history defaults, `Choice`, `Junction`, `Fork`, `Join`, `EntryPoint`, `ExitPoint`, `Terminate`, and event deferral.
 - [Serialization](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/serialization.md): saving snapshots to JSON, restoring with factories, and validating blueprint fingerprints.
 - [PlantUML export](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/plantuml.md): turning blueprints into PlantUML diagrams with `plant_uml.dart`.
-- [Migrating from 2.x](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/migration.md): compile-time API changes and runtime behavior updates for 3.0.0.
+- [Migration guide](https://github.com/jtmcdole/hierarchical-state-machine.dart/blob/main/docs/migration.md): compile-time API changes and runtime behavior updates for 4.0.0 and 3.0.0.
 - [API Reference on pub.dev](https://pub.dev/documentation/hierarchical_state_machine/latest/): complete DartDoc for every public class and method.

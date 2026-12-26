@@ -78,14 +78,14 @@ final diagram = encoder.encode(blueprint);
 
 ## How blueprints map to PlantUML
 
-The encoder walks the blueprint tree in two passes: first it declares the state hierarchy, and then it emits transition arrows.
+The encoder walks the blueprint tree in three passes. Pass 1 builds aliases and finds cross-boundary parallel states. Pass 2 declares states, and Pass 3 emits transition arrows.
 
 ```mermaid
 flowchart LR
-    BP["MachineBlueprint"] --> Scan["Scan for Fork/Join and build ID aliases"]
-    Scan --> States["Pass 1: Declare states, details, children, and initials"]
-    States --> Transitions["Pass 2: Emit arrows for events, completions, timers, and pseudostates"]
-    Transitions --> Output["PlantUML text (@startuml ... @enduml)"]
+    BP["MachineBlueprint"] --> Pass1["Pass 1: Build aliases, join ancestors, and cross-boundary parallels"]
+    Pass1 --> Pass2["Pass 2: Declare states, details, children, and initials"]
+    Pass2 --> Pass3["Pass 3: Emit arrows for events, completions, timers, and pseudostates"]
+    Pass3 --> Output["PlantUML text (@startuml ... @enduml)"]
 ```
 
 The table below shows how each blueprint element appears in the output:
@@ -98,6 +98,7 @@ The table below shows how each blueprint element appears in the output:
 | `JunctionBlueprint` | `state id <<junction>>` with outgoing arrows and `[else]` on optional `defaultTransition` |
 | `ForkBlueprint` | `state id <<fork>>` with outgoing arrows to each target |
 | `JoinBlueprint` | `state id <<join>>` with outgoing arrows and `[else]` on optional `defaultTransition` |
+| `entryPoints` / `exitPoints` | `state "port" as alias <<entryPoint>>` and `state "port" as alias <<exitPoint>>` inside the owning state with incoming and outgoing arrows |
 | `FinalBlueprint` / `TerminateBlueprint` | `state id <<end>>` |
 | `entry` / `doActivity` / `exit` | `id : onEnter: Action()`, `id : do / Activity()`, `id : onExit: Action()` |
 | `after` time events | `source --> target : after(5s)` for external timers, or `id : after(5s): [Guard()] / Action()` inside the state body |
@@ -111,7 +112,7 @@ Dart closures do not expose their source code at runtime. Whenever a guard or ac
 
 State IDs with characters outside bare PlantUML identifiers (such as spaces, hyphens, or enum dots like `TurnstileState.root`) are quoted and mapped to collision-safe aliases, such as `state "parent state" as parent_state { ... }`.
 
-When a blueprint contains a `ForkBlueprint` or `JoinBlueprint`, the encoder omits `--` and `||` separators inside parallel states. PlantUML rejects arrows that cross separator lines.
+PlantUML rejects arrows that cross `--` or `||` separator lines. Because of this, the encoder omits separators on any `ParallelBlueprint` that holds a `ForkBlueprint`, a `JoinBlueprint`, border points, or any edge crossing its region boundaries. Unrelated `ParallelBlueprint` blocks keep their separators.
 
 ## Rendering the output
 
