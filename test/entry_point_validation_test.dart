@@ -280,5 +280,242 @@ void main() {
         ),
       );
     });
+
+    test('wires EntryPoint targets in Choice, Junction, Fork, Join, completion, '
+        'after, and history defaults, and rejects duplicate Fork regions', () {
+      final okBp = PortMachineBlueprint<String, String, _Ent, Enum>(
+        root: .composite(
+          id: 'root',
+          initial: 'src',
+          shallowHistoryDefault: .to(target: 'comp', entry: .warm),
+          children: [
+            .composite(
+              id: 'src',
+              completion: [.to(target: 'comp', entry: .warm)],
+              after: [
+                .to(
+                  duration: const Duration(milliseconds: 10),
+                  target: 'comp',
+                  entry: .warm,
+                ),
+              ],
+              on: {
+                'toCh': .to(target: 'ch'),
+                'toJ': .to(target: 'j'),
+                'toFk': .to(target: 'fk'),
+              },
+            ),
+            .choice(
+              id: 'ch',
+              defaultTransition: .to(target: 'comp', entry: .warm),
+            ),
+            .junction(
+              id: 'j',
+              transitions: [.to(target: 'comp', entry: .warm)],
+            ),
+            .fork(
+              id: 'fk',
+              transitions: [
+                .to(target: 'inner', entry: .fast),
+                .to(target: 'b2'),
+              ],
+            ),
+            .composite(
+              id: 'comp',
+              initial: 's1',
+              entryPoints: {.warm: .to(target: 's1')},
+              children: [.composite(id: 's1')],
+            ),
+            .parallel(
+              id: 'par',
+              children: [
+                .composite(
+                  id: 'rA',
+                  initial: 'inner',
+                  children: [
+                    .composite(
+                      id: 'inner',
+                      initial: 'a1',
+                      entryPoints: {.fast: .to(target: 'a1')},
+                      children: [
+                        .composite(
+                          id: 'a1',
+                          completion: [.to(target: 'jn')],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'rB',
+                  initial: 'b1',
+                  children: [
+                    .composite(id: 'b1'),
+                    .composite(
+                      id: 'b2',
+                      completion: [.to(target: 'jn')],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            .join(
+              id: 'jn',
+              defaultTransition: .to(target: 'comp', entry: .warm),
+            ),
+          ],
+        ),
+      );
+      final (okM, okE) = okBp.compile();
+      expect(okE, isEmpty);
+      expect(okM, isNotNull);
+
+      // Fork targeting both innerP.entry and a state inside innerP is rejected.
+      final badFork = PortMachineBlueprint<String, String, _Ent, Enum>(
+        root: .composite(
+          id: 'root',
+          initial: 'src',
+          children: [
+            .composite(
+              id: 'src',
+              on: {'go': .to(target: 'fk')},
+            ),
+            .fork(
+              id: 'fk',
+              transitions: [
+                .to(target: 'innerP', entry: .fast),
+                .to(target: 'ia1'),
+              ],
+            ),
+            .parallel(
+              id: 'innerP',
+              entryPoints: {.fast: .to(target: 'ia2')},
+              children: [
+                .composite(
+                  id: 'ia',
+                  initial: 'ia1',
+                  children: [
+                    .composite(id: 'ia1'),
+                    .composite(id: 'ia2'),
+                  ],
+                ),
+                .composite(
+                  id: 'ib',
+                  initial: 'ib1',
+                  children: [.composite(id: 'ib1')],
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      final (bm, be) = badFork.compile();
+      expect(bm, isNull);
+      expect(be.whereType<ForkValidationError<String>>(), isNotEmpty);
+
+      // M5: outer Join outside ancestor `outer` targeting `outer::entry(warm)`
+      // compiles cleanly (and exits `outer` via external LCA), whereas an
+      // interior Join inside `outer` targeting `outer::entry(warm)` is rejected.
+      final outerJoinBp = PortMachineBlueprint<String, String, _Ent, Enum>(
+        root: .composite(
+          id: 'root',
+          initial: 'outer',
+          children: [
+            .composite(
+              id: 'outer',
+              initial: 'p',
+              entryPoints: {.warm: .to(target: 'ready')},
+              children: [
+                .parallel(
+                  id: 'p',
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'a1',
+                      children: [
+                        .composite(
+                          id: 'a1',
+                          completion: [.to(target: 'jOut')],
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'b1',
+                      children: [
+                        .composite(
+                          id: 'b1',
+                          completion: [.to(target: 'jOut')],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                .composite(id: 'ready'),
+              ],
+            ),
+            .join(
+              id: 'jOut',
+              defaultTransition: .to(target: 'outer', entry: .warm),
+            ),
+          ],
+        ),
+      );
+      final (om, oe) = outerJoinBp.compile();
+      expect(oe, isEmpty);
+      expect(om, isNotNull);
+
+      final innerJoinBp = PortMachineBlueprint<String, String, _Ent, Enum>(
+        root: .composite(
+          id: 'root',
+          initial: 'outer',
+          children: [
+            .composite(
+              id: 'outer',
+              initial: 'p',
+              entryPoints: {.warm: .to(target: 'ready')},
+              children: [
+                .parallel(
+                  id: 'p',
+                  children: [
+                    .composite(
+                      id: 'r1',
+                      initial: 'a1',
+                      children: [
+                        .composite(
+                          id: 'a1',
+                          completion: [.to(target: 'jIn')],
+                        ),
+                      ],
+                    ),
+                    .composite(
+                      id: 'r2',
+                      initial: 'b1',
+                      children: [
+                        .composite(
+                          id: 'b1',
+                          completion: [.to(target: 'jIn')],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                .join(
+                  id: 'jIn',
+                  defaultTransition: .to(target: 'outer', entry: .warm),
+                ),
+                .composite(id: 'ready'),
+              ],
+            ),
+          ],
+        ),
+      );
+      final (im, ie) = innerJoinBp.compile();
+      expect(im, isNull);
+      expect([
+        for (final e in ie.whereType<BorderPointValidationError<String>>())
+          e.message,
+      ], contains(contains('must originate outside "outer"')));
+    });
   });
 }
