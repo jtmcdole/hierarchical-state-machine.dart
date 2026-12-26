@@ -1,3 +1,18 @@
+## 5.0.0
+
+> Note: This release has breaking changes.
+
+ - **FEAT**(plantuml): render EntryPoint and ExitPoint border pseudostates ([#65](https://github.com/jtmcdole/hierarchical-state-machine.dart/issues/65)). ([89df06cc](https://github.com/jtmcdole/hierarchical-state-machine.dart/commit/89df06cc064824063fbb675ff0240b8c2740559a))
+ - **FEAT**(serializer): persist orthogonal ExitPoint arrivals and fingerprints ([#64](https://github.com/jtmcdole/hierarchical-state-machine.dart/issues/64)). ([5b91be9a](https://github.com/jtmcdole/hierarchical-state-machine.dart/commit/5b91be9a0b181d62b847883dcd722a44bd8f5567))
+ - **FEAT**(runtime): synchronize ExitPoint barriers and Phase 1 conflicts ([#63](https://github.com/jtmcdole/hierarchical-state-machine.dart/issues/63)). ([b9ea7a65](https://github.com/jtmcdole/hierarchical-state-machine.dart/commit/b9ea7a65a06a6a6c29d589910bd999f1f0954507))
+ - **FEAT**(runtime): execute ExitPointState transitions, lookahead, and self-loops ([#62](https://github.com/jtmcdole/hierarchical-state-machine.dart/issues/62)). ([616e9f47](https://github.com/jtmcdole/hierarchical-state-machine.dart/commit/616e9f4737ed4859fb18968e1032cb15b866fd7c))
+ - **FEAT**(blueprints): add ExitPointState model, compiler, and validation ([#61](https://github.com/jtmcdole/hierarchical-state-machine.dart/issues/61)). ([da89134d](https://github.com/jtmcdole/hierarchical-state-machine.dart/commit/da89134dc81e5d9cba63251a2e07f7f253b4d438))
+ - **FEAT**(runtime): execute EntryPointState with static lookahead and parallel fan-out ([#60](https://github.com/jtmcdole/hierarchical-state-machine.dart/issues/60)). ([3eedae2b](https://github.com/jtmcdole/hierarchical-state-machine.dart/commit/3eedae2b4501491dde4821a4549a3d4f44264e0e))
+ - **FEAT**(blueprints): wire EntryPoint targets in pseudostates, timers, and history defaults ([#59](https://github.com/jtmcdole/hierarchical-state-machine.dart/issues/59)). ([7d2a750e](https://github.com/jtmcdole/hierarchical-state-machine.dart/commit/7d2a750e352e9fa7aa5d6977f733feaa03933d1d))
+ - **FEAT**(blueprints): add EntryPointState model, compiler, and validation ([#58](https://github.com/jtmcdole/hierarchical-state-machine.dart/issues/58)). ([7477bfd1](https://github.com/jtmcdole/hierarchical-state-machine.dart/commit/7477bfd18042e84c0c7bae22f3120f834ead84c3))
+ - **BREAKING** **FEAT**(observer): add onTransitionConflict callback for orthogonal conflicts ([#68](https://github.com/jtmcdole/hierarchical-state-machine.dart/issues/68)). ([bf030cc5](https://github.com/jtmcdole/hierarchical-state-machine.dart/commit/bf030cc5b62ac6b81e4ef9da32761cd9a3cad7c9))
+ - **BREAKING** **FEAT**(blueprints): add Port* blueprint types with Enum typedef aliases ([#57](https://github.com/jtmcdole/hierarchical-state-machine.dart/issues/57)). ([71576111](https://github.com/jtmcdole/hierarchical-state-machine.dart/commit/71576111cc72ff31d05511a49ae0cd5baf772720))
+
 ## 4.0.0
 
 Version 4.0.0 adds OMG PSSM v1.0 `EntryPoint` and `ExitPoint` border pseudostates (`§8.5.7.2`). They support typed enum ports, static guard lookahead, orthogonal entry fan-out, and barrier synchronization across orthogonal exits.
