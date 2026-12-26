@@ -43,15 +43,16 @@ final class JoinState<S, E> extends BaseState<S, E> {
       !_arrived.contains(source) &&
       _arrived.length + 1 == incomingSources.length;
 
-  /// Statically selects the outgoing completion transition (and any downstream
-  /// static junction resolution) when [source] is the final arriving branch
-  /// (PSSM `Join 003`).
+  /// Statically selects the outgoing transition (and any downstream static
+  /// junction or border-point resolution) when [source] is the final arriving
+  /// branch (PSSM `Join 003`).
   ///
   /// Returns `null` if no outgoing branch passes its guard and reaches a valid
   /// state configuration (or if a guard stops the machine), leaving [source]
   /// active.
-  (CompletionHandler<S, E>, _JunctionResolution<S, E>)?
-  _selectOutgoingOnFinalArrival(BaseState<S, E> source) {
+  _JoinOutgoingMatch<S, E>? _selectOutgoingOnFinalArrival(
+    BaseState<S, E> source,
+  ) {
     var anyNonDefaultPassed = false;
     for (final handler in outgoing) {
       final passed = handler.guard?.call() ?? true;
@@ -60,7 +61,9 @@ final class JoinState<S, E> extends BaseState<S, E> {
       anyNonDefaultPassed = true;
       final resolution = _resolveJoinOutgoing(handler);
       if (!hsm.isRunning || !source.isActive) return null;
-      if (resolution != null) return (handler, resolution);
+      if (resolution != null) {
+        return _JoinOutgoingMatch.fromCompletion(handler, resolution);
+      }
     }
 
     if (!anyNonDefaultPassed && defaultOutgoing != null) {
@@ -69,13 +72,13 @@ final class JoinState<S, E> extends BaseState<S, E> {
     return null;
   }
 
-  (CompletionHandler<S, E>, _JunctionResolution<S, E>)? _tryDefaultOutgoing(
+  _JoinOutgoingMatch<S, E>? _tryDefaultOutgoing(
     CompletionHandler<S, E> handler,
     BaseState<S, E> source,
   ) {
     final resolution = _resolveJoinOutgoing(handler);
     if (!hsm.isRunning || !source.isActive || resolution == null) return null;
-    return (handler, resolution);
+    return _JoinOutgoingMatch.fromCompletion(handler, resolution);
   }
 
   _JunctionResolution<S, E>? _resolveJoinOutgoing(
@@ -102,10 +105,45 @@ final class JoinState<S, E> extends BaseState<S, E> {
   }
 }
 
+/// Pre-resolved outgoing transition match selected when the final incoming
+/// branch arrives at a [JoinState].
+final class _JoinOutgoingMatch<S, E> {
+  final BaseState<S, E> target;
+  final ActionFunction<E?, Object?>? action;
+  final TransitionKind kind;
+  final HistoryType history;
+  final BaseState<S, E>? lca;
+  final _JunctionResolution<S, E> resolution;
+
+  const _JoinOutgoingMatch({
+    required this.target,
+    required this.action,
+    required this.kind,
+    required this.history,
+    required this.lca,
+    required this.resolution,
+  });
+
+  factory _JoinOutgoingMatch.fromCompletion(
+    CompletionHandler<S, E> handler,
+    _JunctionResolution<S, E> resolution,
+  ) {
+    final action = handler.action;
+    return _JoinOutgoingMatch(
+      target: handler.target!,
+      action: action == null ? null : (_, _) => action(),
+      kind: handler.kind,
+      history: handler.history,
+      lca: handler.lca,
+      resolution: resolution,
+    );
+  }
+}
+
 /// Carries join arrival metadata from completion matching into dispatch.
 final class _JoinDispatch<S, E> {
   final JoinState<S, E> join;
-  final CompletionHandler<S, E>? outgoing;
+  final _JoinOutgoingMatch<S, E>? outgoing;
 
   const _JoinDispatch(this.join, {this.outgoing});
 }

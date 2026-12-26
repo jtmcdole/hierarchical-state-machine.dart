@@ -272,6 +272,9 @@ final class Machine<S, E> {
       if (state is JoinState<S, E>) {
         state._arrived.clear();
       } else if (state is State<S, E>) {
+        if (state is ParallelState<S, E>) {
+          state._clearBarriers();
+        }
         state._cancelTimers();
         if (state._activityToken != null) {
           activitiesToCancel.add(state);
@@ -354,6 +357,7 @@ final class Machine<S, E> {
   StreamController<Machine<S, E>>? _settling;
   bool _hasStaticPseudostates = false;
   bool _inResolvedTransition = false;
+  bool _hasSynchronizingExitPoints = false;
 
   /// Enqueues [state] for completion evaluation at the end of the current RTC
   /// step with deduplication.

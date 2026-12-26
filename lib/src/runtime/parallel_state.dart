@@ -96,10 +96,21 @@ final class ParallelState<S, E> extends State<S, E> {
     }
   }
 
+  _TentativeArrivals<S, E>? _prepareTentative(
+    _TentativeArrivals<S, E>? tentative,
+  ) {
+    if (tentative != null) return _cloneTentative(tentative);
+    return hsm._hasSynchronizingExitPoints ? {} : null;
+  }
+
   @override
-  _SelectionResult<S, E> _selectTransitions(EventData<E> eventData) {
+  _SelectionResult<S, E> _selectTransitions(
+    EventData<E> eventData, {
+    _TentativeArrivals<S, E>? tentative,
+  }) {
     if (!isActive || !hsm.isRunning) return const _UnhandledSelection();
     final generation = _entryGeneration;
+    final activeTentative = _prepareTentative(tentative);
     List<State<S, E>>? deferringStates;
     List<_SelectedTransition<S, E>>? selected;
     var hasEscaping = false;
@@ -108,7 +119,10 @@ final class ParallelState<S, E> extends State<S, E> {
     // regardless of region ordering and guard side-effects (e.g. stop()) run.
     for (final child in _children) {
       if (!child.isActive) continue;
-      final result = child._selectTransitions(eventData);
+      final result = child._selectTransitions(
+        eventData,
+        tentative: activeTentative,
+      );
       if (_isEntryInterrupted(generation)) {
         return const _UnhandledSelection();
       }
@@ -117,9 +131,11 @@ final class ParallelState<S, E> extends State<S, E> {
           (deferringStates ??= []).addAll(states);
         case _TransitionSelection<S, E>(:final transitions):
           hasEscaping = _mergeRegionTransitions(
+            child,
             transitions,
             selected ??= [],
             hasEscaping,
+            activeTentative,
           );
         case _UnhandledSelection<S, E>():
           break;
@@ -135,80 +151,292 @@ final class ParallelState<S, E> extends State<S, E> {
 
     // No region handled or deferred; fall through to this parallel state's
     // own handlers and deferrals.
-    return _selectOwnTransition(eventData);
+    return _selectOwnTransition(eventData, tentative: activeTentative);
   }
 
   bool _mergeRegionTransitions(
+    State<S, E> region,
     List<_SelectedTransition<S, E>> transitions,
     List<_SelectedTransition<S, E>> selected,
     bool hasEscaping,
+    _TentativeArrivals<S, E>? tentative,
   ) {
     if (hasEscaping) return true;
     final escapes = transitions.any(_conflictsWithSiblings);
-    if (escapes && selected.isNotEmpty) return false;
+    if (escapes && _conflictsWithSelected(transitions, selected)) {
+      return false;
+    }
     selected.addAll(transitions);
+    if (tentative != null) {
+      _recordTentativeArrivals(region, transitions, tentative);
+    }
     return escapes;
   }
 
-  bool _conflictsWithSiblings(_SelectedTransition<S, E> selected) {
-    final target = selected.effectiveTarget;
-    if (target == null) return false;
-    if (_targetEscapesParallel(
-      target,
-      selected.effectiveGeometry(),
-      selected.effectiveHistory,
-    )) {
-      return true;
-    }
-    for (final MapEntry(key: junction, value: chain)
-        in selected.resolution.initialChains.entries) {
-      final finalHandler = chain.last;
-      final source = junction.parent ?? junction;
-      if (_targetEscapesParallel(
-        finalHandler.target!,
-        junction._compoundJunctionGeometry(source, chain, .local),
-        finalHandler.history,
-      )) {
+  bool _conflictsWithSelected(
+    List<_SelectedTransition<S, E>> incoming,
+    List<_SelectedTransition<S, E>> selected,
+  ) {
+    if (selected.isEmpty) return false;
+    final completingExit = _completingExitPoint(incoming);
+    if (completingExit == null) return true;
+    final completedInner = _completedInnerBarriers(selected);
+    for (final s in selected) {
+      if (!_isCompatibleWithBarrier(s, completingExit, completedInner)) {
         return true;
       }
     }
     return false;
   }
 
-  bool _targetEscapesParallel(
-    BaseState<S, E> target,
-    (TransitionKind, BaseState<S, E>?) geometry,
-    HistoryType history,
+  Set<ExitPointState<S, E>> _completedInnerBarriers(
+    List<_SelectedTransition<S, E>> selected,
   ) {
-    if (target is ForkState<S, E>) {
-      final forkLca = target.lca;
-      if (forkLca == null || forkLca.path.length < path.length) return true;
+    final completed = Set<ExitPointState<S, E>>.identity();
+    for (final s in selected) {
+      for (
+        var cur = s.resolution.exitPointArrival;
+        cur != null;
+        cur = cur.next
+      ) {
+        if (cur.isFinal && cur.exitPoint.owner.isDescendantOf(this)) {
+          completed.add(cur.exitPoint);
+        }
+      }
     }
-    final (kind, lca) = geometry;
-    // Upward local transition to this ParallelState without history
-    // completes only the source region and leaves sibling regions untouched.
-    if (identical(target, this) && kind == .local && history == .none) {
-      return false;
-    }
-    if (lca == null || lca.path.length < path.length) return true;
-    return identical(lca, this) && target.path.length <= path.length;
+    return completed;
   }
 
-  /// Removes recorded join arrivals belonging to [region].
-  void _pruneJoinsForRegion(State<S, E> region) {
+  bool _isCompatibleWithBarrier(
+    _SelectedTransition<S, E> selected,
+    ExitPointState<S, E> completingExit,
+    Set<ExitPointState<S, E>> completedInner,
+  ) {
+    final arrival = selected.resolution.exitPointArrival;
+    if (arrival == null) return false;
+    final own = arrival.forOwner(this);
+    if (own != null && identical(own.exitPoint, completingExit)) return true;
+    var hasPark = false;
+    for (_ExitPointArrival<S, E>? cur = arrival; cur != null; cur = cur.next) {
+      if (!cur.isFinal) {
+        hasPark = true;
+        if (!completedInner.contains(cur.exitPoint)) return false;
+      }
+    }
+    return hasPark;
+  }
+
+  ExitPointState<S, E>? _completingExitPoint(
+    List<_SelectedTransition<S, E>> transitions,
+  ) {
+    ExitPointState<S, E>? found;
+    for (final selected in transitions) {
+      final node = selected.resolution.exitPointArrival?.forOwner(this);
+      if (node == null) continue;
+      if (!node.isFinal) return null;
+      if (found != null && !identical(found, node.exitPoint)) return null;
+      found = node.exitPoint;
+    }
+    return found;
+  }
+
+  void _recordTentativeArrivals(
+    State<S, E> region,
+    List<_SelectedTransition<S, E>> transitions,
+    _TentativeArrivals<S, E> tentative,
+  ) {
+    var hasOwnArrival = false;
+    var hasNonInternal = false;
+    for (final selected in transitions) {
+      if (selected.effectiveTarget != null) {
+        hasNonInternal = true;
+      }
+      for (
+        var cur = selected.resolution.exitPointArrival;
+        cur != null;
+        cur = cur.next
+      ) {
+        if (identical(cur.exitPoint.owner, this)) {
+          hasOwnArrival = true;
+        }
+        if (!cur.isFinal) {
+          _recordTentativeParkOnMap(tentative, cur.exitPoint, cur.region);
+        } else {
+          _clearTentativeBarrierOnMap(tentative, cur.exitPoint);
+        }
+      }
+    }
+    if (hasNonInternal && !hasOwnArrival) {
+      _pruneEnclosingBarriersOnMap(tentative, region);
+    }
+  }
+
+  void _pruneEnclosingBarriersOnMap(
+    _TentativeArrivals<S, E> tentative,
+    State<S, E> region,
+  ) {
+    _pruneRegionFromParallelBarriersOnMap(tentative, this, region);
+    State<S, E> child = this;
+    for (var anc = parent; anc != null; child = anc, anc = anc.parent) {
+      if (anc is ParallelState<S, E>) {
+        _pruneRegionFromParallelBarriersOnMap(tentative, anc, child);
+      }
+    }
+  }
+
+  bool _conflictsWithSiblings(_SelectedTransition<S, E> selected) {
+    if (selected.effectiveTarget == null) return false;
+    final domain = selected.transitionDomain;
+    return domain == null || domain.path.length < path.length;
+  }
+
+  /// Resolves a concurrent multi-region entry vector (shared by default
+  /// parallel entry, explicit descendant entry, [EntryPointState], and
+  /// [ForkState]).
+  ///
+  /// Uses a zero-allocation linear pass when the machine has no synchronizing
+  /// exit points and no outer continuation, and unified CPS backtracking with
+  /// isolated tentative arrivals otherwise.
+  _JunctionResolution<S, E>? _resolveConcurrentEntry(
+    List<_RegionEntrySpec<S, E>> specs,
+    EventData<E>? eventData,
+    Set<BaseState<S, E>>? visiting,
+    _TentativeArrivals<S, E>? tentative, [
+    _ResolutionAccept<S, E>? accept,
+    bool isFreshEntry = true,
+  ]) {
+    if (!hsm._hasSynchronizingExitPoints && accept == null) {
+      return _resolveConcurrentEntryLinear(specs, eventData, visiting);
+    }
+    final working = tentative != null
+        ? _cloneTentative(tentative)
+        : <ExitPointState<S, E>, Set<State<S, E>>>{};
+    if (isFreshEntry) {
+      for (final ep in _exitPoints.values) {
+        if (ep.isSynchronizing) _clearTentativeBarrierOnMap(working, ep);
+      }
+    }
+    return _resolveConcurrentEntryStep(
+      specs,
+      0,
+      const _JunctionResolution(),
+      eventData,
+      visiting,
+      working,
+      accept,
+    );
+  }
+
+  _JunctionResolution<S, E>? _resolveConcurrentEntryLinear(
+    List<_RegionEntrySpec<S, E>> specs,
+    EventData<E>? eventData,
+    Set<BaseState<S, E>>? visiting,
+  ) {
+    _JunctionResolution<S, E> merged = const _JunctionResolution();
+    for (final spec in specs) {
+      final sub = _resolveSingleRegionEntry(spec, eventData, visiting, null);
+      if (!hsm.isRunning || sub == null) return null;
+      if (!sub._isEmpty) {
+        merged = merged._isEmpty ? sub : merged._mergeNested(sub);
+      }
+    }
+    return merged;
+  }
+
+  _JunctionResolution<S, E>? _resolveConcurrentEntryStep(
+    List<_RegionEntrySpec<S, E>> specs,
+    int index,
+    _JunctionResolution<S, E> acc,
+    EventData<E>? eventData,
+    Set<BaseState<S, E>>? visiting,
+    _TentativeArrivals<S, E> working,
+    _ResolutionAccept<S, E>? outerAccept,
+  ) {
+    if (index == specs.length) {
+      return _emitResolution(acc, working, outerAccept);
+    }
+    List<_TentativeArrivals<S, E>>? failedStates;
+    final regionVisiting = visiting == null ? null : {...visiting};
+    return _resolveSingleRegionEntry(
+      specs[index],
+      eventData,
+      regionVisiting,
+      working,
+      (cand, nextTentative) {
+        final effective = nextTentative ?? working;
+        if (failedStates case final failed?
+            when failed.any((s) => _tentativeEquals(s, effective))) {
+          return null;
+        }
+        final resolved = _resolveConcurrentEntryStep(
+          specs,
+          index + 1,
+          acc._mergeNested(cand),
+          eventData,
+          visiting,
+          effective,
+          outerAccept,
+        );
+        if (resolved == null && hsm.isRunning) {
+          (failedStates ??= []).add(effective);
+        }
+        return resolved;
+      },
+    );
+  }
+
+  _JunctionResolution<S, E>? _resolveSingleRegionEntry(
+    _RegionEntrySpec<S, E> spec,
+    EventData<E>? eventData,
+    Set<BaseState<S, E>>? visiting,
+    _TentativeArrivals<S, E>? tentative, [
+    _ResolutionAccept<S, E>? accept,
+  ]) {
+    if (!spec.isExplicit) {
+      return _resolveStaticTarget(
+        spec.target,
+        eventData,
+        history: spec.history,
+        visiting: visiting,
+        tentative: tentative,
+        accept: accept,
+      );
+    }
+    return _resolveTargetFromIndex(
+      spec.target,
+      spec.startIndex,
+      spec.history,
+      eventData,
+      visiting,
+      tentative,
+      accept: accept,
+      wrapJunction: true,
+      junctionAnchor: spec.originSource,
+    );
+  }
+
+  /// Removes recorded join and exit-point barrier arrivals belonging to
+  /// [region].
+  void _pruneBarriersForRegion(State<S, E> region) {
     for (final join in _joins) {
       if (join._arrived.isEmpty) continue;
       join._arrived.removeWhere(
         (source) => identical(source, region) || source.isDescendantOf(region),
       );
     }
+    for (final exitPoint in _exitPoints.values) {
+      exitPoint._arrivedRegions.remove(region);
+    }
   }
 
-  /// Clears all recorded join arrivals across every join fed by this parallel
+  /// Clears all recorded join and exit-point barrier arrivals on this parallel
   /// state.
-  void _clearJoins() {
+  void _clearBarriers() {
     for (final join in _joins) {
       join._arrived.clear();
+    }
+    for (final exitPoint in _exitPoints.values) {
+      exitPoint._arrivedRegions.clear();
     }
   }
 
@@ -276,7 +504,7 @@ final class ParallelState<S, E> extends State<S, E> {
   @override
   void _resetOnExit() {
     super._resetOnExit();
-    _clearJoins();
+    _clearBarriers();
   }
 
   @override
@@ -382,7 +610,7 @@ final class ParallelState<S, E> extends State<S, E> {
   }
 
   /// Enters the targeted region along [path] at [index] and default-enters any
-  /// inactive sibling regions that are not parked at a [JoinState] barrier.
+  /// inactive sibling regions that are not parked at a synchronization barrier.
   void _enterRegionAndInactiveSiblings(
     List<BaseState<S, E>> path,
     int index, {
@@ -395,14 +623,21 @@ final class ParallelState<S, E> extends State<S, E> {
       if (_isEntryInterrupted(generation)) break;
       if (identical(child, targetRegion)) {
         child._enter(path, index, eventData: eventData, history: history);
-      } else if (!child.isActive && !_isArrivedAtJoin(child)) {
+      } else if (!child.isActive && !_isArrivedAtBarrier(child)) {
         child._enter(child.path, child.path.length - 1, eventData: eventData);
       }
     }
   }
 
-  bool _isArrivedAtJoin(State<S, E> region) =>
-      _joins.any((join) => join._arrived.contains(region));
+  bool _isArrivedAtBarrier(State<S, E> region) =>
+      _joins.any(
+        (join) => join._arrived.any(
+          (source) => identical(source.path[path.length], region),
+        ),
+      ) ||
+      _exitPoints.values.any(
+        (exitPoint) => exitPoint._arrivedRegions.contains(region),
+      );
 
   /// Enters this parallel state with explicit target states for its regions.
   ///
@@ -460,4 +695,32 @@ final class ParallelState<S, E> extends State<S, E> {
 
   @override
   String toString() => 'ParallelState($id)';
+}
+
+typedef _RegionEntrySpec<S, E> = ({
+  BaseState<S, E> target,
+  HistoryType history,
+  bool isExplicit,
+  int startIndex,
+  BaseState<S, E>? originSource,
+});
+
+_TentativeArrivals<S, E> _cloneTentative<S, E>(
+  _TentativeArrivals<S, E> source,
+) => {
+  for (final MapEntry(:key, :value) in source.entries) key: {...value},
+};
+
+bool _tentativeEquals<S, E>(
+  _TentativeArrivals<S, E> a,
+  _TentativeArrivals<S, E> b,
+) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (final MapEntry(:key, :value) in a.entries) {
+    final other = b[key];
+    if (other == null || other.length != value.length) return false;
+    if (!other.containsAll(value)) return false;
+  }
+  return true;
 }

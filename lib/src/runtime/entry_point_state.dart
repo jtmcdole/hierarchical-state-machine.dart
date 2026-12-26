@@ -25,6 +25,11 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
   final bool isDefaultEntry;
 
   /// Outgoing transition branches in declaration order.
+  ///
+  /// For a non-orthogonal [owner], the first branch whose guard passes and
+  /// reaches a valid state configuration is selected statically before the
+  /// source state exits. For a [ParallelState] [owner], all branch guards and
+  /// downstreams must pass concurrently.
   final List<EventHandler<S, E>> branches = [];
 
   /// Entry points are transient border pseudostates and never active at rest.
@@ -43,21 +48,42 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
          debugLabel: '${owner.id}::entry(${port.name})',
        );
 
-  /// Statically validates entering [owner] through this entry point.
+  /// Statically validates entering [owner] through this entry point, returning
+  /// a [_JunctionResolution] capturing all pre-selected static choices or
+  /// `null` if no valid path exists.
   _JunctionResolution<S, E>? _resolveStaticEntry(
     EventData<E>? eventData,
     Set<BaseState<S, E>>? visiting,
-  ) {
+    _TentativeArrivals<S, E>? tentative, [
+    _ResolutionAccept<S, E>? accept,
+  ]) {
     final activeVisiting = visiting ?? {};
     if (!activeVisiting.add(this)) return null;
     try {
       if (isDefaultEntry) {
-        return _resolveStaticTarget(owner, eventData, visiting: activeVisiting);
+        return _resolveStaticTarget(
+          owner,
+          eventData,
+          visiting: activeVisiting,
+          tentative: tentative,
+          accept: accept,
+        );
       }
       if (owner case final ParallelState<S, E> parallel) {
-        return _resolveParallelEntryPoint(parallel, eventData, activeVisiting);
+        return _resolveParallelEntryPoint(
+          parallel,
+          eventData,
+          activeVisiting,
+          tentative,
+          accept,
+        );
       }
-      return _resolveCompositeEntryPoint(eventData, activeVisiting);
+      return _resolveCompositeEntryPoint(
+        eventData,
+        activeVisiting,
+        tentative,
+        accept,
+      );
     } finally {
       activeVisiting.remove(this);
     }
@@ -67,6 +93,8 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
     ParallelState<S, E> parallel,
     EventData<E>? eventData,
     Set<BaseState<S, E>> visiting,
+    _TentativeArrivals<S, E>? tentative,
+    _ResolutionAccept<S, E>? accept,
   ) {
     for (final branch in branches) {
       if (branch.guard case final guard?) {
@@ -75,106 +103,39 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
       }
     }
 
-    var merged = _JunctionResolution<S, E>();
-    for (final region in parallel._children) {
-      final branch = _findBranchForRegion(region);
-      final sub = branch == null
-          ? _resolveStaticTarget(region, eventData, visiting: visiting)
-          : _resolveParallelBranch(
-              parallel,
-              region,
-              branch,
-              eventData,
-              visiting,
-            );
-      if (!hsm.isRunning || sub == null) return null;
-      merged = merged._mergeNested(sub);
-    }
-    return merged;
-  }
-
-  _JunctionResolution<S, E>? _resolveParallelBranch(
-    ParallelState<S, E> parallel,
-    State<S, E> region,
-    EventHandler<S, E> branch,
-    EventData<E>? eventData,
-    Set<BaseState<S, E>> visiting,
-  ) {
-    final target = branch.target!;
-    if (target is JunctionState<S, E>) {
-      return _resolveParallelBranchTarget(
-        region,
-        target,
-        branch.history,
-        eventData,
-        visiting,
-      );
-    }
-
-    final chains = <JunctionState<S, E>, List<EventHandler<S, E>>>{};
-    final entries = <EntryPointState<S, E>, EventHandler<S, E>>{};
-    final exits = <ExitPointState<S, E>, EventHandler<S, E>>{};
-
-    if (!_resolveEnteredParallelSiblings(
-      target,
-      parallel.path.length,
+    final specs = <_RegionEntrySpec<S, E>>[
+      for (final region in parallel._children)
+        switch (_findBranchForRegion(region)) {
+          final branch? => (
+            target: branch.target!,
+            history: branch.history,
+            isExplicit: true,
+            startIndex: parallel.path.length,
+            originSource: region,
+          ),
+          null => (
+            target: region,
+            history: .none,
+            isExplicit: false,
+            startIndex: region.path.length,
+            originSource: null,
+          ),
+        },
+    ];
+    return parallel._resolveConcurrentEntry(
+      specs,
       eventData,
       visiting,
-      chains,
-      entries,
-      exits,
-    )) {
-      return null;
-    }
-
-    final sub = _resolveParallelBranchTarget(
-      region,
-      target,
-      branch.history,
-      eventData,
-      visiting,
-    );
-    if (!hsm.isRunning || sub == null) return null;
-
-    return _JunctionResolution<S, E>(
-      initialChains: chains,
-      entryBranches: entries,
-      exitBranches: exits,
-    )._mergeNested(sub);
-  }
-
-  _JunctionResolution<S, E>? _resolveParallelBranchTarget(
-    State<S, E> region,
-    BaseState<S, E> target,
-    HistoryType history,
-    EventData<E>? eventData,
-    Set<BaseState<S, E>> visiting,
-  ) {
-    if (target is JunctionState<S, E>) {
-      final sub = target._resolveStaticChain(
-        eventData,
-        visiting,
-        region,
-        .local,
-        true,
-      );
-      if (!hsm.isRunning || sub == null) return null;
-      return _JunctionResolution<S, E>(
-        initialChains: {target: sub.directChain!, ...sub.initialChains},
-        entryBranches: sub.entryBranches,
-      );
-    }
-    return _resolveStaticTarget(
-      target,
-      eventData,
-      history: history,
-      visiting: visiting,
+      tentative,
+      accept,
     );
   }
 
   _JunctionResolution<S, E>? _resolveCompositeEntryPoint(
     EventData<E>? eventData,
     Set<BaseState<S, E>> visiting,
+    _TentativeArrivals<S, E>? tentative,
+    _ResolutionAccept<S, E>? accept,
   ) {
     for (final branch in branches) {
       final passed =
@@ -182,49 +143,108 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
       if (!hsm.isRunning) return null;
       if (!passed) continue;
 
-      final downstream = _resolveCompositeBranch(branch, eventData, visiting);
+      final res = _resolveCompositeBranch(
+        branch,
+        eventData,
+        visiting,
+        tentative,
+        accept == null
+            ? null
+            : (downstream, nextT) =>
+                  accept(_wrapCompositeBranch(branch, downstream), nextT),
+      );
       if (!hsm.isRunning) return null;
-      if (downstream != null) {
-        return _JunctionResolution<S, E>(
-          entryBranches: {this: branch},
-        )._mergeNested(downstream);
+      if (res != null) {
+        return accept == null ? _wrapCompositeBranch(branch, res) : res;
       }
     }
     return null;
   }
 
+  _JunctionResolution<S, E> _wrapCompositeBranch(
+    EventHandler<S, E> branch,
+    _JunctionResolution<S, E> downstream,
+  ) => _JunctionResolution<S, E>(
+    entryBranches: {this: branch},
+  )._mergeNested(downstream);
+
   _JunctionResolution<S, E>? _resolveCompositeBranch(
     EventHandler<S, E> branch,
     EventData<E>? eventData,
     Set<BaseState<S, E>> visiting,
+    _TentativeArrivals<S, E>? tentative,
+    _ResolutionAccept<S, E>? accept,
   ) {
     final target = branch.target!;
-    if (target is JunctionState<S, E>) {
-      final sub = target._resolveStaticChain(
-        eventData,
-        visiting,
-        this,
-        branch.kind,
-      );
-      if (sub == null) return null;
-      return _JunctionResolution<S, E>(
-        initialChains: {target: sub.directChain!, ...sub.initialChains},
-        entryBranches: sub.entryBranches,
-        exitBranches: sub.exitBranches,
-      );
-    }
     if (target is ExitPointState<S, E>) {
-      return target._resolveArrival(owner, eventData, visiting: visiting);
+      return target
+          ._resolveArrival(
+            owner,
+            eventData,
+            visiting: visiting,
+            tentative: tentative,
+            accept: accept == null
+                ? null
+                : (sub, nextT) => accept(sub._withDomain(target.owner), nextT),
+          )
+          ?._withDomainIfNullAccept(accept, target.owner);
     }
-    return _resolveTargetWithAncestors(
+    if (target is JunctionState<S, E>) {
+      return target
+          ._resolveStaticChainInternal(
+            eventData,
+            visiting,
+            this,
+            branch.kind,
+            tentative,
+            accept == null
+                ? null
+                : (sub, nextT) => accept(
+                    _wrapCompositeJunction(target, branch.kind, sub),
+                    nextT,
+                  ),
+          )
+          ?._transformIfNullAccept(
+            accept,
+            (sub) => _wrapCompositeJunction(target, branch.kind, sub),
+          );
+    }
+    final domain = _edgeDomain(
+      owner,
+      target,
+      branch.kind,
+      branch.history,
+      branch.lca,
+    );
+    return _resolveTargetWithAncestors<S, E>(
       owner,
       target,
       branch.kind,
       branch.history,
       eventData,
       visiting,
+      tentative,
       startIndex: owner.path.length,
-    );
+      accept: accept == null
+          ? null
+          : (sub, nextT) => accept(sub._withDomain(domain), nextT),
+    )?._withDomainIfNullAccept(accept, domain);
+  }
+
+  _JunctionResolution<S, E> _wrapCompositeJunction(
+    JunctionState<S, E> target,
+    TransitionKind kind,
+    _JunctionResolution<S, E> sub,
+  ) {
+    final domain = _compoundTransitionDomain(this, sub.directChain!, kind);
+    return _JunctionResolution<S, E>(
+      initialChains: {target: sub.directChain!, ...sub.initialChains},
+      entryBranches: sub.entryBranches,
+      exitBranches: sub.exitBranches,
+      exitPointArrival: sub.exitPointArrival,
+      hasDomain: sub.hasDomain,
+      transitionDomain: sub.transitionDomain,
+    )._withDomain(domain);
   }
 
   EventHandler<S, E>? _findBranchForRegion(State<S, E> region) {
@@ -333,11 +353,19 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
     ParallelState<S, E> parallel,
     Map<EventHandler<S, E>, List<EventHandler<S, E>>> resolvedChains,
   ) {
+    Map<ExitPointState<S, E>, Set<State<S, E>>>? seen;
     for (var i = 0; i < parallel._children.length; i++) {
       final region = parallel._children[i];
       final branch = _findBranchForRegion(region);
-      if (branch != null &&
-          _isEscapingParallelChain(parallel, region, resolvedChains[branch])) {
+      if (branch == null) continue;
+      final chain = resolvedChains[branch];
+      if (chain == null) continue;
+      if (_isEscapingParallelChain(
+        parallel,
+        region,
+        chain,
+        seen ??= <ExitPointState<S, E>, Set<State<S, E>>>{},
+      )) {
         return i;
       }
     }
@@ -347,11 +375,19 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
   bool _isEscapingParallelChain(
     ParallelState<S, E> parallel,
     State<S, E> region,
-    List<EventHandler<S, E>>? chain,
+    List<EventHandler<S, E>> chain,
+    Map<ExitPointState<S, E>, Set<State<S, E>>> seen,
   ) {
-    if (chain == null) return false;
     final finalHandler = chain.last;
     final target = finalHandler.target!;
+    if (target is ExitPointState<S, E>) {
+      if (!target.isSynchronizing || !identical(target.owner, parallel)) {
+        return true;
+      }
+      final arrived = seen.putIfAbsent(target, () => {});
+      arrived.add(region);
+      return arrived.length >= target.requiredRegions.length;
+    }
     if (identical(target, region) || target.isDescendantOf(region)) {
       return false;
     }
@@ -419,12 +455,14 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
         final region = junction.path[parallel.path.length] as State<S, E>;
         if (hsm._pendingJunctionChains?.remove(junction) case final chain?) {
           resolved[branch] = chain;
-        } else if (junction._resolveStaticChain(
+        } else if (junction._resolveStaticChainInternal(
               eventData,
               null,
               region,
               .local,
-              true,
+              null,
+              null,
+              isEnteredAnchor: true,
             )
             case final res?) {
           _installNestedPending(res);
@@ -456,6 +494,24 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
       return;
     }
 
+    _enterParallelJunctionChain(
+      parallel,
+      region,
+      branch,
+      chain,
+      eventData,
+      deferred: deferred,
+    );
+  }
+
+  void _enterParallelJunctionChain(
+    ParallelState<S, E> parallel,
+    State<S, E> region,
+    EventHandler<S, E> branch,
+    List<EventHandler<S, E>> chain,
+    EventData<E>? eventData, {
+    required bool deferred,
+  }) {
     final finalHandler = chain.last;
     final finalTarget = finalHandler.target!;
     final arrivingVertex = chain.length >= 2
@@ -468,17 +524,34 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
         action: (event, data) =>
             _runBranchWithChainActions(branch, chain, event, data),
         transitionSource: this,
+        arrivingVertex: arrivingVertex,
         transitionKind: branch.kind,
       );
       return;
     }
 
-    if (finalHandler.kind == .local &&
+    final isLocalRegionTarget =
+        finalHandler.kind == .local &&
         finalTarget is State<S, E> &&
-        (identical(finalTarget, region) || identical(finalTarget, parallel))) {
-      if (deferred && !_notifyAndRunDeferredBranch(branch, chain, eventData)) {
-        return;
-      }
+        (identical(finalTarget, region) || identical(finalTarget, parallel));
+    final isInsideRegion =
+        identical(finalTarget, region) || finalTarget.isDescendantOf(region);
+    if (!isLocalRegionTarget && !isInsideRegion) {
+      region._executeJunctionChain(
+        region,
+        chain,
+        kind: branch.kind,
+        eventData: eventData,
+        action: branch.action,
+        transitionSource: this,
+      );
+      return;
+    }
+
+    if (deferred && !_notifyAndRunDeferredBranch(branch, chain, eventData)) {
+      return;
+    }
+    if (isLocalRegionTarget) {
       _enterEnteredRegionLocal(
         region,
         arrivingVertex,
@@ -486,30 +559,14 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
         finalHandler.history,
         eventData: eventData,
       );
-      return;
-    }
-
-    if (identical(finalTarget, region) || finalTarget.isDescendantOf(region)) {
-      if (deferred && !_notifyAndRunDeferredBranch(branch, chain, eventData)) {
-        return;
-      }
+    } else {
       region._enter(
         finalTarget.path,
         parallel.path.length,
         eventData: eventData,
         history: finalHandler.history,
       );
-      return;
     }
-
-    region._executeJunctionChain(
-      region,
-      chain,
-      kind: branch.kind,
-      eventData: eventData,
-      action: branch.action,
-      transitionSource: this,
-    );
   }
 
   bool _notifyAndRunDeferredBranch(
@@ -588,7 +645,7 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
     if (hsm._pendingEntryBranches?.remove(this) case final preselected?) {
       return preselected;
     }
-    final res = _resolveCompositeEntryPoint(eventData, {});
+    final res = _resolveCompositeEntryPoint(eventData, {}, null, null);
     if (res == null) return null;
     _installNestedPending(res);
     return hsm._pendingEntryBranches?.remove(this);
