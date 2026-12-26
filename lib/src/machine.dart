@@ -23,6 +23,7 @@ part 'runtime/junction_state.dart';
 part 'runtime/fork_state.dart';
 part 'runtime/join_state.dart';
 part 'runtime/entry_point_state.dart';
+part 'runtime/exit_point_state.dart';
 part 'runtime/final_state.dart';
 part 'runtime/terminate_state.dart';
 

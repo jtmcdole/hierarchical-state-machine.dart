@@ -11,6 +11,9 @@ base class State<S, E> extends BaseState<S, E> {
   /// Named PSSM `EntryPoint` border pseudostates owned by this state.
   final _entryPoints = <Enum, EntryPointState<S, E>>{};
 
+  /// Named PSSM `ExitPoint` border pseudostates owned by this state.
+  final _exitPoints = <Enum, ExitPointState<S, E>>{};
+
   /// The map of all event handlers this state recognizes. See [EventHandler] for
   /// a description of configurations.
   final handlers = <E, List<EventHandler<S, E>>>{};

@@ -1014,6 +1014,9 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     _BorderPointCompiler<S, E> borderCompiler,
     List<ValidationError> errors,
   ) {
+    if (target is ExitPointState<S, E>) {
+      return (.local, target.owner);
+    }
     if (target is EntryPointState<S, E>) {
       borderCompiler.validateEntryTransitionKind(source, target, requestedKind);
     }
@@ -1472,6 +1475,14 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     required TransitionKind kind,
     required List<ValidationError> errors,
   }) {
+    if (target is ExitPointState<S, E>) {
+      return CompletionHandler<S, E>(
+        target: target,
+        guard: guard,
+        action: action,
+        kind: .local,
+      )..lca = target.owner;
+    }
     final geometryTarget = target is EntryPointState<S, E>
         ? target.owner
         : target;

@@ -756,6 +756,7 @@ _JunctionResolution<S, E>? _resolveStaticTarget<S, E>(
         : _resolveCompositeEntry(target, eventData, history, visiting),
   ChoiceState<S, E>() ||
   JoinState<S, E>() ||
+  ExitPointState<S, E>() ||
   FinalState<S, E>() ||
   TerminateState<S, E>() => const _JunctionResolution(),
 };
