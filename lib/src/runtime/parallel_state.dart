@@ -324,6 +324,19 @@ final class ParallelState<S, E> extends State<S, E> {
     _activateOnEnter();
     if (_isEntryInterrupted(generation)) return;
 
+    // When entering via an EntryPointState on this parallel state, delegate
+    // directly to the EntryPointState (which runs branch actions and enters
+    // targeted and untargeted regions cleanly).
+    if (index < path.length - 1 && path[index + 1] is EntryPointState<S, E>) {
+      path[index + 1]._enter(
+        path,
+        index + 1,
+        eventData: eventData,
+        history: history,
+      );
+      return;
+    }
+
     // Non-null when targeting a descendant inside one region; null when
     // entering this parallel state directly.
     final activeChild = this == path.last ? null : path[index + 1];

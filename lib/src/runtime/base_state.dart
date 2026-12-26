@@ -6,8 +6,6 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
   @override
   final S id;
 
-  /// Human-readable debug label for border pseudostates, or `null` for
-  /// standard user-declared states.
   @override
   final String? debugLabel;
 
@@ -178,9 +176,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
       hsm._notifyTransition(this, join, null, null, .external);
       final region = path[join.sourceParallel.path.length] as State<S, E>;
       if (identical(this, region)) {
-        final released = <EventData<E>>{};
-        region._exit(released: released);
-        hsm._flushDeferredReplays(released);
+        region._exit(released: hsm._pendingDeferredReleases);
       } else {
         _exitToLca(region, region.path);
       }
@@ -210,20 +206,47 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     );
   }
 
-  void _runWithJunctionResolution(
+  void _runWithResolution(
     _JunctionResolution<S, E> resolution,
     void Function() body,
   ) {
-    if (resolution.initialChains.isEmpty) {
-      body();
-      return;
+    final prevInResolved = hsm._inResolvedTransition;
+    final prevChains = hsm._pendingJunctionChains;
+    final prevEntries = hsm._pendingEntryBranches;
+    hsm._inResolvedTransition = true;
+    if (resolution.initialChains.isNotEmpty) {
+      hsm._pendingJunctionChains = {
+        ...?prevChains,
+        ...resolution.initialChains,
+      };
     }
-    final previous = hsm._pendingJunctionChains;
-    hsm._pendingJunctionChains = Map.of(resolution.initialChains);
+    if (resolution.entryBranches.isNotEmpty) {
+      hsm._pendingEntryBranches = {
+        ...?prevEntries,
+        ...resolution.entryBranches,
+      };
+    }
     try {
       body();
     } finally {
-      hsm._pendingJunctionChains = previous;
+      hsm._pendingJunctionChains = prevChains;
+      hsm._pendingEntryBranches = prevEntries;
+      hsm._inResolvedTransition = prevInResolved;
+    }
+  }
+
+  void _installNestedPending(_JunctionResolution<S, E> res) {
+    if (res.initialChains.isNotEmpty) {
+      hsm._pendingJunctionChains = {
+        ...?hsm._pendingJunctionChains,
+        ...res.initialChains,
+      };
+    }
+    if (res.entryBranches.isNotEmpty) {
+      hsm._pendingEntryBranches = {
+        ...?hsm._pendingEntryBranches,
+        ...res.entryBranches,
+      };
     }
   }
 
@@ -236,7 +259,23 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     EventData<E>? eventData,
     ActionFunction<E?, Object?>? action,
   }) {
-    _runWithJunctionResolution(resolution, () {
+    if (!hsm._hasStaticPseudostates ||
+        (resolution._isEmpty &&
+            target is State<S, E> &&
+            target.isSimple &&
+            lca is! ParallelState<S, E> &&
+            (lca == null ? 0 : lca.path.length) == target.path.length - 1)) {
+      _transition(
+        target,
+        kind: kind,
+        eventData: eventData,
+        action: action,
+        history: history,
+        lca: lca,
+      );
+      return;
+    }
+    _runWithResolution(resolution, () {
       if (resolution.directChain case final chain?) {
         _executeJunctionChain(
           this,
@@ -264,23 +303,27 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     TransitionKind incomingKind,
   ) {
     final finalTarget = chain.last.target!;
+    final geometryTarget = finalTarget is EntryPointState<S, E>
+        ? finalTarget.owner
+        : finalTarget;
     final TransitionKind compoundKind;
-    if (identical(source, finalTarget) || !finalTarget.hasLineage(source)) {
+    if (identical(source, geometryTarget) ||
+        !geometryTarget.hasLineage(source)) {
       compoundKind = .external;
-    } else if (source.isAncestorOf(finalTarget)) {
+    } else if (source.isAncestorOf(geometryTarget)) {
       compoundKind = incomingKind;
     } else {
       compoundKind = chain.last.kind;
     }
     var compoundLca = compoundKind == .local
-        ? (source.isAncestorOf(finalTarget) ? source : finalTarget)
-        : lowestCommonAncestor(source, finalTarget);
+        ? (source.isAncestorOf(geometryTarget) ? source : geometryTarget)
+        : lowestCommonAncestor(source, geometryTarget);
     // An external fan-in junction outside a ParallelState can connect sibling
     // regions (R1 -> J -> R2); step above any enclosing ParallelState LCA so
     // the entire ParallelState exits and re-enters cleanly (and orthogonal
     // conflict detection sees the escape).
     while (compoundLca is ParallelState<S, E> &&
-        !source.hasLineage(finalTarget)) {
+        !source.hasLineage(geometryTarget)) {
       compoundLca = compoundLca.parent;
     }
     return (compoundKind, compoundLca);
@@ -294,6 +337,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     TransitionKind kind = .local,
     EventData<E>? eventData,
     ActionFunction<E?, Object?>? action,
+    BaseState<S, E>? transitionSource,
   }) {
     final finalHandler = chain.last;
     final finalTarget = finalHandler.target!;
@@ -304,7 +348,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     );
 
     hsm._notifyTransition(
-      source,
+      transitionSource ?? source,
       finalTarget,
       eventData?.event,
       eventData?.data,
@@ -367,7 +411,8 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
       target._enter(nextPath, lcaIndex, eventData: eventData, history: history);
       return;
     }
-    if (lca is ParallelState<S, E>) {
+    if (lca is ParallelState<S, E> &&
+        nextPath[lcaIndex] is! EntryPointState<S, E>) {
       lca._enterRegionAndInactiveSiblings(
         nextPath,
         lcaIndex,
@@ -384,8 +429,113 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     );
   }
 
+  /// Enters or completes [region] locally after an entered [JunctionState] or
+  /// parallel [EntryPointState] branch resolves to [finalTarget] with
+  /// [TransitionKind.local]. Handles direct nested [ParallelState] regions
+  /// recursively to arbitrary depth.
+  void _enterEnteredRegionLocal(
+    State<S, E> region,
+    BaseState<S, E> arrivingVertex,
+    State<S, E> finalTarget,
+    HistoryType history, {
+    EventData<E>? eventData,
+  }) {
+    if (history != .none) {
+      _enterEnteredRegionHistory(
+        region,
+        finalTarget,
+        history,
+        eventData: eventData,
+      );
+      return;
+    }
+    _enterEnteredRegionComplete(
+      region,
+      arrivingVertex,
+      finalTarget,
+      eventData: eventData,
+    );
+  }
+
+  void _enterEnteredRegionHistory(
+    State<S, E> region,
+    State<S, E> finalTarget,
+    HistoryType history, {
+    EventData<E>? eventData,
+  }) {
+    final HistoryType regionHistory = region is ParallelState<S, E>
+        ? (history == .deep ? .deep : .none)
+        : (identical(region, finalTarget)
+              ? history
+              : (history == .deep ? .deep : .none));
+    if (region is ParallelState<S, E>) {
+      region._enter(
+        region.path,
+        region.path.length,
+        eventData: eventData,
+        history: regionHistory,
+      );
+      return;
+    }
+    if (!region.isActive) {
+      region._activateOnEnter();
+      if (!hsm.isRunning || !region.isActive) return;
+    }
+    region._enterTargetLeaf(eventData: eventData, history: regionHistory);
+  }
+
+  void _enterEnteredRegionComplete(
+    State<S, E> region,
+    BaseState<S, E> arrivingVertex,
+    State<S, E> finalTarget, {
+    EventData<E>? eventData,
+  }) {
+    if (region is ParallelState<S, E> &&
+        (identical(region, finalTarget) || region.isAncestorOf(finalTarget))) {
+      _completeNestedParallelRegion(
+        region,
+        arrivingVertex,
+        finalTarget,
+        eventData: eventData,
+      );
+      return;
+    }
+    if (!region.isActive) {
+      region._activateOnEnter();
+      if (!hsm.isRunning || !region.isActive) return;
+    }
+    region._regionCompleted = true;
+    region._completionDispatched = false;
+    hsm._enqueueCompletion(region);
+  }
+
+  void _completeNestedParallelRegion(
+    ParallelState<S, E> region,
+    BaseState<S, E> arrivingVertex,
+    State<S, E> finalTarget, {
+    EventData<E>? eventData,
+  }) {
+    final gen = ++region._entryGeneration;
+    region._activateOnEnter();
+    if (region._isEntryInterrupted(gen)) return;
+    final targetSub = arrivingVertex.path[region.path.length] as State<S, E>;
+    for (final child in region._children) {
+      if (region._isEntryInterrupted(gen)) break;
+      if (identical(child, targetSub)) {
+        _enterEnteredRegionComplete(
+          child,
+          arrivingVertex,
+          finalTarget,
+          eventData: eventData,
+        );
+      } else if (!child.isActive) {
+        child._enter(child.path, child.path.length - 1, eventData: eventData);
+      }
+    }
+  }
+
   void _exitToLca(BaseState<S, E>? lca, List<BaseState<S, E>> nextPath) {
-    final released = <EventData<E>>{};
+    final released = hsm._pendingDeferredReleases;
     switch (lca) {
       case null:
         // External transition on root: no ancestor stays active, so exit the
@@ -413,7 +563,6 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
           TerminateState<S, E>():
         break;
     }
-    hsm._flushDeferredReplays(released);
   }
 
   void _exitParallelLca(
@@ -426,7 +575,8 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     // region so sibling regions stay active; when targeting the parallel
     // state itself, exit every region.
     final regionIndex = lca.path.length;
-    if (regionIndex < nextPath.length) {
+    if (regionIndex < nextPath.length &&
+        nextPath[regionIndex] is! EntryPointState<S, E>) {
       if (nextPath[regionIndex] case final State<S, E> region) {
         try {
           region._exit(released: released);
@@ -437,6 +587,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
       }
       return;
     }
+    lca._entryGeneration++;
     try {
       for (final region in lca._children) {
         // Stop exiting further regions if an onExit callback stopped the
@@ -463,6 +614,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
 
   @override
   String toString() {
+    if (debugLabel case final label?) return label;
     final type = '$runtimeType'.split('<').first;
     return '$type($id)';
   }
