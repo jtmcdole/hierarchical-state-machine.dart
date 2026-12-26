@@ -77,7 +77,9 @@ final class Serializer<S, E> {
       map['completed'] = true;
     }
 
-    if (state is! ParallelState<S, E>) {
+    if (state is ParallelState<S, E>) {
+      _encodeExitPointArrivals(state, map);
+    } else {
       if (state._active case BaseState<S, E> active) {
         map['activeId'] = active.id;
       }
@@ -88,6 +90,24 @@ final class Serializer<S, E> {
     }
 
     return map;
+  }
+
+  void _encodeExitPointArrivals(
+    ParallelState<S, E> state,
+    Map<String, Object?> map,
+  ) {
+    Map<String, List<S>>? arrivals;
+    for (final exitPoint in state._exitPoints.values) {
+      if (!exitPoint.isSynchronizing || exitPoint._arrivedRegions.isEmpty) {
+        continue;
+      }
+      final arrivedIds = [for (final r in exitPoint._arrivedRegions) r.id]
+        ..sort((a, b) => '$a'.compareTo('$b'));
+      (arrivals ??= {})[exitPoint.storageKey] = arrivedIds;
+    }
+    if (arrivals != null) {
+      map['exitPointArrivals'] = arrivals;
+    }
   }
 
   void _encodeJoinArrivals(JoinState<S, E> state, Map<String, Object?> map) {
@@ -145,6 +165,9 @@ final class Serializer<S, E> {
       fingerprint.add(const [0x0]);
       if (child case State<S, E> composite) {
         _hashDeferredEvents(composite, fingerprint);
+        if (includeStructure && composite is ParallelState<S, E>) {
+          _hashSynchronizingExitPoints(composite, fingerprint);
+        }
       }
       if (includeStructure) {
         fingerprint.add(const [0x1]);
@@ -153,6 +176,29 @@ final class Serializer<S, E> {
 
     fingerprint.close();
     return '${output.events.first}';
+  }
+
+  void _hashSynchronizingExitPoints(
+    ParallelState<S, E> parallel,
+    ByteConversionSink fingerprint,
+  ) {
+    final syncExits = [
+      for (final exitPoint in parallel._exitPoints.values)
+        if (exitPoint.isSynchronizing) exitPoint,
+    ]..sort((a, b) => a.storageKey.compareTo(b.storageKey));
+    if (syncExits.isEmpty) return;
+    fingerprint.add(const [0x2]);
+    for (final exitPoint in syncExits) {
+      fingerprint.add(utf8.encode(exitPoint.storageKey));
+      fingerprint.add(const [0x0]);
+      final regionIds = [for (final r in exitPoint.requiredRegions) '${r.id}']
+        ..sort();
+      for (final id in regionIds) {
+        fingerprint.add(utf8.encode(id));
+        fingerprint.add(const [0x0]);
+      }
+      fingerprint.add(const [0x3]);
+    }
   }
 
   void _hashDeferredEvents(State<S, E> state, ByteConversionSink fingerprint) {
@@ -374,30 +420,7 @@ final class Serializer<S, E> {
       throw MissingStateError(id, id, 'unable to hydrate missing state');
     }
     if (state is! State<S, E>) {
-      final rawActive = stateData['active'];
-      if (rawActive != null && rawActive != false) {
-        throw FormatException('Pseudostate "${state.id}" cannot be active');
-      }
-      final rawCompleted = stateData['completed'];
-      if (rawCompleted != null && rawCompleted != false) {
-        throw FormatException(
-          'Pseudostate "${state.id}" cannot be marked completed',
-        );
-      }
-      if (stateData['activeId'] != null ||
-          stateData['historyId'] != null ||
-          stateData['deferrals'] != null) {
-        throw FormatException(
-          'Pseudostate "${state.id}" cannot define child links or deferrals',
-        );
-      }
-      if (state is JoinState<S, E>) {
-        _restoreJoinArrivals(hsm, state, stateData['arrived'], stateFactory);
-      } else if (stateData['arrived'] != null) {
-        throw FormatException(
-          'Non-join state "${state.id}" cannot define arrived branches',
-        );
-      }
+      _restorePseudostate(hsm, state, stateData, stateFactory);
       return;
     }
 
@@ -407,6 +430,69 @@ final class Serializer<S, E> {
       );
     }
 
+    _restoreStateFlags(state, stateData, explicitInactive);
+    _restoreStateDeferrals(state, stateData, eventPool);
+
+    // Ignore legacy activeId/historyId on ParallelState when decoding v2.x
+    // snapshots so inactive ParallelStates cannot retain stale child links.
+    if (state is ParallelState<S, E>) {
+      _restoreExitPointArrivals(
+        hsm,
+        state,
+        stateData['exitPointArrivals'],
+        stateFactory,
+      );
+      return;
+    }
+
+    if (stateData['exitPointArrivals'] != null) {
+      throw FormatException(
+        'Non-parallel state "${state.id}" cannot define exitPointArrivals',
+      );
+    }
+
+    _restoreChildLinks(hsm, state, stateData, stateFactory);
+  }
+
+  void _restorePseudostate(
+    Machine<S, E> hsm,
+    BaseState<S, E> state,
+    Map<String, Object?> stateData,
+    S Function(Object) stateFactory,
+  ) {
+    final rawActive = stateData['active'];
+    if (rawActive != null && rawActive != false) {
+      throw FormatException('Pseudostate "${state.id}" cannot be active');
+    }
+    final rawCompleted = stateData['completed'];
+    if (rawCompleted != null && rawCompleted != false) {
+      throw FormatException(
+        'Pseudostate "${state.id}" cannot be marked completed',
+      );
+    }
+    if (stateData['activeId'] != null ||
+        stateData['historyId'] != null ||
+        stateData['deferrals'] != null ||
+        stateData['exitPointArrivals'] != null) {
+      throw FormatException(
+        'Pseudostate "${state.id}" cannot define child links, deferrals, '
+        'or exitPointArrivals',
+      );
+    }
+    if (state is JoinState<S, E>) {
+      _restoreJoinArrivals(hsm, state, stateData['arrived'], stateFactory);
+    } else if (stateData['arrived'] != null) {
+      throw FormatException(
+        'Non-join state "${state.id}" cannot define arrived branches',
+      );
+    }
+  }
+
+  void _restoreStateFlags(
+    State<S, E> state,
+    Map<String, Object?> stateData,
+    Set<State<S, E>> explicitInactive,
+  ) {
     final rawActive = stateData['active'];
     if (rawActive != null && rawActive is! bool) {
       throw FormatException('Invalid "active" flag for ${state.id}');
@@ -421,22 +507,87 @@ final class Serializer<S, E> {
       throw FormatException('Invalid "completed" flag for ${state.id}');
     }
     state._regionCompleted = rawCompleted == true;
+  }
 
+  void _restoreStateDeferrals(
+    State<S, E> state,
+    Map<String, Object?> stateData,
+    Map<int, EventData<E>> eventPool,
+  ) {
     if (state is FinalState<S, E>) {
       if (stateData['deferrals'] != null) {
         throw FormatException(
           'Final state "${state.id}" cannot have deferred events',
         );
       }
-    } else {
-      _restoreDeferrals(state, stateData['deferrals'], eventPool);
+      return;
     }
+    _restoreDeferrals(state, stateData['deferrals'], eventPool);
+  }
 
-    // Ignore legacy activeId/historyId on ParallelState when decoding v2.x
-    // snapshots so inactive ParallelStates cannot retain stale child links.
-    if (state is ParallelState<S, E>) return;
+  void _restoreExitPointArrivals(
+    Machine<S, E> hsm,
+    ParallelState<S, E> parallel,
+    Object? rawArrivals,
+    S Function(Object) stateFactory,
+  ) {
+    if (rawArrivals == null) return;
+    if (rawArrivals is! Map<String, Object?>) {
+      throw FormatException(
+        'Invalid "exitPointArrivals" map for parallel state "${parallel.id}"',
+      );
+    }
+    final byKey = <String, ExitPointState<S, E>>{
+      for (final exitPoint in parallel._exitPoints.values)
+        if (exitPoint.isSynchronizing) exitPoint.storageKey: exitPoint,
+    };
+    for (final MapEntry(key: portKey, value: rawIds) in rawArrivals.entries) {
+      final exitPoint = byKey[portKey];
+      if (exitPoint == null) {
+        throw FormatException(
+          'Unknown exitPoint "$portKey" in exitPointArrivals of '
+          '"${parallel.id}"',
+        );
+      }
+      _restoreExitPointRegions(hsm, exitPoint, rawIds, stateFactory);
+    }
+  }
 
-    _restoreChildLinks(hsm, state, stateData, stateFactory);
+  void _restoreExitPointRegions(
+    Machine<S, E> hsm,
+    ExitPointState<S, E> exitPoint,
+    Object? rawArrived,
+    S Function(Object) stateFactory,
+  ) {
+    if (rawArrived is! List<Object?>) {
+      throw FormatException(
+        'Invalid arrived region list for exitPoint "$exitPoint"',
+      );
+    }
+    for (final rawId in rawArrived) {
+      if (rawId == null) {
+        throw FormatException('Null arrived region id for "$exitPoint"');
+      }
+      final regionId = stateFactory(rawId);
+      final region = hsm._states[regionId];
+      if (region is! State<S, E> ||
+          !exitPoint.requiredRegions.contains(region)) {
+        throw FormatException(
+          'Arrived region "$regionId" is not a required region of "$exitPoint"',
+        );
+      }
+      if (!exitPoint._arrivedRegions.add(region)) {
+        throw FormatException(
+          'Duplicate arrived region "$regionId" for "$exitPoint"',
+        );
+      }
+    }
+    if (exitPoint._arrivedRegions.length >= exitPoint.requiredRegions.length) {
+      throw FormatException(
+        'ExitPoint "$exitPoint" cannot serialize all required regions as '
+        'arrived',
+      );
+    }
   }
 
   void _restoreChildLinks(
@@ -561,13 +712,77 @@ final class Serializer<S, E> {
       );
     }
     final arrivedRegionsByParallel =
-        <ParallelState<S, E>, Map<State<S, E>, JoinState<S, E>>>{};
+        <ParallelState<S, E>, Map<State<S, E>, BaseState<S, E>>>{};
     for (final state in hsm._states.values) {
       if (state is State<S, E>) {
         _validateRestoredState(state);
+        if (state is ParallelState<S, E>) {
+          _validateRestoredExitPoints(state, arrivedRegionsByParallel);
+        }
       } else if (state is JoinState<S, E>) {
         _validateRestoredJoin(state, arrivedRegionsByParallel);
       }
+    }
+  }
+
+  void _validateRestoredExitPoints(
+    ParallelState<S, E> parallel,
+    Map<ParallelState<S, E>, Map<State<S, E>, BaseState<S, E>>>
+    arrivedRegionsByParallel,
+  ) {
+    for (final exitPoint in parallel._exitPoints.values) {
+      if (exitPoint._arrivedRegions.isEmpty) continue;
+      if (!parallel.isActive) {
+        throw FormatException(
+          'ExitPoint "$exitPoint" has arrived regions while "${parallel.id}" '
+          'is inactive',
+        );
+      }
+      if (parallel._regionCompleted || _hasEnclosingJoinArrival(parallel)) {
+        throw FormatException(
+          'ExitPoint "$exitPoint" cannot have arrived regions while '
+          '"${parallel.id}" is completed or arrived at an enclosing barrier',
+        );
+      }
+      final arrivedRegions = arrivedRegionsByParallel.putIfAbsent(
+        parallel,
+        () => {},
+      );
+      for (final region in exitPoint._arrivedRegions) {
+        _validateExitPointArrivedRegion(exitPoint, region, arrivedRegions);
+      }
+    }
+  }
+
+  void _validateExitPointArrivedRegion(
+    ExitPointState<S, E> exitPoint,
+    State<S, E> region,
+    Map<State<S, E>, BaseState<S, E>> arrivedRegions,
+  ) {
+    final existing = arrivedRegions[region];
+    if (existing != null) {
+      throw FormatException(
+        'Region "${region.id}" cannot be arrived at multiple barriers '
+        '("$existing" and "$exitPoint")',
+      );
+    }
+    arrivedRegions[region] = exitPoint;
+    if (region._regionCompleted) {
+      throw FormatException(
+        'Arrived region "${region.id}" of "$exitPoint" cannot be marked '
+        'completed',
+      );
+    }
+    if (region.isSimple && region.isActive) {
+      throw FormatException(
+        'Arrived leaf region "${region.id}" of "$exitPoint" cannot be active',
+      );
+    }
+    if (region._active != null || region._children.any((c) => c.isActive)) {
+      throw FormatException(
+        'Arrived region "${region.id}" of "$exitPoint" cannot have active '
+        'children',
+      );
     }
   }
 
@@ -644,7 +859,7 @@ final class Serializer<S, E> {
       return;
     }
     for (final child in state._children) {
-      if (!child.isActive && !_isRegionArrivedAtJoin(state, child)) {
+      if (!child.isActive && !state._isArrivedAtBarrier(child)) {
         throw FormatException(
           'Active parallel state "${state.id}" has inactive region '
           '"${child.id}" without a join arrival',
@@ -655,25 +870,22 @@ final class Serializer<S, E> {
 
   bool _hasEnclosingJoinArrival(ParallelState<S, E> state) {
     for (var anc = state.parent; anc != null; anc = anc.parent) {
-      if (anc is ParallelState<S, E> &&
-          anc._joins.any(
-            (join) =>
-                join._arrived.any((source) => source.isDescendantOf(state)),
-          )) {
-        return true;
+      if (anc is ParallelState<S, E>) {
+        if (anc._joins.any(
+          (join) => join._arrived.any((source) => source.isDescendantOf(state)),
+        )) {
+          return true;
+        }
+        final region = state.path[anc.path.length] as State<S, E>;
+        if (anc._exitPoints.values.any(
+          (exitPoint) => exitPoint._arrivedRegions.contains(region),
+        )) {
+          return true;
+        }
       }
     }
     return false;
   }
-
-  bool _isRegionArrivedAtJoin(
-    ParallelState<S, E> parallel,
-    State<S, E> region,
-  ) => parallel._joins.any(
-    (join) => join._arrived.any(
-      (source) => identical(source.path[parallel.path.length], region),
-    ),
-  );
 
   State<S, E>? _findSoleActiveChild(State<S, E> state) {
     State<S, E>? activeChild;
@@ -691,7 +903,7 @@ final class Serializer<S, E> {
 
   void _validateRestoredJoin(
     JoinState<S, E> join,
-    Map<ParallelState<S, E>, Map<State<S, E>, JoinState<S, E>>>
+    Map<ParallelState<S, E>, Map<State<S, E>, BaseState<S, E>>>
     arrivedRegionsByParallel,
   ) {
     if (join._arrived.isEmpty) return;
@@ -723,7 +935,7 @@ final class Serializer<S, E> {
     JoinState<S, E> join,
     BaseState<S, E> source,
     int regionIndex,
-    Map<State<S, E>, JoinState<S, E>> arrivedRegions,
+    Map<State<S, E>, BaseState<S, E>> arrivedRegions,
   ) {
     if (source.isActive) {
       throw FormatException(
