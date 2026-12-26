@@ -113,6 +113,7 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
 
     final chains = <JunctionState<S, E>, List<EventHandler<S, E>>>{};
     final entries = <EntryPointState<S, E>, EventHandler<S, E>>{};
+    final exits = <ExitPointState<S, E>, EventHandler<S, E>>{};
 
     if (!_resolveEnteredParallelSiblings(
       target,
@@ -121,6 +122,7 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
       visiting,
       chains,
       entries,
+      exits,
     )) {
       return null;
     }
@@ -137,6 +139,7 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
     return _JunctionResolution<S, E>(
       initialChains: chains,
       entryBranches: entries,
+      exitBranches: exits,
     )._mergeNested(sub);
   }
 
@@ -207,7 +210,11 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
       return _JunctionResolution<S, E>(
         initialChains: {target: sub.directChain!, ...sub.initialChains},
         entryBranches: sub.entryBranches,
+        exitBranches: sub.exitBranches,
       );
+    }
+    if (target is ExitPointState<S, E>) {
+      return target._resolveArrival(owner, eventData, visiting: visiting);
     }
     return _resolveTargetWithAncestors(
       owner,
@@ -275,6 +282,7 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
         continue;
       }
       final target = resolvedChains[branch]?.last.target ?? branch.target!;
+      if (target is ExitPointState<S, E>) continue;
       hsm._notifyTransition(
         this,
         target,
@@ -305,6 +313,11 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
           branch,
           resolvedChains[branch],
           eventData,
+          deferred: _shouldDeferParallelBranch(
+            parallel,
+            branch,
+            firstEscapeIdx,
+          ),
         );
       } else {
         region._enter(
@@ -369,16 +382,31 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
       if (_shouldDeferParallelBranch(parallel, branch, firstEscapeIdx)) {
         continue;
       }
-      branch.action?.call(eventData?.event, eventData?.data);
-      if (parallel._isEntryInterrupted(generation)) return false;
       final chain = resolvedChains[branch];
-      if (chain == null) continue;
-      for (final seg in chain) {
-        seg.action?.call(eventData?.event, eventData?.data);
-        if (parallel._isEntryInterrupted(generation)) return false;
-      }
+      if (chain?.last.target is ExitPointState<S, E>) continue;
+      _runBranchWithChainActions(
+        branch,
+        chain,
+        eventData?.event,
+        eventData?.data,
+      );
+      if (parallel._isEntryInterrupted(generation)) return false;
     }
     return true;
+  }
+
+  void _runBranchWithChainActions(
+    EventHandler<S, E> branch,
+    List<EventHandler<S, E>>? chain,
+    E? event,
+    Object? data,
+  ) {
+    branch.action?.call(event, data);
+    if (!hsm.isRunning || chain == null) return;
+    for (final seg in chain) {
+      seg.action?.call(event, data);
+      if (!hsm.isRunning) return;
+    }
   }
 
   Map<EventHandler<S, E>, List<EventHandler<S, E>>> _takeParallelJunctionChains(
@@ -412,9 +440,13 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
     State<S, E> region,
     EventHandler<S, E> branch,
     List<EventHandler<S, E>>? chain,
-    EventData<E>? eventData,
-  ) {
+    EventData<E>? eventData, {
+    bool deferred = false,
+  }) {
     if (chain == null) {
+      if (deferred && !_notifyAndRunDeferredBranch(branch, null, eventData)) {
+        return;
+      }
       region._enter(
         branch.target!.path,
         parallel.path.length,
@@ -429,9 +461,24 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
     final arrivingVertex = chain.length >= 2
         ? chain[chain.length - 2].target!
         : branch.target!;
+    if (finalTarget is ExitPointState<S, E>) {
+      parallel._transitionToExitPoint(
+        finalTarget,
+        eventData: eventData,
+        action: (event, data) =>
+            _runBranchWithChainActions(branch, chain, event, data),
+        transitionSource: this,
+        transitionKind: branch.kind,
+      );
+      return;
+    }
+
     if (finalHandler.kind == .local &&
         finalTarget is State<S, E> &&
         (identical(finalTarget, region) || identical(finalTarget, parallel))) {
+      if (deferred && !_notifyAndRunDeferredBranch(branch, chain, eventData)) {
+        return;
+      }
       _enterEnteredRegionLocal(
         region,
         arrivingVertex,
@@ -443,6 +490,9 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
     }
 
     if (identical(finalTarget, region) || finalTarget.isDescendantOf(region)) {
+      if (deferred && !_notifyAndRunDeferredBranch(branch, chain, eventData)) {
+        return;
+      }
       region._enter(
         finalTarget.path,
         parallel.path.length,
@@ -462,6 +512,29 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
     );
   }
 
+  bool _notifyAndRunDeferredBranch(
+    EventHandler<S, E> branch,
+    List<EventHandler<S, E>>? chain,
+    EventData<E>? eventData,
+  ) {
+    final target = chain?.last.target ?? branch.target!;
+    hsm._notifyTransition(
+      this,
+      target,
+      eventData?.event,
+      eventData?.data,
+      branch.kind,
+    );
+    if (!hsm.isRunning || !owner.isActive) return false;
+    _runBranchWithChainActions(
+      branch,
+      chain,
+      eventData?.event,
+      eventData?.data,
+    );
+    return hsm.isRunning && owner.isActive;
+  }
+
   void _enterComposite(EventData<E>? eventData) {
     final branch = _takeSelectedBranch(eventData);
     if (branch == null || !hsm.isRunning || !owner.isActive) return;
@@ -475,6 +548,16 @@ final class EntryPointState<S, E> extends BaseState<S, E> {
         incomingAction: branch.action,
         fromEntryPoint: true,
         transitionSource: this,
+      );
+      return;
+    }
+    if (target is ExitPointState<S, E>) {
+      owner._transitionToExitPoint(
+        target,
+        eventData: eventData,
+        action: branch.action,
+        transitionSource: this,
+        transitionKind: branch.kind,
       );
       return;
     }

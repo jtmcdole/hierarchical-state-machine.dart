@@ -89,6 +89,16 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     ActionFunction<E?, Object?>? action,
     HistoryType history = .none,
   }) {
+    if (nextState is ExitPointState<S, E>) {
+      _transitionToExitPoint(
+        nextState,
+        eventData: eventData,
+        action: action,
+        transitionKind: kind,
+      );
+      return;
+    }
+
     hsm._notifyTransition(
       this,
       nextState,
@@ -206,6 +216,130 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     );
   }
 
+  /// Handles arrival at a first-class [ExitPointState] (PSSM §8.5.7.2 /
+  /// `Exiting 004`, `Exit 001–003`).
+  ///
+  /// Exits the internal source up to `exitPoint.owner` (leaving sibling
+  /// regions of a [ParallelState] intact during the incoming segment), runs
+  /// the incoming [action], then exits `exitPoint.owner` and fires the
+  /// selected outgoing branch.
+  void _transitionToExitPoint(
+    ExitPointState<S, E> exitPoint, {
+    EventData<E>? eventData,
+    ActionFunction<E?, Object?>? action,
+    BaseState<S, E>? transitionSource,
+    TransitionKind transitionKind = .local,
+  }) {
+    hsm._notifyTransition(
+      transitionSource ?? this,
+      exitPoint,
+      eventData?.event,
+      eventData?.data,
+      transitionKind,
+    );
+
+    final owner = exitPoint.owner;
+    if (owner is ParallelState<S, E>) {
+      if (!identical(this, owner)) {
+        _exitRegionForParallel(owner);
+      }
+    } else if (!identical(this, owner)) {
+      _exitToLca(owner, owner.path);
+    }
+    if (!hsm.isRunning) return;
+
+    action?.call(eventData?.event, eventData?.data);
+    if (!hsm.isRunning) return;
+
+    final branch = exitPoint._selectOutgoingNow(eventData);
+    if (!hsm.isRunning) return;
+    if (branch == null) {
+      throw StateError(
+        '$exitPoint had no passing outgoing guard after the source state '
+        'already exited.',
+      );
+    }
+
+    owner._fireExitPointOutgoing(exitPoint, branch, eventData: eventData);
+  }
+
+  void _fireExitPointOutgoing(
+    ExitPointState<S, E> exitPoint,
+    EventHandler<S, E> branch, {
+    EventData<E>? eventData,
+  }) {
+    final target = branch.target!;
+    if (target is ExitPointState<S, E>) {
+      _transitionToExitPoint(
+        target,
+        eventData: eventData,
+        action: branch.action,
+        transitionSource: exitPoint,
+        transitionKind: branch.kind,
+      );
+      return;
+    }
+
+    if (target is JunctionState<S, E>) {
+      target._enterFromBorder(
+        this,
+        branch.kind,
+        eventData,
+        incomingAction: branch.action,
+        transitionSource: exitPoint,
+        overrideExitKind: branch.kind,
+      );
+      return;
+    }
+
+    hsm._notifyTransition(
+      exitPoint,
+      target,
+      eventData?.event,
+      eventData?.data,
+      branch.kind,
+    );
+
+    if (branch.kind == .local &&
+        branch.history == .none &&
+        target is State<S, E> &&
+        target.isAncestorOf(this)) {
+      _transitionUpwardLocal(
+        target,
+        eventData: eventData,
+        action: branch.action,
+      );
+      return;
+    }
+
+    final nextPath = target.path;
+    final lca = branch.lca;
+    final lcaIndex = lca == null ? 0 : lca.path.length;
+    _exitToLca(lca, nextPath);
+    if (!hsm.isRunning) return;
+
+    branch.action?.call(eventData?.event, eventData?.data);
+    if (!hsm.isRunning) return;
+
+    _enterBelowLca(
+      lca,
+      target,
+      nextPath,
+      lcaIndex,
+      eventData: eventData,
+      history: branch.history,
+    );
+  }
+
+  void _exitRegionForParallel(ParallelState<S, E> parallel) {
+    final region = path[parallel.path.length] as State<S, E>;
+    if (identical(this, region)) {
+      region._exit(released: hsm._pendingDeferredReleases);
+    } else {
+      _exitToLca(region, region.path);
+    }
+  }
+
   void _runWithResolution(
     _JunctionResolution<S, E> resolution,
     void Function() body,
@@ -213,6 +347,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     final prevInResolved = hsm._inResolvedTransition;
     final prevChains = hsm._pendingJunctionChains;
     final prevEntries = hsm._pendingEntryBranches;
+    final prevExits = hsm._pendingExitBranches;
     hsm._inResolvedTransition = true;
     if (resolution.initialChains.isNotEmpty) {
       hsm._pendingJunctionChains = {
@@ -226,11 +361,15 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
         ...resolution.entryBranches,
       };
     }
+    if (resolution.exitBranches.isNotEmpty) {
+      hsm._pendingExitBranches = {...?prevExits, ...resolution.exitBranches};
+    }
     try {
       body();
     } finally {
       hsm._pendingJunctionChains = prevChains;
       hsm._pendingEntryBranches = prevEntries;
+      hsm._pendingExitBranches = prevExits;
       hsm._inResolvedTransition = prevInResolved;
     }
   }
@@ -246,6 +385,12 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
       hsm._pendingEntryBranches = {
         ...?hsm._pendingEntryBranches,
         ...res.entryBranches,
+      };
+    }
+    if (res.exitBranches.isNotEmpty) {
+      hsm._pendingExitBranches = {
+        ...?hsm._pendingExitBranches,
+        ...res.exitBranches,
       };
     }
   }
@@ -338,6 +483,7 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
     EventData<E>? eventData,
     ActionFunction<E?, Object?>? action,
     BaseState<S, E>? transitionSource,
+    TransitionKind? overrideExitKind,
   }) {
     final finalHandler = chain.last;
     final finalTarget = finalHandler.target!;
@@ -345,14 +491,6 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
       source,
       chain,
       kind,
-    );
-
-    hsm._notifyTransition(
-      transitionSource ?? source,
-      finalTarget,
-      eventData?.event,
-      eventData?.data,
-      compoundKind,
     );
 
     void runCompoundActions(E? event, Object? data) {
@@ -363,6 +501,25 @@ sealed class BaseState<S, E> implements HsmState<S, E> {
         if (!hsm.isRunning) return;
       }
     }
+
+    if (finalTarget is ExitPointState<S, E>) {
+      source._transitionToExitPoint(
+        finalTarget,
+        eventData: eventData,
+        action: runCompoundActions,
+        transitionSource: transitionSource ?? source,
+        transitionKind: overrideExitKind ?? finalHandler.kind,
+      );
+      return;
+    }
+
+    hsm._notifyTransition(
+      transitionSource ?? source,
+      finalTarget,
+      eventData?.event,
+      eventData?.data,
+      compoundKind,
+    );
 
     // Upward local transition through a junction (e.g. s12 -> J -> s1).
     if (compoundKind == .local &&
