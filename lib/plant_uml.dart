@@ -34,11 +34,15 @@ final class PlantUmlEncoder<S, E> {
 
   /// Encodes the given [blueprint] into a PlantUML string.
   String encode(MachineBlueprint<S, E> blueprint) {
-    // Pass 1: Scan for cross-region pseudostates (forks/joins) up front
-    // because PlantUML rejects parallel region separators (`--` / `||`) when
-    // arrows cross orthogonal region boundaries.
-    final hasCrossRegion = _containsCrossRegionPseudostate(blueprint.root);
+    // Pass 1: Identify every ParallelBlueprint whose concurrent region
+    // separators (`--` / `||`) must be omitted because PlantUML rejects edges
+    // crossing `--`/`||` region boundaries (and cross-region pseudostates).
     final aliases = _StateAliases<S>(blueprint.root);
+    final joinAncestors = _collectJoinAncestors(blueprint.root);
+    final crossBoundaryParallels = _collectCrossBoundaryParallels(
+      blueprint.root,
+      joinAncestors,
+    );
 
     final buffer = StringBuffer();
     buffer.writeln('@startuml');
@@ -62,40 +66,393 @@ final class PlantUmlEncoder<S, E> {
       buffer,
       0,
       aliases,
-      hasCrossRegion: hasCrossRegion,
+      crossBoundaryParallels: crossBoundaryParallels,
     );
 
     // Pass 3: Recursively emit all external transition arrows after every
     // state block has been declared.
-    _encodeTransitions(blueprint.root, buffer, aliases);
+    _encodeTransitions(
+      blueprint.root,
+      buffer,
+      aliases,
+      const [],
+      joinAncestors,
+    );
 
     buffer.writeln('@enduml');
     return '$buffer';
+  }
+
+  Map<S, List<BasicBlueprint<S, E>>> _collectJoinAncestors(
+    BasicBlueprint<S, E> root,
+  ) {
+    final joinIds = <S>{};
+    final incomingPaths = <S, List<List<BasicBlueprint<S, E>>>>{};
+    _scanJoinSources(root, const [], joinIds, incomingPaths);
+
+    final result = <S, List<BasicBlueprint<S, E>>>{};
+    for (final joinId in joinIds) {
+      final paths = incomingPaths[joinId];
+      if (paths == null || paths.isEmpty) continue;
+      final prefixLen = _commonPrefixLength(paths);
+      if (prefixLen > 0 &&
+          paths.first[prefixLen - 1] is ParallelBlueprint<S, E>) {
+        result[joinId] = paths.first.sublist(0, prefixLen - 1);
+      }
+    }
+    return result;
+  }
+
+  void _scanJoinSources(
+    BasicBlueprint<S, E> node,
+    List<BasicBlueprint<S, E>> ancestors,
+    Set<S> joinIds,
+    Map<S, List<List<BasicBlueprint<S, E>>>> incomingPaths,
+  ) {
+    if (node is JoinBlueprint<S, E>) {
+      joinIds.add(node.id);
+      return;
+    }
+    final (completions, children) = switch (node) {
+      CompositeBlueprint<S, E>(:final completion, :final children) ||
+      ParallelBlueprint<S, E>(
+        :final completion,
+        :final children,
+      ) => (completion, children),
+      _ => (null, null),
+    };
+    if (completions != null) {
+      final path = [...ancestors, node];
+      for (final comp in completions) {
+        if (comp.entry == null && comp.exit == null && comp.target != null) {
+          (incomingPaths[comp.target as S] ??= []).add(path);
+        }
+      }
+    }
+    if (children == null) return;
+    final childAncestors = [...ancestors, node];
+    for (final child in children) {
+      _scanJoinSources(child, childAncestors, joinIds, incomingPaths);
+    }
+  }
+
+  int _commonPrefixLength(List<List<BasicBlueprint<S, E>>> paths) {
+    var length = paths.first.length;
+    for (var p = 1; p < paths.length; p++) {
+      final other = paths[p];
+      var i = 0;
+      while (i < length &&
+          i < other.length &&
+          identical(paths.first[i], other[i])) {
+        i++;
+      }
+      length = i;
+    }
+    return length;
   }
 
   String _formatStateId(S id, _StateAliases<S> aliases) => aliases.aliasFor(id);
 
   String _stateHeader(S id, _StateAliases<S> aliases) => aliases.headerFor(id);
 
-  bool _containsCrossRegionPseudostate(BasicBlueprint<S, E> blueprint) =>
-      switch (blueprint) {
-        ForkBlueprint<S, E>() || JoinBlueprint<S, E>() => true,
-        CompositeBlueprint<S, E>(:final children) ||
-        ParallelBlueprint<S, E>(
-          :final children,
-        ) => children.any(_containsCrossRegionPseudostate),
-        ChoiceBlueprint<S, E>() ||
-        JunctionBlueprint<S, E>() ||
-        FinalBlueprint<S, E>() ||
-        TerminateBlueprint<S, E>() => false,
-      };
+  Set<S> _collectCrossBoundaryParallels(
+    BasicBlueprint<S, E> root,
+    Map<S, List<BasicBlueprint<S, E>>> joinAncestors,
+  ) {
+    final pathsById = <S, List<BasicBlueprint<S, E>>>{};
+    final crossBoundary = <S>{};
+    _indexBlueprintPaths(root, const [], pathsById, crossBoundary);
+    _scanCrossBoundaryEdges(
+      root,
+      const [],
+      pathsById,
+      joinAncestors,
+      crossBoundary,
+    );
+    return crossBoundary;
+  }
+
+  bool _indexBlueprintPaths(
+    BasicBlueprint<S, E> node,
+    List<BasicBlueprint<S, E>> ancestors,
+    Map<S, List<BasicBlueprint<S, E>>> pathsById,
+    Set<S> crossBoundary, {
+    bool insideParallel = false,
+  }) {
+    final path = [...ancestors, node];
+    pathsById.putIfAbsent(node.id, () => path);
+    switch (node) {
+      case ForkBlueprint<S, E>() || JoinBlueprint<S, E>():
+        return true;
+      case ParallelBlueprint<S, E>(
+        :final children,
+        :final entryPoints,
+        :final exitPoints,
+      ):
+        var hasCross = entryPoints.isNotEmpty || exitPoints.isNotEmpty;
+        for (final child in children) {
+          if (_indexBlueprintPaths(
+            child,
+            path,
+            pathsById,
+            crossBoundary,
+            insideParallel: true,
+          )) {
+            hasCross = true;
+          }
+        }
+        if (hasCross) crossBoundary.add(node.id);
+        return hasCross;
+      case CompositeBlueprint<S, E>(
+        :final children,
+        :final entryPoints,
+        :final exitPoints,
+      ):
+        var hasCross =
+            insideParallel && (entryPoints.isNotEmpty || exitPoints.isNotEmpty);
+        for (final child in children) {
+          if (_indexBlueprintPaths(
+            child,
+            path,
+            pathsById,
+            crossBoundary,
+            insideParallel: insideParallel,
+          )) {
+            hasCross = true;
+          }
+        }
+        return hasCross;
+      case ChoiceBlueprint<S, E>() ||
+          JunctionBlueprint<S, E>() ||
+          FinalBlueprint<S, E>() ||
+          TerminateBlueprint<S, E>():
+        return false;
+    }
+  }
+
+  void _scanCrossBoundaryEdges(
+    BasicBlueprint<S, E> node,
+    List<BasicBlueprint<S, E>> ancestors,
+    Map<S, List<BasicBlueprint<S, E>>> pathsById,
+    Map<S, List<BasicBlueprint<S, E>>> joinAncestors,
+    Set<S> crossBoundary,
+  ) {
+    final srcPath = pathsById[node.id];
+    if (srcPath != null) {
+      for (final targetId in _outgoingTargetIds(
+        node,
+        ancestors,
+        joinAncestors,
+      )) {
+        final tgtPath = pathsById[targetId];
+        if (tgtPath != null) {
+          _markExitedParallels(srcPath, tgtPath, crossBoundary);
+          _markExitedParallels(tgtPath, srcPath, crossBoundary);
+        }
+      }
+    }
+    final children = switch (node) {
+      CompositeBlueprint<S, E>(:final children) ||
+      ParallelBlueprint<S, E>(:final children) => children,
+      _ => null,
+    };
+    if (children == null) return;
+    final childAncestors = [...ancestors, node];
+    for (final child in children) {
+      _scanCrossBoundaryEdges(
+        child,
+        childAncestors,
+        pathsById,
+        joinAncestors,
+        crossBoundary,
+      );
+    }
+  }
+
+  void _markExitedParallels(
+    List<BasicBlueprint<S, E>> insidePath,
+    List<BasicBlueprint<S, E>> otherPath,
+    Set<S> crossBoundary,
+  ) {
+    for (var i = 0; i < insidePath.length - 1; i++) {
+      final node = insidePath[i];
+      if (node is! ParallelBlueprint<S, E>) continue;
+      final staysInRegion =
+          otherPath.length > i + 1 &&
+          identical(otherPath[i + 1], insidePath[i + 1]);
+      if (!staysInRegion) {
+        crossBoundary.add(node.id);
+      }
+    }
+  }
+
+  Iterable<S> _outgoingTargetIds(
+    BasicBlueprint<S, E> node,
+    List<BasicBlueprint<S, E>> ancestors,
+    Map<S, List<BasicBlueprint<S, E>>> joinAncestors,
+  ) => switch (node) {
+    CompositeBlueprint<S, E>() => _stateTargetIds(
+      node,
+      ancestors,
+      on: node.on,
+      completion: node.completion,
+      after: node.after,
+      entryPoints: node.entryPoints,
+      exitPoints: node.exitPoints,
+      extraTargets: [
+        ?node.initial,
+        ?node.shallowHistoryDefault?.target,
+        ?node.deepHistoryDefault?.target,
+      ],
+    ),
+    ParallelBlueprint<S, E>() => _stateTargetIds(
+      node,
+      ancestors,
+      on: node.on,
+      completion: node.completion,
+      after: node.after,
+      entryPoints: node.entryPoints,
+      exitPoints: node.exitPoints,
+    ),
+    ChoiceBlueprint<S, E>() => [
+      ?_resolveEdgeTargetId(
+        ancestors,
+        target: node.defaultTransition.target,
+        exit: node.defaultTransition.exit,
+        owner: node.defaultTransition.owner,
+      ),
+      for (final trans in node.transitions)
+        for (final b in trans.transitions)
+          ?_resolveEdgeTargetId(
+            ancestors,
+            target: b.target,
+            exit: b.exit,
+            owner: b.owner,
+          ),
+    ],
+    JunctionBlueprint<S, E>() => [
+      if (node.defaultTransition case final def?)
+        ?_resolveEdgeTargetId(
+          ancestors,
+          target: def.target,
+          exit: def.exit,
+          owner: def.owner,
+        ),
+      for (final trans in node.transitions)
+        for (final b in trans.transitions)
+          ?_resolveEdgeTargetId(
+            ancestors,
+            target: b.target,
+            exit: b.exit,
+            owner: b.owner,
+          ),
+    ],
+    ForkBlueprint<S, E>() => [for (final t in node.transitions) t.target],
+    JoinBlueprint<S, E>() => _joinTargetIds(
+      node,
+      joinAncestors[node.id] ?? ancestors,
+    ),
+    FinalBlueprint<S, E>() || TerminateBlueprint<S, E>() => const [],
+  };
+
+  List<S> _joinTargetIds(
+    JoinBlueprint<S, E> node,
+    List<BasicBlueprint<S, E>> ancestors,
+  ) => [
+    if (node.defaultTransition case final def?)
+      ?_resolveEdgeTargetId(
+        ancestors,
+        target: def.target,
+        exit: def.exit,
+        owner: def.owner,
+      ),
+    for (final t in node.transitions)
+      ?_resolveEdgeTargetId(
+        ancestors,
+        target: t.target,
+        exit: t.exit,
+        owner: t.owner,
+      ),
+  ];
+
+  List<S> _stateTargetIds(
+    BasicBlueprint<S, E> ownerDef,
+    List<BasicBlueprint<S, E>> ancestors, {
+    required Map<E, TransitionBlueprint<S, E>>? on,
+    required List<CompletionBlueprint<S>>? completion,
+    required List<AfterBlueprint<S>>? after,
+    required Map<Enum, BorderTransitionBlueprint<S, E>> entryPoints,
+    required Map<Enum, BorderTransitionBlueprint<S, E>> exitPoints,
+    List<S> extraTargets = const [],
+  }) => [
+    ...extraTargets,
+    if (on != null)
+      for (final trans in on.values)
+        for (final b in trans.transitions)
+          ?_resolveEdgeTargetId(
+            ancestors,
+            target: b.target,
+            exit: b.exit,
+            owner: b.owner,
+          ),
+    if (completion != null)
+      for (final c in completion)
+        ?_resolveEdgeTargetId(
+          ancestors,
+          target: c.target,
+          exit: c.exit,
+          owner: c.owner,
+        ),
+    if (after != null)
+      for (final a in after)
+        ?_resolveEdgeTargetId(
+          ancestors,
+          target: a.target,
+          exit: a.exit,
+          owner: a.owner,
+        ),
+    ..._borderTargetIds(ownerDef, ancestors, entryPoints, exitPoints),
+  ];
+
+  List<S> _borderTargetIds(
+    BasicBlueprint<S, E> ownerDef,
+    List<BasicBlueprint<S, E>> ancestors,
+    Map<Enum, BorderTransitionBlueprint<S, E>> entryPoints,
+    Map<Enum, BorderTransitionBlueprint<S, E>> exitPoints,
+  ) => [
+    for (final trans in entryPoints.values)
+      for (final b in trans.branches)
+        ?_resolveEdgeTargetId(
+          b.owner == null && ownerDef is CompositeBlueprint<S, E>
+              ? [ownerDef]
+              : const [],
+          target: b.target,
+          exit: b.exit,
+          owner: b.owner,
+        ),
+    for (final trans in exitPoints.values)
+      for (final b in trans.branches)
+        ?_resolveEdgeTargetId(
+          ancestors,
+          target: b.target,
+          exit: b.exit,
+          owner: b.owner,
+        ),
+  ];
+
+  S? _resolveEdgeTargetId(
+    List<BasicBlueprint<S, E>> ancestors, {
+    S? target,
+    Enum? exit,
+    S? owner,
+  }) => exit != null ? _resolveExitOwner(ancestors, exit, owner) : target;
 
   void _encodeState(
     BasicBlueprint<S, E> definition,
     StringBuffer buffer,
     int indent,
     _StateAliases<S> aliases, {
-    required bool hasCrossRegion,
+    required Set<S> crossBoundaryParallels,
   }) {
     final spaces = '  ' * indent;
 
@@ -127,7 +484,7 @@ final class PlantUmlEncoder<S, E> {
           indent,
           spaces,
           aliases,
-          hasCrossRegion: hasCrossRegion,
+          crossBoundaryParallels: crossBoundaryParallels,
         );
       case CompositeBlueprint<S, E>():
         _encodeCompositeState(
@@ -136,7 +493,7 @@ final class PlantUmlEncoder<S, E> {
           indent,
           spaces,
           aliases,
-          hasCrossRegion: hasCrossRegion,
+          crossBoundaryParallels: crossBoundaryParallels,
         );
     }
   }
@@ -147,8 +504,9 @@ final class PlantUmlEncoder<S, E> {
     int indent,
     String spaces,
     _StateAliases<S> aliases, {
-    required bool hasCrossRegion,
+    required Set<S> crossBoundaryParallels,
   }) {
+    final suppressSeparator = crossBoundaryParallels.contains(definition.id);
     buffer.writeln('${spaces}state ${_stateHeader(definition.id, aliases)} {');
     _encodeStateDetails(
       id: definition.id,
@@ -164,9 +522,9 @@ final class PlantUmlEncoder<S, E> {
       aliases: aliases,
     );
     for (var i = 0; i < definition.children.length; i++) {
-      // Omit region separators when the blueprint contains a fork or join so
-      // PlantUML can render cross-region arrows without syntax errors.
-      if (i > 0 && !hasCrossRegion) {
+      // Omit region separators when an edge crosses this parallel state's
+      // region boundaries so PlantUML renders without syntax errors.
+      if (i > 0 && !suppressSeparator) {
         buffer.writeln('$spaces  ${parallelSeparator.value}');
       }
       _encodeState(
@@ -174,9 +532,17 @@ final class PlantUmlEncoder<S, E> {
         buffer,
         indent + 1,
         aliases,
-        hasCrossRegion: hasCrossRegion,
+        crossBoundaryParallels: crossBoundaryParallels,
       );
     }
+    _encodeBorderPointDeclarations(
+      definition.id,
+      definition.entryPoints,
+      definition.exitPoints,
+      buffer,
+      spaces,
+      aliases,
+    );
     buffer.writeln('$spaces}');
   }
 
@@ -186,7 +552,7 @@ final class PlantUmlEncoder<S, E> {
     int indent,
     String spaces,
     _StateAliases<S> aliases, {
-    required bool hasCrossRegion,
+    required Set<S> crossBoundaryParallels,
   }) {
     buffer.writeln('${spaces}state ${_stateHeader(definition.id, aliases)} {');
     _encodeStateDetails(
@@ -208,9 +574,17 @@ final class PlantUmlEncoder<S, E> {
         buffer,
         indent + 1,
         aliases,
-        hasCrossRegion: hasCrossRegion,
+        crossBoundaryParallels: crossBoundaryParallels,
       );
     }
+    _encodeBorderPointDeclarations(
+      definition.id,
+      definition.entryPoints,
+      definition.exitPoints,
+      buffer,
+      spaces,
+      aliases,
+    );
     if (definition.initial case final initialId?) {
       buffer.write('$spaces  [*] --> ${_formatStateId(initialId, aliases)}');
       if (definition.initialAction != null) {
@@ -235,6 +609,24 @@ final class PlantUmlEncoder<S, E> {
     buffer.writeln('$spaces}');
   }
 
+  void _encodeBorderPointDeclarations(
+    S ownerId,
+    Map<Enum, BorderTransitionBlueprint<S, E>> entryPoints,
+    Map<Enum, BorderTransitionBlueprint<S, E>> exitPoints,
+    StringBuffer buffer,
+    String spaces,
+    _StateAliases<S> aliases,
+  ) {
+    for (final port in entryPoints.keys) {
+      final header = aliases.borderHeaderFor(ownerId, port, isEntry: true);
+      buffer.writeln('$spaces  state $header <<entryPoint>>');
+    }
+    for (final port in exitPoints.keys) {
+      final header = aliases.borderHeaderFor(ownerId, port, isEntry: false);
+      buffer.writeln('$spaces  state $header <<exitPoint>>');
+    }
+  }
+
   void _encodeHistoryDefault(
     String pseudo,
     HistoryDefaultBlueprint<S>? historyDefault,
@@ -243,9 +635,14 @@ final class PlantUmlEncoder<S, E> {
     _StateAliases<S> aliases,
   ) {
     if (historyDefault == null) return;
-    buffer.write(
-      '$spaces  $pseudo --> ${_formatStateId(historyDefault.target, aliases)}',
-    );
+    final targetAlias = historyDefault.entry != null
+        ? aliases.borderAliasFor(
+            historyDefault.target,
+            historyDefault.entry!,
+            isEntry: true,
+          )
+        : _formatStateId(historyDefault.target, aliases);
+    buffer.write('$spaces  $pseudo --> $targetAlias');
     if (historyDefault.action != null) {
       buffer.write(' : / Action()');
     }
@@ -303,7 +700,9 @@ final class PlantUmlEncoder<S, E> {
 
     for (final MapEntry(key: event, value: trans) in on.entries) {
       for (final branch in trans.transitions) {
-        if (branch.target == null) {
+        if (branch.target == null &&
+            branch.entry == null &&
+            branch.exit == null) {
           _writeInternalTransition(
             buffer,
             spaces,
@@ -326,7 +725,7 @@ final class PlantUmlEncoder<S, E> {
     if (completions == null) return;
 
     for (final comp in completions) {
-      if (comp.target == null) {
+      if (comp.target == null && comp.entry == null && comp.exit == null) {
         _writeInternalTransition(
           buffer,
           spaces,
@@ -347,7 +746,7 @@ final class PlantUmlEncoder<S, E> {
     if (after == null) return;
 
     for (final timer in after) {
-      if (timer.target == null) {
+      if (timer.target == null && timer.entry == null && timer.exit == null) {
         _writeInternalTransition(
           buffer,
           spaces,
@@ -405,44 +804,63 @@ final class PlantUmlEncoder<S, E> {
     BasicBlueprint<S, E> definition,
     StringBuffer buffer,
     _StateAliases<S> aliases,
+    List<BasicBlueprint<S, E>> ancestors,
+    Map<S, List<BasicBlueprint<S, E>>> joinAncestors,
   ) {
     switch (definition) {
       case ChoiceBlueprint<S, E>():
-        _encodeChoiceTransitions(definition, buffer, aliases);
+        _encodeChoiceTransitions(definition, buffer, aliases, ancestors);
       case JunctionBlueprint<S, E>():
-        _encodeJunctionTransitions(definition, buffer, aliases);
+        _encodeJunctionTransitions(definition, buffer, aliases, ancestors);
       case ForkBlueprint<S, E>():
         for (final trans in definition.transitions) {
           _writeTransition(
             buffer,
             definition.id,
             aliases,
+            ancestors,
             target: trans.target,
+            entry: trans.entry,
             history: trans.history,
             hasAction: trans.action != null,
           );
         }
       case JoinBlueprint<S, E>():
-        _encodeJoinTransitions(definition, buffer, aliases);
+        _encodeJoinTransitions(
+          definition,
+          buffer,
+          aliases,
+          joinAncestors[definition.id] ?? ancestors,
+        );
       case CompositeBlueprint<S, E>():
         _encodeStateTransitions(
+          definition,
           definition.id,
           definition.on,
           definition.completion,
           definition.after,
+          definition.entryPoints,
+          definition.exitPoints,
           definition.children,
           buffer,
           aliases,
+          ancestors,
+          joinAncestors,
         );
       case ParallelBlueprint<S, E>():
         _encodeStateTransitions(
+          definition,
           definition.id,
           definition.on,
           definition.completion,
           definition.after,
+          definition.entryPoints,
+          definition.exitPoints,
           definition.children,
           buffer,
           aliases,
+          ancestors,
+          joinAncestors,
         );
       case FinalBlueprint<S, E>() || TerminateBlueprint<S, E>():
         break;
@@ -453,6 +871,7 @@ final class PlantUmlEncoder<S, E> {
     ChoiceBlueprint<S, E> definition,
     StringBuffer buffer,
     _StateAliases<S> aliases,
+    List<BasicBlueprint<S, E>> ancestors,
   ) {
     // Emit the fallback default branch labeled `[else]`, then expand each
     // guarded transition (including any nested TransitionBlueprint.any branches).
@@ -461,7 +880,11 @@ final class PlantUmlEncoder<S, E> {
       buffer,
       definition.id,
       aliases,
+      ancestors,
       target: def.target,
+      entry: def.entry,
+      exit: def.exit,
+      owner: def.owner,
       history: def.history,
       hasAction: def.action != null,
       isDefault: true,
@@ -473,7 +896,11 @@ final class PlantUmlEncoder<S, E> {
           buffer,
           definition.id,
           aliases,
+          ancestors,
           target: branch.target,
+          entry: branch.entry,
+          exit: branch.exit,
+          owner: branch.owner,
           history: branch.history,
           hasGuard: branch.guard != null,
           hasAction: branch.action != null,
@@ -486,6 +913,7 @@ final class PlantUmlEncoder<S, E> {
     JunctionBlueprint<S, E> definition,
     StringBuffer buffer,
     _StateAliases<S> aliases,
+    List<BasicBlueprint<S, E>> ancestors,
   ) {
     for (final trans in definition.transitions) {
       for (final branch in trans.transitions) {
@@ -493,7 +921,11 @@ final class PlantUmlEncoder<S, E> {
           buffer,
           definition.id,
           aliases,
+          ancestors,
           target: branch.target,
+          entry: branch.entry,
+          exit: branch.exit,
+          owner: branch.owner,
           history: branch.history,
           hasGuard: branch.guard != null,
           hasAction: branch.action != null,
@@ -505,7 +937,11 @@ final class PlantUmlEncoder<S, E> {
         buffer,
         definition.id,
         aliases,
+        ancestors,
         target: def.target,
+        entry: def.entry,
+        exit: def.exit,
+        owner: def.owner,
         history: def.history,
         hasAction: def.action != null,
         isDefault: true,
@@ -517,13 +953,18 @@ final class PlantUmlEncoder<S, E> {
     JoinBlueprint<S, E> definition,
     StringBuffer buffer,
     _StateAliases<S> aliases,
+    List<BasicBlueprint<S, E>> ancestors,
   ) {
     for (final trans in definition.transitions) {
       _writeTransition(
         buffer,
         definition.id,
         aliases,
+        ancestors,
         target: trans.target,
+        entry: trans.entry,
+        exit: trans.exit,
+        owner: trans.owner,
         history: trans.history,
         hasGuard: trans.guard != null,
         hasAction: trans.action != null,
@@ -534,7 +975,11 @@ final class PlantUmlEncoder<S, E> {
         buffer,
         definition.id,
         aliases,
+        ancestors,
         target: def.target,
+        entry: def.entry,
+        exit: def.exit,
+        owner: def.owner,
         history: def.history,
         hasAction: def.action != null,
         isDefault: true,
@@ -543,16 +988,22 @@ final class PlantUmlEncoder<S, E> {
   }
 
   void _encodeStateTransitions(
+    BasicBlueprint<S, E> ownerDef,
     S id,
     Map<E, TransitionBlueprint<S, E>>? on,
     List<CompletionBlueprint<S>>? completion,
     List<AfterBlueprint<S>>? after,
+    Map<Enum, BorderTransitionBlueprint<S, E>> entryPoints,
+    Map<Enum, BorderTransitionBlueprint<S, E>> exitPoints,
     List<BasicBlueprint<S, E>> children,
     StringBuffer buffer,
     _StateAliases<S> aliases,
+    List<BasicBlueprint<S, E>> ancestors,
+    Map<S, List<BasicBlueprint<S, E>>> joinAncestors,
   ) {
     // Expand event handlers (including TransitionBlueprint.any multi-branches),
-    // external completion transitions, and after transitions, then recurse.
+    // external completion transitions, after transitions, and border point
+    // outgoing edges, then recurse.
     if (on != null) {
       for (final MapEntry(key: event, value: trans) in on.entries) {
         for (final branch in trans.transitions) {
@@ -560,7 +1011,11 @@ final class PlantUmlEncoder<S, E> {
             buffer,
             id,
             aliases,
+            ancestors,
             target: branch.target,
+            entry: branch.entry,
+            exit: branch.exit,
+            owner: branch.owner,
             history: branch.history,
             hasGuard: branch.guard != null,
             hasAction: branch.action != null,
@@ -576,7 +1031,11 @@ final class PlantUmlEncoder<S, E> {
           buffer,
           id,
           aliases,
+          ancestors,
           target: comp.target,
+          entry: comp.entry,
+          exit: comp.exit,
+          owner: comp.owner,
           history: comp.history,
           hasGuard: comp.guard != null,
           hasAction: comp.action != null,
@@ -584,10 +1043,71 @@ final class PlantUmlEncoder<S, E> {
       }
     }
 
-    _encodeAfterTransitions(id, after, buffer, aliases);
+    _encodeAfterTransitions(id, after, buffer, aliases, ancestors);
+    _encodeBorderPointTransitions(
+      ownerDef,
+      id,
+      entryPoints,
+      exitPoints,
+      buffer,
+      aliases,
+      ancestors,
+    );
 
+    final childAncestors = [...ancestors, ownerDef];
     for (final child in children) {
-      _encodeTransitions(child, buffer, aliases);
+      _encodeTransitions(child, buffer, aliases, childAncestors, joinAncestors);
+    }
+  }
+
+  void _encodeBorderPointTransitions(
+    BasicBlueprint<S, E> ownerDef,
+    S ownerId,
+    Map<Enum, BorderTransitionBlueprint<S, E>> entryPoints,
+    Map<Enum, BorderTransitionBlueprint<S, E>> exitPoints,
+    StringBuffer buffer,
+    _StateAliases<S> aliases,
+    List<BasicBlueprint<S, E>> ancestors,
+  ) {
+    for (final MapEntry(key: port, value: trans) in entryPoints.entries) {
+      final from = aliases.borderAliasFor(ownerId, port, isEntry: true);
+      for (final branch in trans.branches) {
+        final List<BasicBlueprint<S, E>> entryExitOwners =
+            branch.owner == null && ownerDef is CompositeBlueprint<S, E>
+            ? [ownerDef]
+            : const [];
+        _writeRawTransition(
+          buffer,
+          from,
+          aliases,
+          entryExitOwners,
+          target: branch.target,
+          entry: branch.entry,
+          exit: branch.exit,
+          owner: branch.owner,
+          history: branch.history,
+          hasGuard: branch.guard != null,
+          hasAction: branch.action != null,
+        );
+      }
+    }
+    for (final MapEntry(key: port, value: trans) in exitPoints.entries) {
+      final from = aliases.borderAliasFor(ownerId, port, isEntry: false);
+      for (final branch in trans.branches) {
+        _writeRawTransition(
+          buffer,
+          from,
+          aliases,
+          ancestors,
+          target: branch.target,
+          entry: branch.entry,
+          exit: branch.exit,
+          owner: branch.owner,
+          history: branch.history,
+          hasGuard: branch.guard != null,
+          hasAction: branch.action != null,
+        );
+      }
     }
   }
 
@@ -596,6 +1116,7 @@ final class PlantUmlEncoder<S, E> {
     List<AfterBlueprint<S>>? after,
     StringBuffer buffer,
     _StateAliases<S> aliases,
+    List<BasicBlueprint<S, E>> ancestors,
   ) {
     if (after == null) return;
     for (final timer in after) {
@@ -603,7 +1124,11 @@ final class PlantUmlEncoder<S, E> {
         buffer,
         id,
         aliases,
+        ancestors,
         target: timer.target,
+        entry: timer.entry,
+        exit: timer.exit,
+        owner: timer.owner,
         history: timer.history,
         hasGuard: timer.guard != null,
         hasAction: timer.action != null,
@@ -615,24 +1140,75 @@ final class PlantUmlEncoder<S, E> {
   void _writeTransition(
     StringBuffer buffer,
     S sourceId,
-    _StateAliases<S> aliases, {
+    _StateAliases<S> aliases,
+    List<BasicBlueprint<S, E>> ancestors, {
     required S? target,
+    Enum? entry,
+    Enum? exit,
+    S? owner,
     HistoryType history = .none,
     bool hasGuard = false,
     bool hasAction = false,
     String? eventLabel,
     bool isDefault = false,
   }) {
-    if (target == null) return;
+    _writeRawTransition(
+      buffer,
+      _formatStateId(sourceId, aliases),
+      aliases,
+      ancestors,
+      target: target,
+      entry: entry,
+      exit: exit,
+      owner: owner,
+      history: history,
+      hasGuard: hasGuard,
+      hasAction: hasAction,
+      eventLabel: eventLabel,
+      isDefault: isDefault,
+    );
+  }
 
-    final historySuffix = switch (history) {
-      .deep => '[H*]',
-      .shallow => '[H]',
-      .none => '',
-    };
+  void _writeRawTransition(
+    StringBuffer buffer,
+    String from,
+    _StateAliases<S> aliases,
+    List<BasicBlueprint<S, E>> ancestors, {
+    required S? target,
+    Enum? entry,
+    Enum? exit,
+    S? owner,
+    HistoryType history = .none,
+    bool hasGuard = false,
+    bool hasAction = false,
+    String? eventLabel,
+    bool isDefault = false,
+  }) {
+    final String to;
+    final bool isBorderTarget;
+    if (entry != null && target != null) {
+      to = aliases.borderAliasFor(target, entry, isEntry: true);
+      isBorderTarget = true;
+    } else if (exit != null) {
+      final resolvedOwner = _resolveExitOwner(ancestors, exit, owner);
+      if (resolvedOwner == null) return;
+      to = aliases.borderAliasFor(resolvedOwner, exit, isEntry: false);
+      isBorderTarget = true;
+    } else if (target != null) {
+      to = _formatStateId(target, aliases);
+      isBorderTarget = false;
+    } else {
+      return;
+    }
 
-    final from = _formatStateId(sourceId, aliases);
-    final to = _formatStateId(target, aliases);
+    final historySuffix = isBorderTarget
+        ? ''
+        : switch (history) {
+            .deep => '[H*]',
+            .shallow => '[H]',
+            .none => '',
+          };
+
     buffer.write('$from --> $to$historySuffix');
 
     final labelParts = <String>[
@@ -647,6 +1223,28 @@ final class PlantUmlEncoder<S, E> {
     }
 
     buffer.writeln();
+  }
+
+  S? _resolveExitOwner(
+    List<BasicBlueprint<S, E>> ancestors,
+    Enum port,
+    S? explicitOwner,
+  ) {
+    for (var i = ancestors.length - 1; i >= 0; i--) {
+      final anc = ancestors[i];
+      if (explicitOwner != null && anc.id != explicitOwner) continue;
+      final hasExit = switch (anc) {
+        CompositeBlueprint<S, E>(:final exitPoints) => exitPoints.containsKey(
+          port,
+        ),
+        ParallelBlueprint<S, E>(:final exitPoints) => exitPoints.containsKey(
+          port,
+        ),
+        _ => false,
+      };
+      if (hasExit) return anc.id;
+    }
+    return null;
   }
 }
 
@@ -699,6 +1297,7 @@ final class _StateAliases<S> {
   };
 
   final Map<S, String> _aliases = {};
+  final Map<(S, Enum, bool), String> _borderAliases = {};
   final Set<String> _usedAliases = {};
 
   _StateAliases(BasicBlueprint<S, Object?> root) {
@@ -762,13 +1361,34 @@ final class _StateAliases<S> {
     final raw = '$id';
     final alias = aliasFor(id);
     if (alias == raw) return raw;
-    final escaped = raw
-        .replaceAll(r'\', r'\\')
-        .replaceAll('"', r'\"')
-        .replaceAll('\r', r'\r')
-        .replaceAll('\n', r'\n');
+    final escaped = _escape(raw);
     return '"$escaped" as $alias';
   }
+
+  String borderAliasFor(S ownerId, Enum port, {required bool isEntry}) {
+    final key = (ownerId, port, isEntry);
+    if (_borderAliases[key] case final existing?) return existing;
+    final kind = isEntry ? 'entry' : 'exit';
+    final base = _sanitize('${aliasFor(ownerId)}_${kind}_${port.name}');
+    var candidate = base;
+    var suffix = 2;
+    while (!_usedAliases.add(candidate)) {
+      candidate = '${base}_$suffix';
+      suffix++;
+    }
+    return _borderAliases[key] = candidate;
+  }
+
+  String borderHeaderFor(S ownerId, Enum port, {required bool isEntry}) {
+    final alias = borderAliasFor(ownerId, port, isEntry: isEntry);
+    return '"${_escape(port.name)}" as $alias';
+  }
+
+  String _escape(String raw) => raw
+      .replaceAll(r'\', r'\\')
+      .replaceAll('"', r'\"')
+      .replaceAll('\r', r'\r')
+      .replaceAll('\n', r'\n');
 
   String _sanitize(String raw) {
     var cleaned = raw
