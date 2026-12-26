@@ -53,6 +53,16 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       return (null, errors);
     }
 
+    // Pass 1b: Instantiate first-class EntryPointState nodes on composite
+    // and parallel owners before resolving transitions so incoming edges can
+    // target EntryPointState directly.
+    final borders = _BorderPointCompiler<S, E>(
+      machine: machine,
+      statesMap: statesMap,
+      defToState: defToState,
+      errors: errors,
+    )..registerDeclarations(root);
+
     // Pass 2: Resolve transition targets, initial states, joins, and cycles.
     final resolvedStates = Set<BaseState<S, E>>.identity();
     final incomingByJoin = <JoinState<S, E>, List<State<S, E>>>{};
@@ -62,10 +72,13 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       defToState,
       resolvedStates,
       incomingByJoin,
+      borders,
       errors,
     );
+    borders.wireBorderBranches();
     _finalizeJoins(defToState, statesMap, incomingByJoin, errors);
     _detectPseudostateCycles(defToState, errors);
+    borders.finalize();
 
     if (errors.isNotEmpty) {
       return (null, errors);
@@ -145,7 +158,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
           errors,
         );
       case JunctionBlueprint<S, E>():
-        hsm._hasJunctions = true;
+        hsm._hasStaticPseudostates = true;
         return _recordState(
           def,
           JunctionState<S, E>(def.id, hsm, parent: parent),
@@ -205,6 +218,25 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         errors.add(InvalidRegionError(childDef.id, def.id));
         continue;
       }
+      final hasRegionDefer = switch (childDef) {
+        CompositeBlueprint<S, E>(:final children, :final defer) =>
+          children.isNotEmpty && defer.isNotEmpty,
+        ParallelBlueprint<S, E>(:final defer) => defer.isNotEmpty,
+        _ => false,
+      };
+      if (hasRegionDefer) {
+        errors.add(
+          InvalidRegionError(
+            childDef.id,
+            def.id,
+            'Composite or parallel direct children of a ParallelState '
+            '("${childDef.id}" in "${def.id}") are considered "regions" and '
+            'cannot have deferrals (UML 2.5.1 §14.2.2 / PSSM §8.5.5: '
+            'deferrableTrigger belongs to State, not Region). Move defer to '
+            'substates inside "${childDef.id}" or onto "${def.id}" instead.',
+          ),
+        );
+      }
       _createState(childDef, parallel, hsm, statesMap, defToState, errors);
     }
     return parallel;
@@ -244,6 +276,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     Set<BaseState<S, E>> resolvedStates,
     Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
+    _BorderPointCompiler<S, E> borders,
     List<ValidationError> errors,
   ) {
     final state = defToState[def];
@@ -257,6 +290,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
           defToState,
           resolvedStates,
           incomingByJoin,
+          borders,
           errors,
         );
       case (
@@ -270,6 +304,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
           defToState,
           resolvedStates,
           incomingByJoin,
+          borders,
           errors,
         );
       case (final ForkBlueprint<S, E> fork, final ForkState<S, E> s):
@@ -571,6 +606,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     Set<BaseState<S, E>> resolvedStates,
     Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
+    _BorderPointCompiler<S, E> borders,
     List<ValidationError> errors,
   ) {
     if (def.initial case final initialId?) {
@@ -611,7 +647,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       errors,
     );
 
-    _resolveTransitions(def.id, state, def.on, statesMap, errors);
+    _resolveTransitions(def.id, state, def.on, statesMap, borders, errors);
     _resolveCompletions(
       def.id,
       state,
@@ -629,6 +665,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         defToState,
         resolvedStates,
         incomingByJoin,
+        borders,
         errors,
       );
     }
@@ -663,9 +700,10 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     Map<BasicBlueprint<S, E>, BaseState<S, E>> defToState,
     Set<BaseState<S, E>> resolvedStates,
     Map<JoinState<S, E>, List<State<S, E>>> incomingByJoin,
+    _BorderPointCompiler<S, E> borders,
     List<ValidationError> errors,
   ) {
-    _resolveTransitions(def.id, state, def.on, statesMap, errors);
+    _resolveTransitions(def.id, state, def.on, statesMap, borders, errors);
     _resolveCompletions(
       def.id,
       state,
@@ -683,6 +721,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         defToState,
         resolvedStates,
         incomingByJoin,
+        borders,
         errors,
       );
     }
@@ -693,6 +732,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
     State<S, E> state,
     Map<E, TransitionBlueprint<S, E>>? on,
     Map<S, BaseState<S, E>> statesMap,
+    _BorderPointCompiler<S, E> borders,
     List<ValidationError> errors,
   ) {
     if (on == null) return;
@@ -703,6 +743,7 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         _resolveTransitionDefinition(
           subDef,
           statesMap,
+          borders,
           errors,
           stateId,
           event,
@@ -846,11 +887,40 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
   void _resolveTransitionDefinition(
     TransitionBlueprint<S, E> transDef,
     Map<S, BaseState<S, E>> statesMap,
+    _BorderPointCompiler<S, E> borders,
     List<ValidationError> errors,
     S stateId,
     E event,
     State<S, E> state,
   ) {
+    if (transDef.entry != null) {
+      final borderTarget = borders.resolveIncomingTarget(
+        state,
+        targetId: transDef.target,
+        entry: transDef.entry,
+        explicitOwner: transDef.owner,
+        history: transDef.history,
+      );
+      if (borderTarget == null) return;
+      borders.validateEntryTransitionKind(state, borderTarget, transDef.kind);
+      final effectiveKind = _effectiveKind(
+        state,
+        borderTarget.owner,
+        transDef.kind,
+      );
+      final lca = _resolveLca(state, borderTarget.owner, effectiveKind);
+      final handlers = state.addHandler(
+        event,
+        target: borderTarget,
+        guard: transDef.guard,
+        action: transDef.action,
+        kind: effectiveKind,
+      );
+      handlers.last.lca = lca;
+      _validateOrthogonalTransition(state, borderTarget.owner, lca, errors);
+      return;
+    }
+
     final targetId = transDef.target;
     final target = targetId != null ? statesMap[targetId] : null;
     if (targetId != null && target == null) {
@@ -874,7 +944,13 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
       history: transDef.history,
     );
 
-    handlers.last.lca = lca;
+    handlers.last
+      ..lca = lca
+      .._isUpwardLocal =
+          target is State<S, E> &&
+          effectiveKind == .local &&
+          transDef.history == .none &&
+          target.isAncestorOf(state);
 
     if (target != null) {
       _rejectNonCompletionJoinTarget(target, stateId, 'event "$event"', errors);
@@ -1201,68 +1277,68 @@ final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
         break;
     }
   }
+}
 
-  void _validateParallelHistory(
-    BaseState<S, E> source,
-    BaseState<S, E> target,
-    HistoryType history,
-    List<ValidationError> errors, {
-    String? prefix,
-  }) {
-    if (target is ParallelState<S, E> && history == .shallow) {
-      final details = prefix == null
-          ? 'cannot target parallel state with shallow history'
-          : '$prefix cannot target parallel state with shallow history';
-      errors.add(TransitionError(source.id, target.id, details));
-    }
+void _validateParallelHistory<S, E>(
+  BaseState<S, E> source,
+  BaseState<S, E> target,
+  HistoryType history,
+  List<ValidationError> errors, {
+  String? prefix,
+}) {
+  if (target is ParallelState<S, E> && history == .shallow) {
+    final details = prefix == null
+        ? 'cannot target parallel state with shallow history'
+        : '$prefix cannot target parallel state with shallow history';
+    errors.add(TransitionError(source.id, target.id, details));
   }
+}
 
-  // Normalize non-lineage and self transitions to TransitionKind.external per
-  // UML 2.5.1 §14.2.3.8.1 (local semantics apply only between a proper
-  // ancestor and descendant).
-  TransitionKind _effectiveKind(
-    BaseState<S, E> source,
-    BaseState<S, E> target,
-    TransitionKind kind,
-  ) {
-    if (kind == .local &&
-        !identical(source, target) &&
-        target.hasLineage(source)) {
-      return .local;
-    }
-    return .external;
+// Normalize non-lineage and self transitions to TransitionKind.external per
+// UML 2.5.1 §14.2.3.8.1 (local semantics apply only between a proper
+// ancestor and descendant).
+TransitionKind _effectiveKind<S, E>(
+  BaseState<S, E> source,
+  BaseState<S, E> target,
+  TransitionKind kind,
+) {
+  if (kind == .local &&
+      !identical(source, target) &&
+      target.hasLineage(source)) {
+    return .local;
   }
+  return .external;
+}
 
-  BaseState<S, E>? _resolveLca(
-    BaseState<S, E> source,
-    BaseState<S, E> target,
-    TransitionKind effectiveKind,
-  ) {
-    if (effectiveKind == .local) {
-      return source.isAncestorOf(target) ? source : target;
-    }
-    return lowestCommonAncestor(source, target);
+BaseState<S, E>? _resolveLca<S, E>(
+  BaseState<S, E> source,
+  BaseState<S, E> target,
+  TransitionKind effectiveKind,
+) {
+  if (effectiveKind == .local) {
+    return source.isAncestorOf(target) ? source : target;
   }
+  return lowestCommonAncestor(source, target);
+}
 
-  void _validateOrthogonalTransition(
-    BaseState<S, E> source,
-    BaseState<S, E> target,
-    BaseState<S, E>? lca,
-    List<ValidationError> errors,
-  ) {
-    // When the LCA is a ParallelState and neither endpoint is an ancestor of
-    // the other, source and target sit in different orthogonal regions.
-    // Direct cross-region transitions would leave sibling regions inconsistent,
-    // so reject them across event, choice, completion, and fork transitions.
-    if (lca is ParallelState<S, E> && !source.hasLineage(target)) {
-      errors.add(
-        TransitionError(
-          source.id,
-          target.id,
-          'cannot transition directly between orthogonal regions of ${lca.id}',
-        ),
-      );
-    }
+void _validateOrthogonalTransition<S, E>(
+  BaseState<S, E> source,
+  BaseState<S, E> target,
+  BaseState<S, E>? lca,
+  List<ValidationError> errors,
+) {
+  // When the LCA is a ParallelState and neither endpoint is an ancestor of
+  // the other, source and target sit in different orthogonal regions.
+  // Direct cross-region transitions would leave sibling regions inconsistent,
+  // so reject them across event, choice, completion, and fork transitions.
+  if (lca is ParallelState<S, E> && !source.hasLineage(target)) {
+    errors.add(
+      TransitionError(
+        source.id,
+        target.id,
+        'cannot transition directly between orthogonal regions of ${lca.id}',
+      ),
+    );
   }
 }
 

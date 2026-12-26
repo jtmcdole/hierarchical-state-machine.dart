@@ -75,6 +75,12 @@ final class EventHandler<S, E> {
   /// Pre-calculated during compilation for performance.
   BaseState<S, E>? lca;
 
+  /// Pre-calculated at compile time for direct [State] transitions and
+  /// [ExitPointState] outgoing branches: true when this transition is an
+  /// upward-local region completion (`kind == .local`, `history == .none`,
+  /// and `target` is a strict ancestor of the guaranteed-active source).
+  bool _isUpwardLocal = false;
+
   /// An optional guard function that must return true for the transition to be taken.
   final GuardFunction<E?, Object?>? guard;
 

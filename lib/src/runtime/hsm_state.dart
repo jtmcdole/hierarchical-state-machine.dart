@@ -7,6 +7,17 @@ sealed class HsmState<S, E> {
   /// The unique identifier for this state.
   S get id;
 
+  /// Human-readable debug label for this state, or `null` for standard
+  /// user-declared states.
+  ///
+  /// Border pseudostates (`EntryPoint`) populate this label with their owning
+  /// state and port name (for example, `AppState.running::entry(warm)`).
+  String? get debugLabel;
+
+  /// The enum port identifier for a border pseudostate (`EntryPoint` or
+  /// `ExitPoint`), or `null` for standard states and non-border pseudostates.
+  Enum? get port;
+
   /// The parent state, if any.
   HsmState<S, E>? get parent;
 
@@ -38,6 +49,10 @@ enum StateType {
   /// regions of a parallel state.
   join,
 
+  /// A border pseudostate that provides named entry into a composite or
+  /// parallel state.
+  entryPoint,
+
   /// A state representing a final node in a region.
   finish,
 
@@ -56,6 +71,7 @@ extension StateTypeExtension<S, E> on HsmState<S, E> {
     JunctionState<S, E> _ => .junction,
     ForkState<S, E> _ => .fork,
     JoinState<S, E> _ => .join,
+    EntryPointState<S, E> _ => .entryPoint,
     TerminateState<S, E> _ => .terminate,
   };
 }

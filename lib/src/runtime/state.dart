@@ -8,6 +8,9 @@ base class State<S, E> extends BaseState<S, E> {
   /// Direct descendants of this state.
   final _children = <State<S, E>>[];
 
+  /// Named PSSM `EntryPoint` border pseudostates owned by this state.
+  final _entryPoints = <Enum, EntryPointState<S, E>>{};
+
   /// The map of all event handlers this state recognizes. See [EventHandler] for
   /// a description of configurations.
   final handlers = <E, List<EventHandler<S, E>>>{};
@@ -383,7 +386,7 @@ base class State<S, E> extends BaseState<S, E> {
       if (!guardPassed) continue;
 
       final target = handler.target;
-      if (target == null) {
+      if (target == null || handler._isUpwardLocal) {
         return (handler, const _JunctionResolution());
       }
       final resolution = _resolveStaticTransition(

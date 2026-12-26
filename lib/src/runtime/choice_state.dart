@@ -15,7 +15,7 @@ part of '../machine.dart';
 /// > no event or data.
 final class ChoiceState<S, E> extends BaseState<S, E> {
   /// The transition to take if none of the [choiceOptions] guards evaluate to true.
-  late EventHandler<S, E> defaultChoice;
+  EventHandler<S, E>? defaultChoice;
 
   /// List of choice handlers that have guards.
   ///
@@ -86,14 +86,15 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
       );
     }
 
-    final defaultTarget = defaultChoice.target!;
+    final fallback = defaultChoice!;
+    final defaultTarget = fallback.target!;
     final resolution = _resolveStaticTransition(
       this,
       defaultTarget,
-      defaultChoice.kind,
-      defaultChoice.history,
+      fallback.kind,
+      fallback.history,
       eventData,
-      startIndex: defaultChoice.lca?.path.length ?? 0,
+      startIndex: fallback.lca?.path.length ?? 0,
     );
     if (!hsm.isRunning) return;
     if (resolution == null) {
@@ -111,10 +112,10 @@ final class ChoiceState<S, E> extends BaseState<S, E> {
       defaultTarget,
       resolution,
       eventData: eventData,
-      action: defaultChoice.action,
-      kind: defaultChoice.kind,
-      history: defaultChoice.history,
-      lca: defaultChoice.lca,
+      action: fallback.action,
+      kind: fallback.kind,
+      history: fallback.history,
+      lca: fallback.lca,
     );
   }
 }

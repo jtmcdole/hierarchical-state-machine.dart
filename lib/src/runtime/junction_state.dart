@@ -200,7 +200,7 @@ _JunctionResolution<S, E>? _resolveStaticTransition<S, E>(
   EventData<E>? eventData, {
   int? startIndex,
 }) {
-  if (!source.hsm._hasJunctions) return const _JunctionResolution();
+  if (!source.hsm._hasStaticPseudostates) return const _JunctionResolution();
 
   // Upward local transitions complete the enclosing region without
   // re-entering target's initial state.
@@ -400,6 +400,7 @@ _JunctionResolution<S, E>? _resolveStaticTarget<S, E>(
         : _resolveCompositeEntry(target, eventData, history, visiting),
   ChoiceState<S, E>() ||
   JoinState<S, E>() ||
+  EntryPointState<S, E>() ||
   FinalState<S, E>() ||
   TerminateState<S, E>() => const _JunctionResolution(),
 };
