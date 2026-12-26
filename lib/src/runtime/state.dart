@@ -899,10 +899,18 @@ final class _UnhandledSelection<S, E> extends _SelectionResult<S, E> {
   const _UnhandledSelection();
 }
 
+final class _TransitionConflict<S, E> {
+  final ParallelState<S, E> parallelState;
+  final State<S, E> suppressedSource;
+
+  const _TransitionConflict(this.parallelState, this.suppressedSource);
+}
+
 final class _TransitionSelection<S, E> extends _SelectionResult<S, E> {
   final List<_SelectedTransition<S, E>> transitions;
+  final List<_TransitionConflict<S, E>>? conflicts;
 
-  const _TransitionSelection(this.transitions);
+  const _TransitionSelection(this.transitions, {this.conflicts});
 }
 
 final class _DeferredSelection<S, E> extends _SelectionResult<S, E> {

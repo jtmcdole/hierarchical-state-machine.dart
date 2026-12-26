@@ -88,8 +88,13 @@ final class ParallelState<S, E> extends State<S, E> {
     switch (selection) {
       case _DeferredSelection<S, E>(:final deferringStates):
         return _commitDeferrals(deferringStates, eventData);
-      case _TransitionSelection<S, E>(:final transitions):
-        return _executeTransitions(transitions, eventData, generation);
+      case _TransitionSelection<S, E>(:final transitions, :final conflicts):
+        return _executeTransitions(
+          transitions,
+          eventData,
+          generation,
+          conflicts,
+        );
       case _UnhandledSelection<S, E>():
         hsm.observer.onEventUnhandled(this, eventData.event, eventData.data);
         return (.unhandled, null);
@@ -113,6 +118,7 @@ final class ParallelState<S, E> extends State<S, E> {
     final activeTentative = _prepareTentative(tentative);
     List<State<S, E>>? deferringStates;
     List<_SelectedTransition<S, E>>? selected;
+    List<_TransitionConflict<S, E>>? conflicts;
     var hasEscaping = false;
 
     // Scan every region in declaration order so PSSM Deferred 004-A/B holds
@@ -129,13 +135,14 @@ final class ParallelState<S, E> extends State<S, E> {
       switch (result) {
         case _DeferredSelection<S, E>(deferringStates: final states):
           (deferringStates ??= []).addAll(states);
-        case _TransitionSelection<S, E>(:final transitions):
-          hasEscaping = _mergeRegionTransitions(
+        case _TransitionSelection<S, E>():
+          (hasEscaping, conflicts) = _mergeRegionTransitions(
             child,
-            transitions,
+            result,
             selected ??= [],
             hasEscaping,
             activeTentative,
+            conflicts,
           );
         case _UnhandledSelection<S, E>():
           break;
@@ -146,7 +153,7 @@ final class ParallelState<S, E> extends State<S, E> {
       return _DeferredSelection(deferringStates);
     }
     if (selected != null && selected.isNotEmpty) {
-      return _TransitionSelection(selected);
+      return _TransitionSelection(selected, conflicts: conflicts);
     }
 
     // No region handled or deferred; fall through to this parallel state's
@@ -154,23 +161,32 @@ final class ParallelState<S, E> extends State<S, E> {
     return _selectOwnTransition(eventData, tentative: activeTentative);
   }
 
-  bool _mergeRegionTransitions(
+  (bool, List<_TransitionConflict<S, E>>?) _mergeRegionTransitions(
     State<S, E> region,
-    List<_SelectedTransition<S, E>> transitions,
+    _TransitionSelection<S, E> selection,
     List<_SelectedTransition<S, E>> selected,
     bool hasEscaping,
     _TentativeArrivals<S, E>? tentative,
+    List<_TransitionConflict<S, E>>? conflicts,
   ) {
-    if (hasEscaping) return true;
-    final escapes = transitions.any(_conflictsWithSiblings);
-    if (escapes && _conflictsWithSelected(transitions, selected)) {
-      return false;
+    final transitions = selection.transitions;
+    final escapes = !hasEscaping && transitions.any(_conflictsWithSiblings);
+    if (hasEscaping ||
+        (escapes && _conflictsWithSelected(transitions, selected))) {
+      final list = conflicts ?? [];
+      for (final transition in transitions) {
+        list.add(_TransitionConflict(this, transition.source));
+      }
+      return (hasEscaping, list);
     }
     selected.addAll(transitions);
     if (tentative != null) {
       _recordTentativeArrivals(region, transitions, tentative);
     }
-    return escapes;
+    if (selection.conflicts case final inner?) {
+      (conflicts ??= []).addAll(inner);
+    }
+    return (escapes, conflicts);
   }
 
   bool _conflictsWithSelected(
@@ -456,7 +472,19 @@ final class ParallelState<S, E> extends State<S, E> {
     List<_SelectedTransition<S, E>> transitions,
     EventData<E> eventData,
     int generation,
+    List<_TransitionConflict<S, E>>? conflicts,
   ) {
+    if (conflicts != null) {
+      for (final conflict in conflicts) {
+        hsm.observer.onTransitionConflict(
+          conflict.parallelState,
+          conflict.suppressedSource,
+          eventData.event,
+          eventData.data,
+        );
+        if (_isEntryInterrupted(generation)) return (.unhandled, null);
+      }
+    }
     for (final selected in transitions) {
       if (_isEntryInterrupted(generation)) break;
       if (!selected.source.isActive) continue;
