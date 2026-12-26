@@ -80,6 +80,20 @@ abstract class MachineObserver<S, E> {
 
   /// Called when an internal transition (no state change) occurs.
   void onInternalTransition(HsmState<S, E> state, E? event, Object? data) {}
+
+  /// Called when an orthogonal region's enabled transition is suppressed
+  /// because it conflicts with a higher-priority sibling transition in
+  /// [parallelState] (UML 2.5.1 §14.2.3.9.5).
+  ///
+  /// Invoked during Phase 2 before the winning transitions execute, so both
+  /// [parallelState] and [suppressedSource] are still active. Not called if a
+  /// sibling region defers [event] and cancels transition execution.
+  void onTransitionConflict(
+    HsmState<S, E> parallelState,
+    HsmState<S, E> suppressedSource,
+    E? event,
+    Object? data,
+  ) {}
 }
 
 /// A no-op observer that does nothing.
@@ -169,4 +183,15 @@ final class PrintObserver<S, E> extends MachineObserver<S, E> {
   @override
   void onInternalTransition(HsmState<S, E> state, E? event, Object? data) =>
       _log('$state: internal transition');
+
+  @override
+  void onTransitionConflict(
+    HsmState<S, E> parallelState,
+    HsmState<S, E> suppressedSource,
+    E? event,
+    Object? data,
+  ) => _log(
+    '$parallelState: suppressed conflicting transition from '
+    '$suppressedSource${event != null ? ' on $event' : ''}',
+  );
 }

@@ -320,7 +320,7 @@ void main() {
     });
 
     test(
-      'PrintObserver formats all 15 callbacks with default and custom formatters',
+      'PrintObserver formats all 16 callbacks with default and custom formatters',
       () {
         final machine = createTestMachine();
         final root = machine.getState(States.root)!;
@@ -359,6 +359,8 @@ void main() {
                 TransitionKind.external,
               );
               observer.onInternalTransition(root, Events.next, 'payload');
+              observer.onTransitionConflict(root, sub, Events.next, 'payload');
+              observer.onTransitionConflict(root, sub, null, null);
             },
             zoneSpecification: ZoneSpecification(
               print: (_, _, _, line) => lines.add(line),
@@ -383,6 +385,10 @@ void main() {
           'State(States.root): exit',
           'State(States.root): transition to State(States.sub) (external)',
           'State(States.root): internal transition',
+          'State(States.root): suppressed conflicting transition from '
+              'State(States.sub) on Events.next',
+          'State(States.root): suppressed conflicting transition from '
+              'State(States.sub)',
         ];
 
         final defaultLines = captureAll(const PrintObserver<States, Events>());
@@ -432,6 +438,673 @@ void main() {
       },
     );
   });
+
+  group('MachineObserver.onTransitionConflict', () {
+    test(
+      'reports suppressed local sibling before winning escape executes',
+      () async {
+        final trace = <String>[];
+        final observer = _ConflictRecorder<String, String>(
+          onConflict: (parallel, suppressed, event, data) {
+            expect(parallel.isActive, isTrue);
+            expect(suppressed.isActive, isTrue);
+            trace.add('conflict:${parallel.id}:${suppressed.id}:$event:$data');
+          },
+          onTransitionLog: (source, target) =>
+              trace.add('transition:${source.id}->${target.id}'),
+        );
+
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'a1',
+                    children: [
+                      .composite(
+                        id: 'a1',
+                        on: {'go': .to(target: 'outside')},
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'b1',
+                    children: [
+                      .composite(
+                        id: 'b1',
+                        on: {'go': .to(target: 'b2')},
+                      ),
+                      .composite(id: 'b2'),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(id: 'outside'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile(observer: observer);
+        expect(errors, isEmpty);
+        machine!.start();
+        trace.clear();
+
+        expect(await machine.handle('go', 'payload'), isTrue);
+        expect(machine.getState('outside')!.isActive, isTrue);
+        expect(trace, ['conflict:p:b1:go:payload', 'transition:a1->outside']);
+      },
+    );
+
+    test(
+      'reports suppressed later escape when earlier region stays local',
+      () async {
+        final conflicts = <(String, String, String?, Object?)>[];
+        final observer = _ConflictRecorder<String, String>(
+          onConflict: (parallel, suppressed, event, data) {
+            conflicts.add((parallel.id, suppressed.id, event, data));
+          },
+        );
+
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'a1',
+                    children: [
+                      .composite(
+                        id: 'a1',
+                        on: {'go': .to(target: 'a2')},
+                      ),
+                      .composite(id: 'a2'),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'b1',
+                    children: [
+                      .composite(
+                        id: 'b1',
+                        on: {'go': .to(target: 'outside')},
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r3',
+                    initial: 'c1',
+                    children: [
+                      .composite(
+                        id: 'c1',
+                        on: {'go': .to(target: 'c2')},
+                      ),
+                      .composite(id: 'c2'),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(id: 'outside'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile(observer: observer);
+        expect(errors, isEmpty);
+        machine!.start();
+
+        expect(await machine.handle('go'), isTrue);
+        expect(machine.getState('p')!.isActive, isTrue);
+        expect(machine.getState('a2')!.isActive, isTrue);
+        expect(machine.getState('b1')!.isActive, isTrue);
+        expect(machine.getState('c2')!.isActive, isTrue);
+        expect(conflicts, [('p', 'b1', 'go', null)]);
+      },
+    );
+
+    test(
+      'reports second escaping region when two regions compete to exit',
+      () async {
+        final conflicts = <(String, String, String?)>[];
+        final observer = _ConflictRecorder<String, String>(
+          onConflict: (parallel, suppressed, event, _) {
+            conflicts.add((parallel.id, suppressed.id, event));
+          },
+        );
+
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'a1',
+                    children: [
+                      .composite(
+                        id: 'a1',
+                        on: {'go': .to(target: 'outsideA')},
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'b1',
+                    children: [
+                      .composite(
+                        id: 'b1',
+                        on: {'go': .to(target: 'outsideB')},
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(id: 'outsideA'),
+              .composite(id: 'outsideB'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile(observer: observer);
+        expect(errors, isEmpty);
+        machine!.start();
+
+        expect(await machine.handle('go'), isTrue);
+        expect(machine.getState('outsideA')!.isActive, isTrue);
+        expect(conflicts, [('p', 'b1', 'go')]);
+      },
+    );
+
+    test('does not report synchronized ExitPoint completion as conflict, '
+        'but reports a conflicting third region', () async {
+      final conflicts = <(String, String, String?)>[];
+      final observer = _ConflictRecorder<String, String>(
+        onConflict: (parallel, suppressed, event, _) {
+          conflicts.add((parallel.id, suppressed.id, event));
+        },
+      );
+
+      final bp = PortMachineBlueprint<String, String, Never, _ConflictExit>(
+        root: .composite(
+          id: 'root',
+          initial: 'p',
+          children: [
+            .parallel(
+              id: 'p',
+              exitPoints: {.done: .to(target: 'after')},
+              children: [
+                .composite(
+                  id: 'r1',
+                  initial: 'a1',
+                  children: [
+                    .composite(
+                      id: 'a1',
+                      on: {'go': .to(exit: .done)},
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'r2',
+                  initial: 'b1',
+                  children: [
+                    .composite(
+                      id: 'b1',
+                      on: {'go': .to(exit: .done)},
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'r3',
+                  initial: 'c1',
+                  children: [
+                    .composite(
+                      id: 'c1',
+                      on: {'go': .to(target: 'c2')},
+                    ),
+                    .composite(id: 'c2'),
+                  ],
+                ),
+              ],
+            ),
+            .composite(id: 'after'),
+          ],
+        ),
+      );
+
+      final (machine, errors) = bp.compile(observer: observer);
+      expect(errors, isEmpty);
+      machine!.start();
+
+      expect(await machine.handle('go'), isTrue);
+      expect(machine.getState('after')!.isActive, isTrue);
+      // Only r3 (c1 -> c2) conflicted; r1 and r2 synchronized cleanly on done.
+      expect(conflicts, [('p', 'c1', 'go')]);
+    });
+
+    test(
+      'reports competing barrier completion suppressed by higher-priority park',
+      () async {
+        final conflicts = <(String, String, String?)>[];
+        final observer = _ConflictRecorder<String, String>(
+          onConflict: (parallel, suppressed, event, _) {
+            conflicts.add((parallel.id, suppressed.id, event));
+          },
+        );
+
+        final bp = PortMachineBlueprint<String, String, Never, _ConflictExit>(
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                exitPoints: {
+                  .done: .to(target: 'doneState'),
+                  .abort: .to(target: 'abortState'),
+                },
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'a1',
+                    children: [
+                      .composite(
+                        id: 'a1',
+                        on: {'go': .to(exit: .done)},
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'b1',
+                    children: [
+                      .composite(
+                        id: 'b1',
+                        on: {
+                          'finish': .to(exit: .done),
+                          'go': .to(exit: .abort),
+                        },
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r3',
+                    initial: 'c1',
+                    children: [
+                      .composite(
+                        id: 'c1',
+                        on: {'park': .to(exit: .abort)},
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(id: 'doneState'),
+              .composite(id: 'abortState'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile(observer: observer);
+        expect(errors, isEmpty);
+        machine!.start();
+
+        // Park r3 at abort (requires r2 + r3).
+        expect(await machine.handle('park'), isTrue);
+        expect(conflicts, isEmpty);
+
+        // On 'go', r1 parks at done while r2 tries to complete abort.
+        expect(await machine.handle('go'), isTrue);
+        expect(machine.getState('p')!.isActive, isTrue);
+        expect(conflicts, [('p', 'b1', 'go')]);
+      },
+    );
+
+    test(
+      'does not fire when a sibling region defers the event (PSSM Deferred 004)',
+      () async {
+        final conflicts = <(String, String)>[];
+        final deferred = <String>[];
+        final observer = _ConflictRecorder<String, String>(
+          onConflict: (parallel, suppressed, _, _) {
+            conflicts.add((parallel.id, suppressed.id));
+          },
+          onDeferredLog: (state) => deferred.add(state.id),
+        );
+
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'a1',
+                    children: [
+                      .composite(
+                        id: 'a1',
+                        on: {'go': .to(target: 'outside')},
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'b1',
+                    children: [
+                      .composite(
+                        id: 'b1',
+                        on: {'go': .to(target: 'b2')},
+                      ),
+                      .composite(id: 'b2'),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r3',
+                    initial: 'c1',
+                    children: [
+                      .composite(id: 'c1', defer: {'go'}),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(id: 'outside'),
+            ],
+          ),
+        );
+
+        final (machine, errors) = bp.compile(observer: observer);
+        expect(errors, isEmpty);
+        machine!.start();
+
+        expect(await machine.handle('go'), isTrue);
+        expect(machine.getState('p')!.isActive, isTrue);
+        expect(deferred, ['c1']);
+        expect(conflicts, isEmpty);
+      },
+    );
+
+    test('propagates inner ParallelState conflicts through outer ParallelState '
+        'and drops inner conflicts when outer suppresses the region', () async {
+      final conflicts = <(String, String, String?)>[];
+      final observer = _ConflictRecorder<String, String>(
+        onConflict: (parallel, suppressed, event, _) {
+          conflicts.add((parallel.id, suppressed.id, event));
+        },
+      );
+
+      final bp = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          initial: 'outerP',
+          children: [
+            .parallel(
+              id: 'outerP',
+              children: [
+                .composite(
+                  id: 'outerR0',
+                  initial: 'o0',
+                  children: [
+                    .composite(
+                      id: 'o0',
+                      on: {'outerEscape': .to(target: 'outsideOuter')},
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'outerR1',
+                  initial: 'innerP',
+                  children: [
+                    .parallel(
+                      id: 'innerP',
+                      children: [
+                        .composite(
+                          id: 'ir1',
+                          initial: 'ia1',
+                          children: [
+                            .composite(
+                              id: 'ia1',
+                              on: {
+                                'innerOnly': .to(target: 'afterInner'),
+                                'outerEscape': .to(target: 'afterInner'),
+                              },
+                            ),
+                          ],
+                        ),
+                        .composite(
+                          id: 'ir2',
+                          initial: 'ib1',
+                          children: [
+                            .composite(
+                              id: 'ib1',
+                              on: {
+                                'innerOnly': .to(target: 'ib2'),
+                                'outerEscape': .to(target: 'ib2'),
+                              },
+                            ),
+                            .composite(id: 'ib2'),
+                          ],
+                        ),
+                      ],
+                    ),
+                    .composite(id: 'afterInner'),
+                  ],
+                ),
+              ],
+            ),
+            .composite(id: 'outsideOuter'),
+          ],
+        ),
+      );
+
+      // Case A: inner conflict propagates when outerP commits innerP's work.
+      final (m1, e1) = bp.compile(observer: observer);
+      expect(e1, isEmpty);
+      m1!.start();
+      expect(await m1.handle('innerOnly'), isTrue);
+      expect(m1.getState('afterInner')!.isActive, isTrue);
+      expect(conflicts, [('innerP', 'ib1', 'innerOnly')]);
+
+      // Case B: outerR0 escapes outerP, suppressing innerP's winning ia1
+      // without reporting the unexecuted innerP conflict.
+      conflicts.clear();
+      final (m2, e2) = bp.compile(observer: observer);
+      expect(e2, isEmpty);
+      m2!.start();
+      expect(await m2.handle('outerEscape'), isTrue);
+      expect(m2.getState('outsideOuter')!.isActive, isTrue);
+      expect(conflicts, [('outerP', 'ia1', 'outerEscape')]);
+    });
+
+    test(
+      'stopping inside onTransitionConflict aborts before winning transition',
+      () async {
+        var winningActionRan = false;
+        late Machine<String, String> machine;
+        final observer = _ConflictRecorder<String, String>(
+          onConflict: (_, _, _, _) => machine.stop(),
+        );
+
+        final bp = MachineBlueprint<String, String>(
+          root: .composite(
+            id: 'root',
+            initial: 'p',
+            children: [
+              .parallel(
+                id: 'p',
+                children: [
+                  .composite(
+                    id: 'r1',
+                    initial: 'a1',
+                    children: [
+                      .composite(
+                        id: 'a1',
+                        on: {
+                          'go': .to(
+                            target: 'outside',
+                            action: (_, _) => winningActionRan = true,
+                          ),
+                        },
+                      ),
+                    ],
+                  ),
+                  .composite(
+                    id: 'r2',
+                    initial: 'b1',
+                    children: [
+                      .composite(
+                        id: 'b1',
+                        on: {'go': .to(target: 'b2')},
+                      ),
+                      .composite(id: 'b2'),
+                    ],
+                  ),
+                ],
+              ),
+              .composite(id: 'outside'),
+            ],
+          ),
+        );
+
+        final (compiled, errors) = bp.compile(observer: observer);
+        expect(errors, isEmpty);
+        machine = compiled!;
+        machine.start();
+
+        expect(await machine.handle('go'), isFalse);
+        expect(machine.isRunning, isFalse);
+        expect(winningActionRan, isFalse);
+      },
+    );
+
+    test('throwing inside onTransitionConflict aborts cleanly and notifies '
+        'onEventError', () async {
+      final errorsSeen = <Object>[];
+      final observer = _ConflictRecorder<String, String>(
+        onConflict: (_, _, _, _) => throw StateError('strict conflict'),
+        onEventErrorLog: (error) => errorsSeen.add(error),
+      );
+
+      final bp = MachineBlueprint<String, String>(
+        root: .composite(
+          id: 'root',
+          initial: 'p',
+          children: [
+            .parallel(
+              id: 'p',
+              children: [
+                .composite(
+                  id: 'r1',
+                  initial: 'a1',
+                  children: [
+                    .composite(
+                      id: 'a1',
+                      on: {'go': .to(target: 'outside')},
+                    ),
+                  ],
+                ),
+                .composite(
+                  id: 'r2',
+                  initial: 'b1',
+                  children: [
+                    .composite(
+                      id: 'b1',
+                      on: {'go': .to(target: 'b2')},
+                    ),
+                    .composite(id: 'b2'),
+                  ],
+                ),
+              ],
+            ),
+            .composite(id: 'outside'),
+          ],
+        ),
+      );
+
+      final (machine, errors) = bp.compile(observer: observer);
+      expect(errors, isEmpty);
+      machine!.start();
+
+      await expectLater(machine.handle('go'), throwsStateError);
+      expect(errorsSeen, hasLength(1));
+      expect(machine.getState('p')!.isActive, isTrue);
+      expect(machine.getState('a1')!.isActive, isTrue);
+      expect(machine.getState('b1')!.isActive, isTrue);
+    });
+  });
+}
+
+enum _ConflictExit { done, abort }
+
+final class _ConflictRecorder<S, E> extends MachineObserver<S, E> {
+  final void Function(
+    HsmState<S, E> parallelState,
+    HsmState<S, E> suppressedSource,
+    E? event,
+    Object? data,
+  )?
+  onConflict;
+  final void Function(HsmState<S, E> source, HsmState<S, E> target)?
+  onTransitionLog;
+  final void Function(HsmState<S, E> state)? onDeferredLog;
+  final void Function(Object error)? onEventErrorLog;
+
+  _ConflictRecorder({
+    this.onConflict,
+    this.onTransitionLog,
+    this.onDeferredLog,
+    this.onEventErrorLog,
+  });
+
+  @override
+  void onTransitionConflict(
+    HsmState<S, E> parallelState,
+    HsmState<S, E> suppressedSource,
+    E? event,
+    Object? data,
+  ) {
+    onConflict?.call(parallelState, suppressedSource, event, data);
+  }
+
+  @override
+  void onTransition(
+    HsmState<S, E> source,
+    HsmState<S, E> target,
+    E? event,
+    Object? data,
+    TransitionKind kind,
+  ) {
+    onTransitionLog?.call(source, target);
+  }
+
+  @override
+  void onEventDeferred(HsmState<S, E> state, E event, Object? data) {
+    onDeferredLog?.call(state);
+  }
+
+  @override
+  void onEventError(
+    Machine<S, E> machine,
+    E event,
+    Object? data,
+    Object error,
+    StackTrace stackTrace,
+  ) {
+    onEventErrorLog?.call(error);
+  }
 }
 
 final class _StopOnHandlingObserver<S, E> extends MachineObserver<S, E> {

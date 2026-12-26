@@ -259,6 +259,7 @@
   void onStateEnter(HsmState<S, E> state);
   void onStateExit(HsmState<S, E> state);
   void onTransition(HsmState<S, E> source, HsmState<S, E> target, E? event, Object? data, TransitionKind kind);
+  void onTransitionConflict(HsmState<S, E> parallelState, HsmState<S, E> suppressedSource, E? event, Object? data);
 ```
 ## Class: `MissingStateError`
 ### Constructors
@@ -555,6 +556,7 @@
   void onStateEnter(HsmState<S, E> state);
   void onStateExit(HsmState<S, E> state);
   void onTransition(HsmState<S, E> source, HsmState<S, E> target, E? event, Object? data, TransitionKind kind);
+  void onTransitionConflict(HsmState<S, E> parallelState, HsmState<S, E> suppressedSource, E? event, Object? data);
 ```
 ## Class: `Serializer`
 ### Constructors

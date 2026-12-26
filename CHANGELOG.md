@@ -10,7 +10,7 @@ Version 4.0.0 adds OMG PSSM v1.0 `EntryPoint` and `ExitPoint` border pseudostate
 - Add `PortMachineBlueprint<S, E, Ent, Ext>` for Dart enum dot-shorthand (`.warm`, `.abort`) and compile-time port checks. Standard `<S, E>` typedefs stay compatible with `MachineBlueprint<S, E>`.
 - Support `entry:`, `exit:`, and `owner:` targets across event transitions, completions, `after` timers, `ChoiceBlueprint`, `JunctionBlueprint`, `ForkBlueprint`, `JoinBlueprint`, and history defaults.
 - Support static guard lookahead across chained border points and concurrent `ParallelBlueprint` entry fan-out (with default entry for untargeted regions). Also support composite `EntryPoint -> ExitPoint` pass-through and nested orthogonal `ExitPoint` barriers.
-- Add `BorderPointValidationError`, `StateType.entryPoint`, `StateType.exitPoint`, `HsmState.debugLabel`, and `HsmState.port` for compile-time validation and observer diagnostics.
+- Add `BorderPointValidationError`, `StateType.entryPoint`, `StateType.exitPoint`, `HsmState.debugLabel`, `HsmState.port`, and `MachineObserver.onTransitionConflict` for compile-time validation and observer diagnostics.
 - Add a runnable border-point example in `example/border_points.dart` and expand `docs/advanced-states.md`, `docs/concepts.md`, `docs/serialization.md`, and `docs/plantuml.md`.
 
 ### Serialization and PlantUML
@@ -22,7 +22,7 @@ Version 4.0.0 adds OMG PSSM v1.0 `EntryPoint` and `ExitPoint` border pseudostate
 ### Breaking changes
 
 - Add `BorderPointValidationError` to the sealed `ValidationError` hierarchy and add `entryPoint` and `exitPoint` to `StateType`, requiring exhaustive switches to handle the new variants.
-- Add nullable `String? get debugLabel` and `Enum? get port` to the sealed `HsmState` interface.
+- Add nullable `String? get debugLabel` and `Enum? get port` to the sealed `HsmState` interface, and add `onTransitionConflict` to `MachineObserver` (affecting classes that use `implements MachineObserver`).
 - Make `DefaultTransitionBlueprint.target` and `DefaultCompletionBlueprint.target` nullable (`S?`) so default branches can target `exit:` ports. Update their `copyWith` `target` parameter to `({S? to})? target`.
 - Parameterize `BasicBlueprintHelpers` and blueprint `copyWith` extensions over port type parameters (`<S, E, Ent, Ext>`, `<S, Ent, Ext>`, `<S, E, Ent>`, and `<S, Ent>`) to preserve port types when transforming `PortMachineBlueprint` trees.
 - Reject `defer` sets on composite and nested-parallel direct children of a `ParallelBlueprint` (`InvalidRegionError`, per UML 2.5.1 §14.2.2 and PSSM §8.5.5).

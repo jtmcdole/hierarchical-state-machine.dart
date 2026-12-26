@@ -188,7 +188,7 @@ final (machine, errors) = blueprint.compile(
 );
 ```
 
-`MachineObserver` provides hooks for every lifecycle point: `onMachineStarting`, `onMachineStarted`, `onMachineStopped`, `onMachineTerminated`, `onEventQueued`, `onEventHandling`, `onEventHandled`, `onEventDeferred`, `onEventUnhandled`, `onEventError`, `onAsyncError`, `onStateEnter`, `onStateExit`, `onTransition`, and `onInternalTransition`.
+`MachineObserver` provides hooks for every lifecycle point: `onMachineStarting`, `onMachineStarted`, `onMachineStopped`, `onMachineTerminated`, `onEventQueued`, `onEventHandling`, `onEventHandled`, `onEventDeferred`, `onEventUnhandled`, `onEventError`, `onAsyncError`, `onStateEnter`, `onStateExit`, `onTransition`, `onInternalTransition`, and `onTransitionConflict`.
 
 ## Reusing and modifying blueprints
 
