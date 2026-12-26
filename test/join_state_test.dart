@@ -832,7 +832,7 @@ void main() {
           target: 'fallback',
         );
         final editedDefault = baseDefault.copyWith(
-          target: 'done',
+          target: (to: 'done'),
           action: (to: act),
           kind: .external,
           history: .deep,

@@ -20,6 +20,8 @@ String _describeValidationError(ValidationError error) => switch (error) {
     'missing:$id:$sourceId:$context',
   ForkValidationError(:final forkId, :final details) => 'fork:$forkId:$details',
   JoinValidationError(:final joinId, :final details) => 'join:$joinId:$details',
+  BorderPointValidationError(:final ownerId, :final port, :final details) =>
+    'border:$ownerId:${port?.name}:$details',
   TransitionError(:final baseId, :final targetId, :final details) =>
     'transition:$baseId->$targetId:$details',
   InvalidInitialStateError(:final initialStateId, :final parentId) =>

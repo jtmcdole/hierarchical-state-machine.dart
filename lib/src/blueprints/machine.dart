@@ -1,15 +1,24 @@
 part of '../machine.dart';
 
-/// The root entry point for a state machine definition.
-final class MachineBlueprint<S, E> {
+/// Standard state machine blueprint accepting any [Enum] for entry and exit
+/// ports.
+///
+/// Existing code writing `MachineBlueprint<MyState, MyEvent>(...)` continues
+/// to work unchanged. To enable Dart dot-shorthand for port names (`.warm`,
+/// `.abort`) and compile-time port type checking, use [PortMachineBlueprint].
+typedef MachineBlueprint<S, E> = PortMachineBlueprint<S, E, Enum, Enum>;
+
+/// The root entry point for a state machine definition with typed entry ([Ent])
+/// and exit ([Ext]) port enums.
+final class PortMachineBlueprint<S, E, Ent extends Enum, Ext extends Enum> {
   /// The optional name of the state machine.
   final String? name;
 
   /// The root state definition of the machine.
-  final BasicBlueprint<S, E> root;
+  final PortBasicBlueprint<S, E, Ent, Ext> root;
 
-  /// Creates a new [MachineBlueprint] with the specified name and root state.
-  const MachineBlueprint({this.name, required this.root});
+  /// Creates a new [PortMachineBlueprint] with the specified [name] and [root].
+  const PortMachineBlueprint({this.name, required this.root});
 
   /// Compiles the blueprint into a runnable [Machine].
   ///
@@ -1135,7 +1144,7 @@ final class MachineBlueprint<S, E> {
 
   Set<S> _pseudostateTargets(BasicBlueprint<S, E> def) => switch (def) {
     ChoiceBlueprint<S, E>() => {
-      def.defaultTransition.target,
+      ?def.defaultTransition.target,
       for (final trans in def.transitions)
         for (final branch in trans.transitions) ?branch.target,
     },
@@ -1257,33 +1266,33 @@ final class MachineBlueprint<S, E> {
   }
 }
 
-/// Extension to provide [copyWith] for [MachineBlueprint].
-extension MachineBlueprintX<S, E> on MachineBlueprint<S, E> {
-  /// Creates a copy of this [MachineBlueprint] with the specified fields
+/// Extension to provide [copyWith] and tree helpers for [PortMachineBlueprint].
+extension MachineBlueprintX<S, E, Ent extends Enum, Ext extends Enum>
+    on PortMachineBlueprint<S, E, Ent, Ext> {
+  /// Creates a copy of this [PortMachineBlueprint] with the specified fields
   /// replaced.
-  ///
-  /// Nullable fields use a Record with a named `to` field to allow setting
-  /// the field to `null`.
-  MachineBlueprint<S, E> copyWith({
+  PortMachineBlueprint<S, E, Ent, Ext> copyWith({
     ({String? to})? name,
-    BasicBlueprint<S, E>? root,
+    PortBasicBlueprint<S, E, Ent, Ext>? root,
   }) {
-    return MachineBlueprint(
+    return PortMachineBlueprint<S, E, Ent, Ext>(
       name: name != null ? name.to : this.name,
       root: root ?? this.root,
     );
   }
 
-  /// Recursively searches for a state with the given [id] in this blueprint tree.
-  BasicBlueprint<S, E>? findState(S id) => root.findState(id);
+  /// Recursively searches for a state with the given [id] in this blueprint
+  /// tree.
+  PortBasicBlueprint<S, E, Ent, Ext>? findState(S id) => root.findState(id);
 
   /// Recursively searches for a state with the given [id] and replaces it
   /// using the [transform] function.
-  ///
-  /// Returns a new [MachineBlueprint] with the updated state tree.
-  MachineBlueprint<S, E> replaceState(
+  PortMachineBlueprint<S, E, Ent, Ext> replaceState(
     S id,
-    BasicBlueprint<S, E> Function(BasicBlueprint<S, E> found) transform,
+    PortBasicBlueprint<S, E, Ent, Ext> Function(
+      PortBasicBlueprint<S, E, Ent, Ext> found,
+    )
+    transform,
   ) {
     final updatedRoot = root.replaceState(id, transform);
     if (identical(updatedRoot, root)) return this;

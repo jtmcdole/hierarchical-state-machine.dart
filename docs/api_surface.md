@@ -1,54 +1,24 @@
 # PUBLIC API FOR `library package:hierarchical_state_machine/hierarchical_state_machine.dart`
 ## Typedef: `ActionFunction<E, D extends Object?> = void Function(E, D)`
 ## Typedef: `ActivityFunction = Future<void> Function(CancellationToken)`
-## Class: `AfterBlueprint`
-### Constructors
-```dart
-  AfterBlueprint({required Duration duration, S? target, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
-  AfterBlueprint.to({required Duration duration, S? target, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
-```
-### Fields
-```dart
-  void Function()? action;
-  Duration duration;
-  bool Function()? guard;
-  HistoryType history;
-  TransitionKind kind;
-  S? target;
-```
-## Extension: `AfterBlueprintX` on `AfterBlueprint<S>`
+## Typedef: `AfterBlueprint<S> = PortAfterBlueprint<S, Enum, Enum>`
+## Extension: `AfterBlueprintX` on `PortAfterBlueprint<S, Ent, Ext>`
 ### Methods
 ```dart
-  AfterBlueprint<S> copyWith({Duration? duration, ({S? to})? target, ({bool Function()? to})? guard, ({void Function()? to})? action, TransitionKind? kind, HistoryType? history});
+  PortAfterBlueprint<S, Ent, Ext> copyWith({Duration? duration, ({S? to})? target, ({Ent? to})? entry, ({Ext? to})? exit, ({S? to})? owner, ({bool Function()? to})? guard, ({void Function()? to})? action, TransitionKind? kind, HistoryType? history});
 ```
-## Class: `BasicBlueprint`
-### Constructors
-```dart
-  factory BasicBlueprint.choice({required S id, required DefaultTransitionBlueprint<S, E> defaultTransition, List<TransitionBlueprint<S, E>> transitions});
-  factory BasicBlueprint.composite({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S>>? completion, List<AfterBlueprint<S>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children, S? initial, void Function()? initialAction, HistoryDefaultBlueprint<S>? shallowHistoryDefault, HistoryDefaultBlueprint<S>? deepHistoryDefault});
-  factory BasicBlueprint.finish({required S id});
-  factory BasicBlueprint.fork({required S id, required List<ForkTransitionBlueprint<S, E>> transitions});
-  factory BasicBlueprint.join({required S id, List<CompletionBlueprint<S>> transitions, DefaultCompletionBlueprint<S>? defaultTransition});
-  factory BasicBlueprint.junction({required S id, List<TransitionBlueprint<S, E>> transitions, DefaultTransitionBlueprint<S, E>? defaultTransition});
-  BasicBlueprint({required S id});
-  factory BasicBlueprint.parallel({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S>>? completion, List<AfterBlueprint<S>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children});
-  factory BasicBlueprint.terminate({required S id});
-```
-### Fields
-```dart
-  S id;
-```
-## Extension: `BasicBlueprintHelpers` on `BasicBlueprint<S, E>`
+## Typedef: `BasicBlueprint<S, E> = PortBasicBlueprint<S, E, Enum, Enum>`
+## Extension: `BasicBlueprintHelpers` on `PortBasicBlueprint<S, E, Ent, Ext>`
 ### Fields / Accessors
 ```dart
-  ChoiceBlueprint<S, E> get asChoice;
-  CompositeBlueprint<S, E> get asComposite;
-  FinalBlueprint<S, E> get asFinal;
-  ForkBlueprint<S, E> get asFork;
-  JoinBlueprint<S, E> get asJoin;
-  JunctionBlueprint<S, E> get asJunction;
-  ParallelBlueprint<S, E> get asParallel;
-  TerminateBlueprint<S, E> get asTerminate;
+  PortChoiceBlueprint<S, E, Ent, Ext> get asChoice;
+  PortCompositeBlueprint<S, E, Ent, Ext> get asComposite;
+  PortFinalBlueprint<S, E, Ent, Ext> get asFinal;
+  PortForkBlueprint<S, E, Ent, Ext> get asFork;
+  PortJoinBlueprint<S, E, Ent, Ext> get asJoin;
+  PortJunctionBlueprint<S, E, Ent, Ext> get asJunction;
+  PortParallelBlueprint<S, E, Ent, Ext> get asParallel;
+  PortTerminateBlueprint<S, E, Ent, Ext> get asTerminate;
   bool get isChoice;
   bool get isComposite;
   bool get isFinal;
@@ -60,8 +30,25 @@
 ```
 ### Methods
 ```dart
-  BasicBlueprint<S, E>? findState(S id);
-  BasicBlueprint<S, E> replaceState(S id, BasicBlueprint<S, E> Function(BasicBlueprint<S, E>) transform);
+  PortBasicBlueprint<S, E, Ent, Ext>? findState(S id);
+  PortBasicBlueprint<S, E, Ent, Ext> replaceState(S id, PortBasicBlueprint<S, E, Ent, Ext> Function(PortBasicBlueprint<S, E, Ent, Ext>) transform);
+```
+## Class: `BorderPointValidationError`
+### Constructors
+```dart
+  BorderPointValidationError(S ownerId, Enum? port, String details);
+```
+### Fields
+```dart
+  String details;
+  S ownerId;
+  Enum? port;
+```
+## Typedef: `BorderTransitionBlueprint<S, E> = PortBorderTransitionBlueprint<S, E, Enum, Enum>`
+## Extension: `BorderTransitionBlueprintX` on `PortBorderTransitionBlueprint<S, E, Ent, Ext>`
+### Methods
+```dart
+  PortBorderTransitionBlueprint<S, E, Ent, Ext> copyWith({({S? to})? target, ({Ent? to})? entry, ({Ext? to})? exit, ({S? to})? owner, ({bool Function(E?, Object?)? to})? guard, ({void Function(E?, Object?)? to})? action, ({TransitionKind? to})? kind, HistoryType? history});
 ```
 ## Class: `CancellationToken`
 ### Fields
@@ -73,100 +60,35 @@
 ```dart
   void whenCancelled(void Function() callback);
 ```
-## Class: `ChoiceBlueprint`
-### Constructors
-```dart
-  ChoiceBlueprint({required S id, required DefaultTransitionBlueprint<S, E> defaultTransition, List<TransitionBlueprint<S, E>> transitions});
-```
-### Fields
-```dart
-  DefaultTransitionBlueprint<S, E> defaultTransition;
-  List<TransitionBlueprint<S, E>> transitions;
-```
-## Extension: `ChoiceBlueprintX` on `ChoiceBlueprint<S, E>`
+## Typedef: `ChoiceBlueprint<S, E> = PortChoiceBlueprint<S, E, Enum, Enum>`
+## Extension: `ChoiceBlueprintX` on `PortChoiceBlueprint<S, E, Ent, Ext>`
 ### Methods
 ```dart
-  ChoiceBlueprint<S, E> copyWith({S? id, DefaultTransitionBlueprint<S, E>? defaultTransition, List<TransitionBlueprint<S, E>>? transitions});
+  PortChoiceBlueprint<S, E, Ent, Ext> copyWith({S? id, PortDefaultTransitionBlueprint<S, E, Ent, Ext>? defaultTransition, List<PortTransitionBlueprint<S, E, Ent, Ext>>? transitions});
 ```
-## Class: `CompletionBlueprint`
-### Constructors
-```dart
-  CompletionBlueprint({S? target, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
-  CompletionBlueprint.to({S? target, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
-```
-### Fields
-```dart
-  void Function()? action;
-  bool Function()? guard;
-  HistoryType history;
-  TransitionKind kind;
-  S? target;
-```
-## Extension: `CompletionBlueprintX` on `CompletionBlueprint<S>`
+## Typedef: `CompletionBlueprint<S> = PortCompletionBlueprint<S, Enum, Enum>`
+## Extension: `CompletionBlueprintX` on `PortCompletionBlueprint<S, Ent, Ext>`
 ### Methods
 ```dart
-  CompletionBlueprint<S> copyWith({({S? to})? target, ({bool Function()? to})? guard, ({void Function()? to})? action, TransitionKind? kind, HistoryType? history});
+  PortCompletionBlueprint<S, Ent, Ext> copyWith({({S? to})? target, ({Ent? to})? entry, ({Ext? to})? exit, ({S? to})? owner, ({bool Function()? to})? guard, ({void Function()? to})? action, TransitionKind? kind, HistoryType? history});
 ```
-## Class: `CompositeBlueprint`
-### Constructors
-```dart
-  CompositeBlueprint({required S id, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S>>? completion, List<AfterBlueprint<S>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<BasicBlueprint<S, E>> children, S? initial, void Function()? initialAction, HistoryDefaultBlueprint<S>? shallowHistoryDefault, HistoryDefaultBlueprint<S>? deepHistoryDefault});
-```
-### Fields
-```dart
-  List<AfterBlueprint<S>>? after;
-  List<BasicBlueprint<S, E>> children;
-  List<CompletionBlueprint<S>>? completion;
-  HistoryDefaultBlueprint<S>? deepHistoryDefault;
-  Set<E> defer;
-  Future<void> Function(CancellationToken)? doActivity;
-  void Function()? entry;
-  void Function()? exit;
-  S? initial;
-  void Function()? initialAction;
-  Map<E, TransitionBlueprint<S, E>>? on;
-  HistoryDefaultBlueprint<S>? shallowHistoryDefault;
-```
-## Extension: `CompositeBlueprintX` on `CompositeBlueprint<S, E>`
+## Typedef: `CompositeBlueprint<S, E> = PortCompositeBlueprint<S, E, Enum, Enum>`
+## Extension: `CompositeBlueprintX` on `PortCompositeBlueprint<S, E, Ent, Ext>`
 ### Methods
 ```dart
-  CompositeBlueprint<S, E> copyWith({S? id, Set<E>? defer, List<BasicBlueprint<S, E>>? children, ({S? to})? initial, ({Map<E, TransitionBlueprint<S, E>>? to})? on, ({List<CompletionBlueprint<S>>? to})? completion, ({List<AfterBlueprint<S>>? to})? after, ({void Function()? to})? entry, ({Future<void> Function(CancellationToken)? to})? doActivity, ({void Function()? to})? exit, ({void Function()? to})? initialAction, ({HistoryDefaultBlueprint<S>? to})? shallowHistoryDefault, ({HistoryDefaultBlueprint<S>? to})? deepHistoryDefault});
+  PortCompositeBlueprint<S, E, Ent, Ext> copyWith({S? id, Set<E>? defer, List<PortBasicBlueprint<S, E, Ent, Ext>>? children, ({S? to})? initial, ({Map<E, PortTransitionBlueprint<S, E, Ent, Ext>>? to})? on, ({List<PortCompletionBlueprint<S, Ent, Ext>>? to})? completion, ({List<PortAfterBlueprint<S, Ent, Ext>>? to})? after, ({void Function()? to})? entry, ({Future<void> Function(CancellationToken)? to})? doActivity, ({void Function()? to})? exit, ({void Function()? to})? initialAction, ({PortHistoryDefaultBlueprint<S, Ent>? to})? shallowHistoryDefault, ({PortHistoryDefaultBlueprint<S, Ent>? to})? deepHistoryDefault, Map<Ent, PortBorderTransitionBlueprint<S, E, Ent, Ext>>? entryPoints, Map<Ext, PortBorderTransitionBlueprint<S, E, Ent, Ext>>? exitPoints});
 ```
-## Class: `DefaultCompletionBlueprint`
-### Constructors
-```dart
-  DefaultCompletionBlueprint({required S target, void Function()? action, TransitionKind kind, HistoryType history});
-  DefaultCompletionBlueprint.to({required S target, void Function()? action, TransitionKind kind, HistoryType history});
-```
-### Fields
-```dart
-  void Function()? action;
-  HistoryType history;
-  TransitionKind kind;
-  S target;
-```
-## Extension: `DefaultCompletionBlueprintX` on `DefaultCompletionBlueprint<S>`
+## Typedef: `DefaultCompletionBlueprint<S> = PortDefaultCompletionBlueprint<S, Enum, Enum>`
+## Extension: `DefaultCompletionBlueprintX` on `PortDefaultCompletionBlueprint<S, Ent, Ext>`
 ### Methods
 ```dart
-  DefaultCompletionBlueprint<S> copyWith({S? target, ({void Function()? to})? action, TransitionKind? kind, HistoryType? history});
+  PortDefaultCompletionBlueprint<S, Ent, Ext> copyWith({({S? to})? target, ({Ent? to})? entry, ({Ext? to})? exit, ({S? to})? owner, ({void Function()? to})? action, TransitionKind? kind, HistoryType? history});
 ```
-## Class: `DefaultTransitionBlueprint`
-### Constructors
-```dart
-  DefaultTransitionBlueprint({required S target, void Function(E?, Object?)? action, TransitionKind kind, HistoryType history});
-  DefaultTransitionBlueprint.to({required S target, void Function(E?, Object?)? action, TransitionKind kind, HistoryType history});
-```
-### Fields
-```dart
-  void Function(E?, Object?)? action;
-  HistoryType history;
-  TransitionKind kind;
-  S target;
-```
-## Extension: `DefaultTransitionBlueprintX` on `DefaultTransitionBlueprint<S, E>`
+## Typedef: `DefaultTransitionBlueprint<S, E> = PortDefaultTransitionBlueprint<S, E, Enum, Enum>`
+## Extension: `DefaultTransitionBlueprintX` on `PortDefaultTransitionBlueprint<S, E, Ent, Ext>`
 ### Methods
 ```dart
-  DefaultTransitionBlueprint<S, E> copyWith({S? target, ({void Function(E?, Object?)? to})? action, TransitionKind? kind, HistoryType? history});
+  PortDefaultTransitionBlueprint<S, E, Ent, Ext> copyWith({({S? to})? target, ({Ent? to})? entry, ({Ext? to})? exit, ({S? to})? owner, ({void Function(E?, Object?)? to})? action, TransitionKind? kind, HistoryType? history});
 ```
 ## Class: `DuplicateStateIdError`
 ### Constructors
@@ -177,11 +99,7 @@
 ```dart
   S id;
 ```
-## Class: `FinalBlueprint`
-### Constructors
-```dart
-  FinalBlueprint({required S id});
-```
+## Typedef: `FinalBlueprint<S, E> = PortFinalBlueprint<S, E, Enum, Enum>`
 ## Class: `FingerprintException`
 ### Constructors
 ```dart
@@ -196,36 +114,17 @@
 ```dart
   String toString();
 ```
-## Class: `ForkBlueprint`
-### Constructors
-```dart
-  ForkBlueprint({required S id, required List<ForkTransitionBlueprint<S, E>> transitions});
-```
-### Fields
-```dart
-  List<ForkTransitionBlueprint<S, E>> transitions;
-```
-## Extension: `ForkBlueprintX` on `ForkBlueprint<S, E>`
+## Typedef: `ForkBlueprint<S, E> = PortForkBlueprint<S, E, Enum, Enum>`
+## Extension: `ForkBlueprintX` on `PortForkBlueprint<S, E, Ent, Ext>`
 ### Methods
 ```dart
-  ForkBlueprint<S, E> copyWith({S? id, List<ForkTransitionBlueprint<S, E>>? transitions});
+  PortForkBlueprint<S, E, Ent, Ext> copyWith({S? id, List<PortForkTransitionBlueprint<S, E, Ent>>? transitions});
 ```
-## Class: `ForkTransitionBlueprint`
-### Constructors
-```dart
-  ForkTransitionBlueprint({required S target, void Function(E?, Object?)? action, HistoryType history});
-  ForkTransitionBlueprint.to({required S target, void Function(E?, Object?)? action, HistoryType history});
-```
-### Fields
-```dart
-  void Function(E?, Object?)? action;
-  HistoryType history;
-  S target;
-```
-## Extension: `ForkTransitionBlueprintX` on `ForkTransitionBlueprint<S, E>`
+## Typedef: `ForkTransitionBlueprint<S, E> = PortForkTransitionBlueprint<S, E, Enum>`
+## Extension: `ForkTransitionBlueprintX` on `PortForkTransitionBlueprint<S, E, Ent>`
 ### Methods
 ```dart
-  ForkTransitionBlueprint<S, E> copyWith({S? target, ({void Function(E?, Object?)? to})? action, HistoryType? history});
+  PortForkTransitionBlueprint<S, E, Ent> copyWith({S? target, ({Ent? to})? entry, ({void Function(E?, Object?)? to})? action, HistoryType? history});
 ```
 ## Class: `ForkValidationError`
 ### Constructors
@@ -238,21 +137,11 @@
   S forkId;
 ```
 ## Typedef: `GuardFunction<E, D extends Object?> = bool Function(E, D)`
-## Class: `HistoryDefaultBlueprint`
-### Constructors
-```dart
-  HistoryDefaultBlueprint({required S target, void Function()? action});
-  HistoryDefaultBlueprint.to({required S target, void Function()? action});
-```
-### Fields
-```dart
-  void Function()? action;
-  S target;
-```
-## Extension: `HistoryDefaultBlueprintX` on `HistoryDefaultBlueprint<S>`
+## Typedef: `HistoryDefaultBlueprint<S> = PortHistoryDefaultBlueprint<S, Enum>`
+## Extension: `HistoryDefaultBlueprintX` on `PortHistoryDefaultBlueprint<S, Ent>`
 ### Methods
 ```dart
-  HistoryDefaultBlueprint<S> copyWith({S? target, ({void Function()? to})? action});
+  PortHistoryDefaultBlueprint<S, Ent> copyWith({S? target, ({Ent? to})? entry, ({void Function()? to})? action});
 ```
 ## Enum: `HistoryType`
 ### Values
@@ -294,20 +183,11 @@
 ```dart
   InvalidRootError();
 ```
-## Class: `JoinBlueprint`
-### Constructors
-```dart
-  JoinBlueprint({required S id, List<CompletionBlueprint<S>> transitions, DefaultCompletionBlueprint<S>? defaultTransition});
-```
-### Fields
-```dart
-  DefaultCompletionBlueprint<S>? defaultTransition;
-  List<CompletionBlueprint<S>> transitions;
-```
-## Extension: `JoinBlueprintX` on `JoinBlueprint<S, E>`
+## Typedef: `JoinBlueprint<S, E> = PortJoinBlueprint<S, E, Enum, Enum>`
+## Extension: `JoinBlueprintX` on `PortJoinBlueprint<S, E, Ent, Ext>`
 ### Methods
 ```dart
-  JoinBlueprint<S, E> copyWith({S? id, List<CompletionBlueprint<S>>? transitions, ({DefaultCompletionBlueprint<S>? to})? defaultTransition});
+  PortJoinBlueprint<S, E, Ent, Ext> copyWith({S? id, List<PortCompletionBlueprint<S, Ent, Ext>>? transitions, ({PortDefaultCompletionBlueprint<S, Ent, Ext>? to})? defaultTransition});
 ```
 ## Class: `JoinValidationError`
 ### Constructors
@@ -319,20 +199,11 @@
   String details;
   S joinId;
 ```
-## Class: `JunctionBlueprint`
-### Constructors
-```dart
-  JunctionBlueprint({required S id, List<TransitionBlueprint<S, E>> transitions, DefaultTransitionBlueprint<S, E>? defaultTransition});
-```
-### Fields
-```dart
-  DefaultTransitionBlueprint<S, E>? defaultTransition;
-  List<TransitionBlueprint<S, E>> transitions;
-```
-## Extension: `JunctionBlueprintX` on `JunctionBlueprint<S, E>`
+## Typedef: `JunctionBlueprint<S, E> = PortJunctionBlueprint<S, E, Enum, Enum>`
+## Extension: `JunctionBlueprintX` on `PortJunctionBlueprint<S, E, Ent, Ext>`
 ### Methods
 ```dart
-  JunctionBlueprint<S, E> copyWith({S? id, List<TransitionBlueprint<S, E>>? transitions, ({DefaultTransitionBlueprint<S, E>? to})? defaultTransition});
+  PortJunctionBlueprint<S, E, Ent, Ext> copyWith({S? id, List<PortTransitionBlueprint<S, E, Ent, Ext>>? transitions, ({PortDefaultTransitionBlueprint<S, E, Ent, Ext>? to})? defaultTransition});
 ```
 ## Class: `Machine`
 ### Fields
@@ -356,26 +227,13 @@
   bool stop();
   String toString();
 ```
-## Class: `MachineBlueprint`
-### Constructors
-```dart
-  MachineBlueprint({String? name, required BasicBlueprint<S, E> root});
-```
-### Fields
-```dart
-  String? name;
-  BasicBlueprint<S, E> root;
-```
+## Typedef: `MachineBlueprint<S, E> = PortMachineBlueprint<S, E, Enum, Enum>`
+## Extension: `MachineBlueprintX` on `PortMachineBlueprint<S, E, Ent, Ext>`
 ### Methods
 ```dart
-  (Machine<S, E>?, List<ValidationError>) compile({void Function()? onTerminated, MachineObserver<S, E>? observer});
-```
-## Extension: `MachineBlueprintX` on `MachineBlueprint<S, E>`
-### Methods
-```dart
-  MachineBlueprint<S, E> copyWith({({String? to})? name, BasicBlueprint<S, E>? root});
-  BasicBlueprint<S, E>? findState(S id);
-  MachineBlueprint<S, E> replaceState(S id, BasicBlueprint<S, E> Function(BasicBlueprint<S, E>) transform);
+  PortMachineBlueprint<S, E, Ent, Ext> copyWith({({String? to})? name, PortBasicBlueprint<S, E, Ent, Ext>? root});
+  PortBasicBlueprint<S, E, Ent, Ext>? findState(S id);
+  PortMachineBlueprint<S, E, Ent, Ext> replaceState(S id, PortBasicBlueprint<S, E, Ent, Ext> Function(PortBasicBlueprint<S, E, Ent, Ext>) transform);
 ```
 ## Class: `MachineObserver`
 ### Constructors
@@ -411,26 +269,263 @@
   S id;
   S sourceId;
 ```
-## Class: `ParallelBlueprint`
+## Typedef: `ParallelBlueprint<S, E> = PortParallelBlueprint<S, E, Enum, Enum>`
+## Extension: `ParallelBlueprintX` on `PortParallelBlueprint<S, E, Ent, Ext>`
+### Methods
+```dart
+  PortParallelBlueprint<S, E, Ent, Ext> copyWith({S? id, Set<E>? defer, List<PortBasicBlueprint<S, E, Ent, Ext>>? children, ({Map<E, PortTransitionBlueprint<S, E, Ent, Ext>>? to})? on, ({List<PortCompletionBlueprint<S, Ent, Ext>>? to})? completion, ({List<PortAfterBlueprint<S, Ent, Ext>>? to})? after, ({void Function()? to})? entry, ({Future<void> Function(CancellationToken)? to})? doActivity, ({void Function()? to})? exit, Map<Ent, PortBorderTransitionBlueprint<S, E, Ent, Ext>>? entryPoints, Map<Ext, PortBorderTransitionBlueprint<S, E, Ent, Ext>>? exitPoints});
+```
+## Class: `PortAfterBlueprint`
 ### Constructors
 ```dart
-  ParallelBlueprint({required S id, List<BasicBlueprint<S, E>> children, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, Map<E, TransitionBlueprint<S, E>>? on, Set<E> defer, List<CompletionBlueprint<S>>? completion, List<AfterBlueprint<S>>? after});
+  PortAfterBlueprint({required Duration duration, S? target, Ent? entry, Ext? exit, S? owner, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
+  PortAfterBlueprint.to({required Duration duration, S? target, Ent? entry, Ext? exit, S? owner, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
 ```
 ### Fields
 ```dart
-  List<AfterBlueprint<S>>? after;
-  List<BasicBlueprint<S, E>> children;
-  List<CompletionBlueprint<S>>? completion;
+  void Function()? action;
+  Duration duration;
+  Ent? entry;
+  Ext? exit;
+  bool Function()? guard;
+  HistoryType history;
+  TransitionKind kind;
+  S? owner;
+  S? target;
+```
+## Class: `PortBasicBlueprint`
+### Constructors
+```dart
+  factory PortBasicBlueprint.choice({required S id, required PortDefaultTransitionBlueprint<S, E, Ent, Ext> defaultTransition, List<PortTransitionBlueprint<S, E, Ent, Ext>> transitions});
+  factory PortBasicBlueprint.composite({required S id, Map<E, PortTransitionBlueprint<S, E, Ent, Ext>>? on, Set<E> defer, List<PortCompletionBlueprint<S, Ent, Ext>>? completion, List<PortAfterBlueprint<S, Ent, Ext>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<PortBasicBlueprint<S, E, Ent, Ext>> children, S? initial, void Function()? initialAction, PortHistoryDefaultBlueprint<S, Ent>? shallowHistoryDefault, PortHistoryDefaultBlueprint<S, Ent>? deepHistoryDefault, Map<Ent, PortBorderTransitionBlueprint<S, E, Ent, Ext>> entryPoints, Map<Ext, PortBorderTransitionBlueprint<S, E, Ent, Ext>> exitPoints});
+  factory PortBasicBlueprint.finish({required S id});
+  factory PortBasicBlueprint.fork({required S id, required List<PortForkTransitionBlueprint<S, E, Ent>> transitions});
+  factory PortBasicBlueprint.join({required S id, List<PortCompletionBlueprint<S, Ent, Ext>> transitions, PortDefaultCompletionBlueprint<S, Ent, Ext>? defaultTransition});
+  factory PortBasicBlueprint.junction({required S id, List<PortTransitionBlueprint<S, E, Ent, Ext>> transitions, PortDefaultTransitionBlueprint<S, E, Ent, Ext>? defaultTransition});
+  PortBasicBlueprint({required S id});
+  factory PortBasicBlueprint.parallel({required S id, Map<E, PortTransitionBlueprint<S, E, Ent, Ext>>? on, Set<E> defer, List<PortCompletionBlueprint<S, Ent, Ext>>? completion, List<PortAfterBlueprint<S, Ent, Ext>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<PortBasicBlueprint<S, E, Ent, Ext>> children, Map<Ent, PortBorderTransitionBlueprint<S, E, Ent, Ext>> entryPoints, Map<Ext, PortBorderTransitionBlueprint<S, E, Ent, Ext>> exitPoints});
+  factory PortBasicBlueprint.terminate({required S id});
+```
+### Fields
+```dart
+  S id;
+```
+## Class: `PortBorderTransitionBlueprint`
+### Constructors
+```dart
+  factory PortBorderTransitionBlueprint.any(List<PortBorderTransitionBlueprint<S, E, Ent, Ext>> branches);
+  PortBorderTransitionBlueprint.defaultEntry();
+  PortBorderTransitionBlueprint({S? target, Ent? entry, Ext? exit, S? owner, bool Function(E?, Object?)? guard, void Function(E?, Object?)? action, TransitionKind? kind, HistoryType history});
+  PortBorderTransitionBlueprint.to({S? target, Ent? entry, Ext? exit, S? owner, bool Function(E?, Object?)? guard, void Function(E?, Object?)? action, TransitionKind? kind, HistoryType history});
+```
+### Fields
+```dart
+  void Function(E?, Object?)? action;
+  Iterable<PortBorderTransitionBlueprint<S, E, Ent, Ext>> branches;
+  Ent? entry;
+  Ext? exit;
+  bool Function(E?, Object?)? guard;
+  HistoryType history;
+  bool isDefaultEntry;
+  TransitionKind? kind;
+  S? owner;
+  S? target;
+```
+## Class: `PortChoiceBlueprint`
+### Constructors
+```dart
+  PortChoiceBlueprint({required S id, required PortDefaultTransitionBlueprint<S, E, Ent, Ext> defaultTransition, List<PortTransitionBlueprint<S, E, Ent, Ext>> transitions});
+```
+### Fields
+```dart
+  PortDefaultTransitionBlueprint<S, E, Ent, Ext> defaultTransition;
+  List<PortTransitionBlueprint<S, E, Ent, Ext>> transitions;
+```
+## Class: `PortCompletionBlueprint`
+### Constructors
+```dart
+  PortCompletionBlueprint({S? target, Ent? entry, Ext? exit, S? owner, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
+  PortCompletionBlueprint.to({S? target, Ent? entry, Ext? exit, S? owner, bool Function()? guard, void Function()? action, TransitionKind kind, HistoryType history});
+```
+### Fields
+```dart
+  void Function()? action;
+  Ent? entry;
+  Ext? exit;
+  bool Function()? guard;
+  HistoryType history;
+  TransitionKind kind;
+  S? owner;
+  S? target;
+```
+## Class: `PortCompositeBlueprint`
+### Constructors
+```dart
+  PortCompositeBlueprint({required S id, Map<E, PortTransitionBlueprint<S, E, Ent, Ext>>? on, Set<E> defer, List<PortCompletionBlueprint<S, Ent, Ext>>? completion, List<PortAfterBlueprint<S, Ent, Ext>>? after, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, List<PortBasicBlueprint<S, E, Ent, Ext>> children, S? initial, void Function()? initialAction, PortHistoryDefaultBlueprint<S, Ent>? shallowHistoryDefault, PortHistoryDefaultBlueprint<S, Ent>? deepHistoryDefault, Map<Ent, PortBorderTransitionBlueprint<S, E, Ent, Ext>> entryPoints, Map<Ext, PortBorderTransitionBlueprint<S, E, Ent, Ext>> exitPoints});
+```
+### Fields
+```dart
+  List<PortAfterBlueprint<S, Ent, Ext>>? after;
+  List<PortBasicBlueprint<S, E, Ent, Ext>> children;
+  List<PortCompletionBlueprint<S, Ent, Ext>>? completion;
+  PortHistoryDefaultBlueprint<S, Ent>? deepHistoryDefault;
   Set<E> defer;
   Future<void> Function(CancellationToken)? doActivity;
   void Function()? entry;
+  Map<Ent, PortBorderTransitionBlueprint<S, E, Ent, Ext>> entryPoints;
   void Function()? exit;
-  Map<E, TransitionBlueprint<S, E>>? on;
+  Map<Ext, PortBorderTransitionBlueprint<S, E, Ent, Ext>> exitPoints;
+  S? initial;
+  void Function()? initialAction;
+  Map<E, PortTransitionBlueprint<S, E, Ent, Ext>>? on;
+  PortHistoryDefaultBlueprint<S, Ent>? shallowHistoryDefault;
 ```
-## Extension: `ParallelBlueprintX` on `ParallelBlueprint<S, E>`
+## Class: `PortDefaultCompletionBlueprint`
+### Constructors
+```dart
+  PortDefaultCompletionBlueprint({S? target, Ent? entry, Ext? exit, S? owner, void Function()? action, TransitionKind kind, HistoryType history});
+  PortDefaultCompletionBlueprint.to({S? target, Ent? entry, Ext? exit, S? owner, void Function()? action, TransitionKind kind, HistoryType history});
+```
+### Fields
+```dart
+  void Function()? action;
+  Ent? entry;
+  Ext? exit;
+  HistoryType history;
+  TransitionKind kind;
+  S? owner;
+  S? target;
+```
+## Class: `PortDefaultTransitionBlueprint`
+### Constructors
+```dart
+  PortDefaultTransitionBlueprint({S? target, Ent? entry, Ext? exit, S? owner, void Function(E?, Object?)? action, TransitionKind kind, HistoryType history});
+  PortDefaultTransitionBlueprint.to({S? target, Ent? entry, Ext? exit, S? owner, void Function(E?, Object?)? action, TransitionKind kind, HistoryType history});
+```
+### Fields
+```dart
+  void Function(E?, Object?)? action;
+  Ent? entry;
+  Ext? exit;
+  HistoryType history;
+  TransitionKind kind;
+  S? owner;
+  S? target;
+```
+## Class: `PortFinalBlueprint`
+### Constructors
+```dart
+  PortFinalBlueprint({required S id});
+```
+## Class: `PortForkBlueprint`
+### Constructors
+```dart
+  PortForkBlueprint({required S id, required List<PortForkTransitionBlueprint<S, E, Ent>> transitions});
+```
+### Fields
+```dart
+  List<PortForkTransitionBlueprint<S, E, Ent>> transitions;
+```
+## Class: `PortForkTransitionBlueprint`
+### Constructors
+```dart
+  PortForkTransitionBlueprint({required S target, Ent? entry, void Function(E?, Object?)? action, HistoryType history});
+  PortForkTransitionBlueprint.to({required S target, Ent? entry, void Function(E?, Object?)? action, HistoryType history});
+```
+### Fields
+```dart
+  void Function(E?, Object?)? action;
+  Ent? entry;
+  HistoryType history;
+  S target;
+```
+## Class: `PortHistoryDefaultBlueprint`
+### Constructors
+```dart
+  PortHistoryDefaultBlueprint({required S target, Ent? entry, void Function()? action});
+  PortHistoryDefaultBlueprint.to({required S target, Ent? entry, void Function()? action});
+```
+### Fields
+```dart
+  void Function()? action;
+  Ent? entry;
+  S target;
+```
+## Class: `PortJoinBlueprint`
+### Constructors
+```dart
+  PortJoinBlueprint({required S id, List<PortCompletionBlueprint<S, Ent, Ext>> transitions, PortDefaultCompletionBlueprint<S, Ent, Ext>? defaultTransition});
+```
+### Fields
+```dart
+  PortDefaultCompletionBlueprint<S, Ent, Ext>? defaultTransition;
+  List<PortCompletionBlueprint<S, Ent, Ext>> transitions;
+```
+## Class: `PortJunctionBlueprint`
+### Constructors
+```dart
+  PortJunctionBlueprint({required S id, List<PortTransitionBlueprint<S, E, Ent, Ext>> transitions, PortDefaultTransitionBlueprint<S, E, Ent, Ext>? defaultTransition});
+```
+### Fields
+```dart
+  PortDefaultTransitionBlueprint<S, E, Ent, Ext>? defaultTransition;
+  List<PortTransitionBlueprint<S, E, Ent, Ext>> transitions;
+```
+## Class: `PortMachineBlueprint`
+### Constructors
+```dart
+  PortMachineBlueprint({String? name, required PortBasicBlueprint<S, E, Ent, Ext> root});
+```
+### Fields
+```dart
+  String? name;
+  PortBasicBlueprint<S, E, Ent, Ext> root;
+```
 ### Methods
 ```dart
-  ParallelBlueprint<S, E> copyWith({S? id, Set<E>? defer, List<BasicBlueprint<S, E>>? children, ({Map<E, TransitionBlueprint<S, E>>? to})? on, ({List<CompletionBlueprint<S>>? to})? completion, ({List<AfterBlueprint<S>>? to})? after, ({void Function()? to})? entry, ({Future<void> Function(CancellationToken)? to})? doActivity, ({void Function()? to})? exit});
+  (Machine<S, E>?, List<ValidationError>) compile({void Function()? onTerminated, MachineObserver<S, E>? observer});
+```
+## Class: `PortParallelBlueprint`
+### Constructors
+```dart
+  PortParallelBlueprint({required S id, List<PortBasicBlueprint<S, E, Ent, Ext>> children, void Function()? entry, Future<void> Function(CancellationToken)? doActivity, void Function()? exit, Map<E, PortTransitionBlueprint<S, E, Ent, Ext>>? on, Set<E> defer, List<PortCompletionBlueprint<S, Ent, Ext>>? completion, List<PortAfterBlueprint<S, Ent, Ext>>? after, Map<Ent, PortBorderTransitionBlueprint<S, E, Ent, Ext>> entryPoints, Map<Ext, PortBorderTransitionBlueprint<S, E, Ent, Ext>> exitPoints});
+```
+### Fields
+```dart
+  List<PortAfterBlueprint<S, Ent, Ext>>? after;
+  List<PortBasicBlueprint<S, E, Ent, Ext>> children;
+  List<PortCompletionBlueprint<S, Ent, Ext>>? completion;
+  Set<E> defer;
+  Future<void> Function(CancellationToken)? doActivity;
+  void Function()? entry;
+  Map<Ent, PortBorderTransitionBlueprint<S, E, Ent, Ext>> entryPoints;
+  void Function()? exit;
+  Map<Ext, PortBorderTransitionBlueprint<S, E, Ent, Ext>> exitPoints;
+  Map<E, PortTransitionBlueprint<S, E, Ent, Ext>>? on;
+```
+## Class: `PortTerminateBlueprint`
+### Constructors
+```dart
+  PortTerminateBlueprint({required S id});
+```
+## Class: `PortTransitionBlueprint`
+### Constructors
+```dart
+  factory PortTransitionBlueprint.any(List<PortTransitionBlueprint<S, E, Ent, Ext>> targets);
+  PortTransitionBlueprint({S? target, Ent? entry, Ext? exit, S? owner, bool Function(E?, Object?)? guard, void Function(E?, Object?)? action, TransitionKind kind, HistoryType history});
+  PortTransitionBlueprint.to({S? target, Ent? entry, Ext? exit, S? owner, bool Function(E?, Object?)? guard, void Function(E?, Object?)? action, TransitionKind kind, HistoryType history});
+```
+### Fields
+```dart
+  void Function(E?, Object?)? action;
+  Ent? entry;
+  Ext? exit;
+  bool Function(E?, Object?)? guard;
+  HistoryType history;
+  TransitionKind kind;
+  S? owner;
+  S? target;
+  Iterable<PortTransitionBlueprint<S, E, Ent, Ext>> transitions;
 ```
 ## Class: `PrintObserver`
 ### Constructors
@@ -482,31 +577,12 @@
 ```dart
   StateType get type;
 ```
-## Class: `TerminateBlueprint`
-### Constructors
-```dart
-  TerminateBlueprint({required S id});
-```
-## Class: `TransitionBlueprint`
-### Constructors
-```dart
-  factory TransitionBlueprint.any(List<TransitionBlueprint<S, E>> targets);
-  TransitionBlueprint({S? target, bool Function(E?, Object?)? guard, void Function(E?, Object?)? action, TransitionKind kind, HistoryType history});
-  TransitionBlueprint.to({S? target, bool Function(E?, Object?)? guard, void Function(E?, Object?)? action, TransitionKind kind, HistoryType history});
-```
-### Fields
-```dart
-  void Function(E?, Object?)? action;
-  bool Function(E?, Object?)? guard;
-  HistoryType history;
-  TransitionKind kind;
-  S? target;
-  Iterable<TransitionBlueprint<S, E>> transitions;
-```
-## Extension: `TransitionBlueprintX` on `TransitionBlueprint<S, E>`
+## Typedef: `TerminateBlueprint<S, E> = PortTerminateBlueprint<S, E, Enum, Enum>`
+## Typedef: `TransitionBlueprint<S, E> = PortTransitionBlueprint<S, E, Enum, Enum>`
+## Extension: `TransitionBlueprintX` on `PortTransitionBlueprint<S, E, Ent, Ext>`
 ### Methods
 ```dart
-  TransitionBlueprint<S, E> copyWith({({S? to})? target, ({bool Function(E?, Object?)? to})? guard, ({void Function(E?, Object?)? to})? action, TransitionKind? kind, HistoryType? history});
+  PortTransitionBlueprint<S, E, Ent, Ext> copyWith({({S? to})? target, ({Ent? to})? entry, ({Ext? to})? exit, ({S? to})? owner, ({bool Function(E?, Object?)? to})? guard, ({void Function(E?, Object?)? to})? action, TransitionKind? kind, HistoryType? history});
 ```
 ## Class: `TransitionError`
 ### Constructors
@@ -561,9 +637,9 @@
 ```
 ### Methods
 ```dart
-  String encode(MachineBlueprint<S, E> blueprint);
+  String encode(PortMachineBlueprint<S, E, Enum, Enum> blueprint);
 ```
-## Extension: `PlantUmlExtension` on `MachineBlueprint<S, E>`
+## Extension: `PlantUmlExtension` on `PortMachineBlueprint<S, E, Enum, Enum>`
 ### Methods
 ```dart
   String toPlantUml({String? direction, List<String> skinparams, ParallelSeparator parallelSeparator});
