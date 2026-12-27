@@ -1,4 +1,9 @@
 .agents/
+.config/
 docs/
 docs/specs/
+skills_lint.yaml
+test/skill_eval_grader_test.dart
+test/skills_lint_test.dart
+tool/
 *.pdf

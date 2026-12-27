@@ -1,0 +1,55 @@
+{
+  "skill": "hierarchical-state-machine-statecharts",
+  "cases": [
+    {
+      "id": "trigger_01_hsm_blueprint",
+      "should_trigger": true,
+      "prompt": "Build a Dart MachineBlueprint using hierarchical_state_machine with an auth handshake state that defers incoming commands until ready."
+    },
+    {
+      "id": "trigger_02_parallel_history",
+      "should_trigger": true,
+      "prompt": "Refactor my boolean flags (isPlaying, isMuted, isPaused) into a hierarchical statechart with orthogonal parallel regions and deep history pause/resume."
+    },
+    {
+      "id": "trigger_03_choice_timers",
+      "should_trigger": true,
+      "prompt": "Implement a retry workflow in Dart with a choice pseudostate, defaultTransition fallback, and declarative 5-second after timers."
+    },
+    {
+      "id": "trigger_04_border_ports",
+      "should_trigger": true,
+      "prompt": "Encapsulate a payment submachine in PortMachineBlueprint with typed entryPoints and exitPoints enums."
+    },
+    {
+      "id": "trigger_05_do_activity",
+      "should_trigger": true,
+      "prompt": "Attach a cancelable doActivity async task to a composite state so exiting the state cancels the CancellationToken immediately."
+    },
+    {
+      "id": "trigger_06_pssm_order",
+      "should_trigger": true,
+      "prompt": "Why does my Junction guard fail to see a side effect from the source state's exit callback in hierarchical_state_machine?"
+    },
+    {
+      "id": "negative_01_flutter_layout",
+      "should_trigger": false,
+      "prompt": "Fix a RenderFlex overflow error inside a Flutter Row widget on narrow screens."
+    },
+    {
+      "id": "negative_02_sql_query",
+      "should_trigger": false,
+      "prompt": "Write a SQL query in DuckDB to aggregate daily active users from a Parquet file."
+    },
+    {
+      "id": "negative_03_json_parser",
+      "should_trigger": false,
+      "prompt": "Write a plain Dart fromJson and toJson serializer for an immutable User model class."
+    },
+    {
+      "id": "negative_04_regex_validation",
+      "should_trigger": false,
+      "prompt": "Write a Dart RegExp helper to validate RFC 3339 timestamps."
+    }
+  ]
+}
