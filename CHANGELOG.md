@@ -1,3 +1,7 @@
+## 4.1.0
+
+ - **FEAT**(skills): add published package skill, skills_lint checks, and eval runner ([#70](https://github.com/jtmcdole/hierarchical-state-machine.dart/issues/70)). ([a9bf49c8](https://github.com/jtmcdole/hierarchical-state-machine.dart/commit/a9bf49c83e93ca560b95e851d88b71f6836eae0b))
+
 ## 4.0.0
 
 Version 4.0.0 adds OMG PSSM v1.0 `EntryPoint` and `ExitPoint` border pseudostates (`§8.5.7.2`). They support typed enum ports, static guard lookahead, orthogonal entry fan-out, and barrier synchronization across orthogonal exits.
