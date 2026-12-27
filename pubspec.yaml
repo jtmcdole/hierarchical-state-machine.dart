@@ -37,6 +37,7 @@ dev_dependencies:
   lints: ^6.1.0
   melos: ^8.0.0
   path: ^1.9.1
+  skills_lint: ^0.5.5
   test: ^1.31.1
 
 melos:

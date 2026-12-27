@@ -1,6 +1,9 @@
 include: package:lints/recommended.yaml
 
 analyzer:
+  exclude:
+    - tool/skill_eval/cases/**
+    - tool/skill_eval/results/**
   language:
     strict-casts: true
     strict-inference: true
